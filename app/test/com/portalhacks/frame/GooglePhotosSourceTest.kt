@@ -75,4 +75,30 @@ class GooglePhotosSourceTest {
         assertEquals("Belem Tower", Slide.sanitizeCaption("  Belem Tower  "))
         assertEquals("On this day · 2 years ago", Slide.sanitizeCaption("On this day · 2 years ago"))
     }
+
+    @Test
+    fun testOlderCaptureNewlyUploadedSurfacesInRecentlyAddedMode() {
+        val oldCaptureTs = 1700000000000L // Nov 2023 photo
+        val newUploadTs = 1796158000000L // Uploaded Dec 2026
+        val recentCaptureTs = 1795000000000L // Nov 2026 photo
+
+        val html = """
+            ["AF1QipOldPhotoNewUpload",["https://lh3.googleusercontent.com/pw/old_reupload=w1200-h900",1200,900],$oldCaptureTs,"k1",0,$newUploadTs,[1]]
+            ["AF1QipRecentCapture",["https://lh3.googleusercontent.com/pw/recent_cap=w1200-h900",1200,900],$recentCaptureTs,"k2",0,$recentCaptureTs,[1]]
+        """.trimIndent()
+
+        val slides = GooglePhotosSource.parse(html, "Family")
+        assertEquals(2, slides.size)
+
+        // Capture-descending places Nov 2026 ahead of Nov 2023
+        val sortedByCapture = SlideshowController.sortByCaptureDescending(slides)
+        assertTrue(sortedByCapture[0].id.contains("recent_cap"))
+
+        // Recently Added places the Dec 2026 upload of the Nov 2023 photo FIRST
+        val recentlyAdded = SlideshowController.filterForShowcase(slides, mode = "recently_added")
+        assertEquals(2, recentlyAdded.size)
+        assertTrue(recentlyAdded[0].id.contains("old_reupload"))
+        assertEquals(oldCaptureTs, recentlyAdded[0].timeMs)
+        assertEquals(newUploadTs, recentlyAdded[0].addedMs)
+    }
 }

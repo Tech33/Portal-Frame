@@ -119,7 +119,13 @@ class SlideshowComposeActivity : ComponentActivity() {
                 ConfigReceiver.ACTION_SET_MESSAGE -> {
                     val msg = intent?.getStringExtra("message")
                         ?: prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: ""
-                    handleIncomingBroadcastMessage(msg)
+                    val fromPoller = intent?.getBooleanExtra("from_poller", false) ?: false
+                    handleIncomingBroadcastMessage(msg, fromPoller)
+                }
+                ConfigReceiver.ACTION_REFRESH_ALBUMS -> {
+                    currentAlbums = Albums.enabled(prefs)
+                    rebuildFromCaches(showHint = false, forceReapply = true)
+                    controller.showTemporaryBanner("🖼️ Albums synced ✓")
                 }
                 ConfigReceiver.ACTION_ENABLE_ALL_ALBUMS -> handleEnableAllAlbums()
                 ConfigReceiver.ACTION_CLEAR_MESSAGE -> handleClearBroadcastMessage()
@@ -155,7 +161,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     private fun isClockModeActive(): Boolean =
         (flipWebView?.visibility == View.VISIBLE) || controller.isClockOnly() || lowLightClockOnly || scheduledClockOnly || noPresenceClockOnly
 
-    private fun handleIncomingBroadcastMessage(msg: String) {
+    private fun handleIncomingBroadcastMessage(msg: String, fromPoller: Boolean = false) {
         val trimmed = msg.trim()
         if (trimmed.isEmpty()) return
 
@@ -163,8 +169,22 @@ class SlideshowComposeActivity : ComponentActivity() {
         if (trimmed.equals("#update", ignoreCase = true) || trimmed.equals("#ota", ignoreCase = true) ||
             trimmed.contains("#update") || trimmed.contains("#ota")) {
             controller.showTemporaryBanner("⬇️ Checking and downloading update in background...")
-            AutoUpdateWorker.triggerNow(this) { status ->
-                controller.showTemporaryBanner(status)
+            if (!fromPoller) {
+                AutoUpdateWorker.triggerNow(this) { status ->
+                    controller.showTemporaryBanner(status)
+                }
+            }
+            return
+        }
+
+        // 0.1 Remote Album Refresh Command: #refresh or #sync
+        if (trimmed.equals("#refresh", ignoreCase = true) || trimmed.equals("#sync", ignoreCase = true) ||
+            trimmed.startsWith("#refresh:", ignoreCase = true) || trimmed.startsWith("#sync:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2) parts[1].trim() else "all"
+            if (CloudRelayPoller.matchesDevice(this, targetId)) {
+                controller.showTemporaryBanner("🔄 Syncing latest album photos…")
+                fetchAllAndApply(showHint = false, forceReapply = true)
             }
             return
         }
@@ -173,22 +193,12 @@ class SlideshowComposeActivity : ComponentActivity() {
         if (trimmed.contains("#install:spotify", ignoreCase = true) || trimmed.equals("#spotify", ignoreCase = true) || trimmed.startsWith("#spotify:", ignoreCase = true)) {
             val parts = trimmed.split(":")
             val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("spotify", true)) parts[1].trim() else "all"
-            val myShortId = ConfigReceiver.getDeviceShortId(this)
-            val currentNickname = prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, "")?.trim() ?: ""
-            val currentDisplay = ConfigReceiver.getDeviceDisplayName(this)
-            val currentCity = prefs.getString(ConfigReceiver.KEY_DEVICE_CITY, "")?.trim() ?: ""
-            val devId = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: ""
-            val matches = targetId.equals("all", ignoreCase = true) ||
-                    targetId.equals(myShortId, ignoreCase = true) ||
-                    (devId.isNotEmpty() && devId.endsWith(targetId, ignoreCase = true)) ||
-                    (currentNickname.isNotEmpty() && currentNickname.contains(targetId, ignoreCase = true)) ||
-                    currentDisplay.contains(targetId, ignoreCase = true) ||
-                    (currentCity.isNotEmpty() && targetId.contains(currentCity, ignoreCase = true))
-
-            if (matches) {
+            if (CloudRelayPoller.matchesDevice(this, targetId)) {
                 controller.showTemporaryBanner("⬇️ Downloading & installing Spotify in background…")
-                CompanionAppInstaller.installSpotify(this) { status ->
-                    controller.showTemporaryBanner(status)
+                if (!fromPoller) {
+                    CompanionAppInstaller.installSpotify(this) { status ->
+                        controller.showTemporaryBanner(status)
+                    }
                 }
                 return
             }
@@ -198,22 +208,12 @@ class SlideshowComposeActivity : ComponentActivity() {
         if (trimmed.contains("#install:applemusic", ignoreCase = true) || trimmed.equals("#applemusic", ignoreCase = true) || trimmed.startsWith("#applemusic:", ignoreCase = true)) {
             val parts = trimmed.split(":")
             val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("applemusic", true)) parts[1].trim() else "all"
-            val myShortId = ConfigReceiver.getDeviceShortId(this)
-            val currentNickname = prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, "")?.trim() ?: ""
-            val currentDisplay = ConfigReceiver.getDeviceDisplayName(this)
-            val currentCity = prefs.getString(ConfigReceiver.KEY_DEVICE_CITY, "")?.trim() ?: ""
-            val devId = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: ""
-            val matches = targetId.equals("all", ignoreCase = true) ||
-                    targetId.equals(myShortId, ignoreCase = true) ||
-                    (devId.isNotEmpty() && devId.endsWith(targetId, ignoreCase = true)) ||
-                    (currentNickname.isNotEmpty() && currentNickname.contains(targetId, ignoreCase = true)) ||
-                    currentDisplay.contains(targetId, ignoreCase = true) ||
-                    (currentCity.isNotEmpty() && targetId.contains(currentCity, ignoreCase = true))
-
-            if (matches) {
+            if (CloudRelayPoller.matchesDevice(this, targetId)) {
                 controller.showTemporaryBanner("⬇️ Downloading & installing Apple Music in background…")
-                CompanionAppInstaller.installAppleMusic(this) { status ->
-                    controller.showTemporaryBanner(status)
+                if (!fromPoller) {
+                    CompanionAppInstaller.installAppleMusic(this) { status ->
+                        controller.showTemporaryBanner(status)
+                    }
                 }
                 return
             }
@@ -225,7 +225,9 @@ class SlideshowComposeActivity : ComponentActivity() {
             val rawName = channelMatch.groupValues[1].trim()
             val clean = rawName.lowercase(Locale.US).replace(" ", "_")
             val finalChannel = if (clean.isEmpty()) ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL else clean
-            prefs.edit().putString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, finalChannel).apply()
+            if (!fromPoller) {
+                prefs.edit().putString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, finalChannel).apply()
+            }
             controller.showTemporaryBanner("👨‍👩‍👧‍👦 Family Network updated: $finalChannel")
             return
         }
@@ -237,22 +239,11 @@ class SlideshowComposeActivity : ComponentActivity() {
             val hasTarget = renameMatch.groupValues.size > 2
             val targetId = if (hasTarget) renameMatch.groupValues[1].trim() else "all"
             val newName = if (hasTarget) renameMatch.groupValues[2].trim() else renameMatch.groupValues[1].trim()
-            val myShortId = ConfigReceiver.getDeviceShortId(this)
-            val currentNickname = prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, "")?.trim() ?: ""
-            val currentDisplay = ConfigReceiver.getDeviceDisplayName(this)
-            val currentCity = prefs.getString(ConfigReceiver.KEY_DEVICE_CITY, "")?.trim() ?: ""
-            val devId = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: ""
-
-            val matches = targetId.equals("all", ignoreCase = true) ||
-                    targetId.equals(myShortId, ignoreCase = true) ||
-                    (devId.isNotEmpty() && devId.endsWith(targetId, ignoreCase = true)) ||
-                    (currentNickname.isNotEmpty() && currentNickname.contains(targetId, ignoreCase = true)) ||
-                    currentDisplay.contains(targetId, ignoreCase = true) ||
-                    (currentCity.isNotEmpty() && targetId.contains(currentCity, ignoreCase = true))
-
-            if (matches && newName.isNotEmpty()) {
-                prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_NICKNAME, newName).apply()
-                sendBroadcast(Intent(ConfigReceiver.ACTION_SET_NICKNAME).putExtra("nickname", newName))
+            if (CloudRelayPoller.matchesDevice(this, targetId) && newName.isNotEmpty()) {
+                if (!fromPoller) {
+                    prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_NICKNAME, newName).apply()
+                    sendBroadcast(Intent(ConfigReceiver.ACTION_SET_NICKNAME).putExtra("nickname", newName))
+                }
                 controller.showTemporaryBanner("✏️ Portal renamed to: $newName")
                 return
             }
@@ -285,19 +276,26 @@ class SlideshowComposeActivity : ComponentActivity() {
             val extractedUrls = albumUrlRegex.findAll(targetText).map { it.value.trim() }.distinct().toList()
 
             if (extractedUrls.isNotEmpty()) {
-                if (replace) {
-                    Albums.setExclusive(prefs, extractedUrls)
-                } else {
-                    for (u in extractedUrls) {
-                        Albums.add(prefs, u)
-                        Albums.setEnabled(prefs, u, true)
+                if (!fromPoller) {
+                    if (replace) {
+                        Albums.setExclusive(prefs, extractedUrls)
+                    } else {
+                        for (u in extractedUrls) {
+                            Albums.add(prefs, u)
+                            Albums.setEnabled(prefs, u, true)
+                        }
                     }
                 }
                 currentAlbums = Albums.enabled(prefs)
                 val countMsg = if (extractedUrls.size > 1) "${extractedUrls.size} family albums" else "family album"
                 controller.showTemporaryBanner("🖼️ Syncing $countMsg...")
-                controller.setStatusHint("Loading new album photos…")
-                fetchAllAndApply(showHint = true)
+                val anyMissingCache = currentAlbums.any { AlbumCache.read(prefs, it).isNullOrEmpty() }
+                if (!fromPoller || anyMissingCache) {
+                    controller.setStatusHint("Loading new album photos…")
+                    fetchAllAndApply(showHint = true, forceReapply = true)
+                } else {
+                    rebuildFromCaches(showHint = false, forceReapply = true)
+                }
 
                 // If broadcast also included a note message, apply the note instead of dropping it
                 var remainingText = trimmed
@@ -314,83 +312,27 @@ class SlideshowComposeActivity : ComponentActivity() {
             }
         }
 
-        var targetMode: String? = null
-        var targetLoc: String? = null
+        // 2. Parse announcement note + #showcase / #date / location tags via shared parser
+        val parsed = ShowcaseCommandParser.parse(displayMsg)
+        displayMsg = parsed.displayMessage
+        val targetMode = parsed.mode
+        val targetLoc = parsed.location
 
-        // 2. Check for explicit #showcase: or #date: tag (e.g. #showcase:portugal, #date:2024-06-14, #showcase:2024-09, #showcase:all)
-        val hashMatch = Regex("""#(?:showcase:(?:date:)?|date:|showcase:|location:)([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE).find(trimmed)
-            ?: Regex("""#(all|recent_trip|last_7_days|last_30_days|7days|30days)\b""", RegexOption.IGNORE_CASE).find(trimmed)
-        if (hashMatch != null) {
-            val fullTag = hashMatch.groupValues[0]
-            val tag = (if (hashMatch.groupValues[1].isNotEmpty()) hashMatch.groupValues[1] else hashMatch.groupValues[0].removePrefix("#")).trim()
-            displayMsg = trimmed.replace(fullTag, "").trim()
-            val lowerTag = tag.lowercase(Locale.US).replace("-", "_")
-            when {
-                lowerTag == "all" -> {
-                    targetMode = "all"
-                    targetLoc = ""
-                }
-                lowerTag in listOf("recent", "recent_trip", "trip") -> {
-                    targetMode = "recent_trip"
-                    targetLoc = ""
-                }
-                lowerTag in listOf("last_7_days", "7_days", "7days") -> {
-                    targetMode = "last_7_days"
-                    targetLoc = ""
-                }
-                lowerTag in listOf("last_30_days", "30_days", "30days") -> {
-                    targetMode = "last_30_days"
-                    targetLoc = ""
-                }
-                DateRangeParser.parse(tag) != null -> {
-                    targetMode = "date_range"
-                    targetLoc = tag
-                }
-                else -> {
-                    targetMode = "location"
-                    targetLoc = tag.replace("_", " ")
-                }
+        if (!fromPoller) {
+            if (displayMsg.isNotBlank()) {
+                prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, displayMsg).apply()
+            } else {
+                prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
             }
-        }
-
-        // 3. If no explicit showcase tag was given, check for date ranges in the natural text
-        if (targetMode == null) {
-            val dateRange = DateRangeParser.parse(displayMsg)
-            if (dateRange != null) {
-                targetMode = "date_range"
-                targetLoc = dateRange.label
-            }
-        }
-
-        // 4. If still no target, extract location clue from the natural text
-        if (targetMode == null) {
-            val locationClue = LocationExtractor.extractLocation(displayMsg)
-            if (locationClue != null) {
-                targetMode = "location"
-                targetLoc = locationClue.primary
-            }
-        }
-
-        if (displayMsg.isNotBlank()) {
-            prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, displayMsg).apply()
-        } else {
-            prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
         }
         controller.checkCustomMessage()
 
         if (targetMode != null) {
             Log.i(TAG, "Applying showcase from broadcast: mode=$targetMode, location=$targetLoc")
             applyShowcase(mode = targetMode, location = targetLoc)
-            // When user switches to showcase modes (like Last 7 Days / Last 30 Days),
-            // temporarily disable shuffle so photos play strictly in newest-first descending order
-            if (targetMode in listOf("last_7_days", "last_30_days", "recent_trip", "date_descending", "date_range")) {
-                controller.setForceDescending(true)
-            } else if (targetMode == "all") {
-                controller.setForceDescending(false)
-            }
         }
 
-        // Immediately trigger a hard background refresh of albums so newly uploaded trip photos land without waiting
+        // Immediately trigger a background refresh of albums so newly uploaded photos land without waiting
         fetchAllAndApply(showHint = false, forceReapply = true)
     }
 
@@ -468,11 +410,12 @@ class SlideshowComposeActivity : ComponentActivity() {
         if (location != null) editor.putString(ConfigReceiver.KEY_SHOWCASE_LOCATION, location)
         editor.apply()
         val albums = if (currentAlbums.isNotEmpty()) currentAlbums else Albums.enabled(p)
+        val effectiveMode = mode ?: p.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+        controller.setShowcaseOrder(effectiveMode, applyNow = false)
         val updated = mergedSlides(p, albums)
         if (updated.isNotEmpty()) {
             currentIds = idsOf(updated)
             controller.setItems(updated)
-            val effectiveMode = mode ?: p.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
             val effectiveLoc = location ?: p.getString(ConfigReceiver.KEY_SHOWCASE_LOCATION, ConfigReceiver.DEFAULT_SHOWCASE_LOCATION) ?: ""
             val hasCustomMsg = !p.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "").isNullOrBlank()
             if (!hasCustomMsg) {
@@ -484,6 +427,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     }
                     effectiveMode == "location" -> "📍 $effectiveLoc Showcase (${updated.size} photos)"
                     effectiveMode == "date_descending" -> "📍 Recent Photos Showcase (${updated.size} photos)"
+                    effectiveMode == "recently_added" -> "🆕 Recently Added Showcase (${updated.size} photos)"
                     effectiveMode == "recent_trip" -> "📍 Recent Visit Showcase (${updated.size} photos)"
                     effectiveMode == "last_7_days" -> "📍 Last 7 Days Showcase (${updated.size} photos)"
                     effectiveMode == "last_30_days" -> "📍 Last 30 Days Showcase (${updated.size} photos)"
@@ -493,6 +437,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             }
         } else {
             // Revert showcase mode so subsequent cycles don't remain filtered out
+            controller.setShowcaseOrder("all", applyNow = false)
             editor.putString(ConfigReceiver.KEY_SHOWCASE_MODE, "all")
                 .putString(ConfigReceiver.KEY_SHOWCASE_LOCATION, "")
                 .apply()
@@ -614,6 +559,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             addAction(ConfigReceiver.ACTION_MEDIA_PREV)
             addAction(ConfigReceiver.ACTION_ENABLE_ALL_ALBUMS)
             addAction(ConfigReceiver.ACTION_RELOAD_SETTINGS)
+            addAction(ConfigReceiver.ACTION_REFRESH_ALBUMS)
         }
         registerReceiver(commandReceiver, cmdFilter)
 
@@ -918,6 +864,10 @@ class SlideshowComposeActivity : ComponentActivity() {
             return
         }
 
+        // Sync playback ordering with active showcase mode (handles changes made in SettingsActivity)
+        val activeShowcaseMode = prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+        controller.setShowcaseOrder(activeShowcaseMode, applyNow = false)
+
         // Albums configured: start straight from their merged caches if we have them
         // (disk-cached images make the first photo appear near-instantly); otherwise
         // show a black "Loading…" screen — never the samples.
@@ -1171,6 +1121,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     val album = PhotoSources.fetch(url)
                     if (album.slides.isNotEmpty()) {
                         AlbumCache.write(prefs, url, album.slides, album.title)
+                        ImageLoader.prefetchToDisk(this, album.slides.map { it.id }, maxCount = 12)
                     }
                     runOnUiThread { rebuildFromCaches(showHint, forceReapply) }
                 } catch (e: Exception) {
@@ -1254,7 +1205,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "PortalFrame"
-        private const val REFRESH_INTERVAL_MS = 20 * 60 * 1000L // 20 min
+        private const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L // 5 min
 
         // Lux thresholds for clock-only mode, with hysteresis to avoid flicker near the edge.
         private const val LOW_LUX = 8f
@@ -1268,7 +1219,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         private fun idsOf(slides: List<Slide>): List<String> {
             val ids = ArrayList<String>(slides.size)
             for (s in slides) {
-                ids.add("${s.id}|${s.timeMs}|${s.caption ?: ""}")
+                ids.add("${s.id}|${s.timeMs}|${s.addedMs}|${s.caption ?: ""}")
             }
             return ids
         }

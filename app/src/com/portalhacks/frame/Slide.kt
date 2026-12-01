@@ -13,6 +13,7 @@ class Slide @JvmOverloads constructor(
     @JvmField val timeMs: Long = NO_DATE, // capture instant (tz-adjusted) or NO_DATE
     @JvmField val portrait: Boolean = false,
     @JvmField val location: String? = null,
+    @JvmField val addedMs: Long = NO_DATE, // upload/album-added instant or NO_DATE
 ) {
     companion object {
         /** Sentinel for "no capture date available" (e.g. bundled sample slides). */

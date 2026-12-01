@@ -140,6 +140,41 @@ object CloudRelayPoller {
             return
         }
 
+        // 2.6. Remote Album Sync / Photo Refresh: #refresh or #sync
+        if (trimmed.equals("#refresh", ignoreCase = true) || trimmed.equals("#sync", ignoreCase = true) ||
+            trimmed.startsWith("#refresh:", ignoreCase = true) || trimmed.startsWith("#sync:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2) parts[1].trim() else "all"
+            if (matchesDevice(context, targetId)) {
+                Log.i(TAG, "CloudRelayPoller: forcing album sync for target: $targetId")
+                val enabled = Albums.enabled(prefs)
+                val doRefresh = {
+                    for (u in enabled) {
+                        try {
+                            val album = PhotoSources.fetch(u)
+                            if (album.slides.isNotEmpty()) {
+                                AlbumCache.write(prefs, u, album.slides, album.title)
+                                ImageLoader.prefetchToDisk(context, album.slides.map { it.id }, maxCount = 12)
+                                Log.i(TAG, "CloudRelayPoller: synced ${album.slides.size} slides for: $u")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "CloudRelayPoller: refresh failed for $u", e)
+                        }
+                    }
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_REFRESH_ALBUMS)
+                            .setPackage(context.packageName)
+                    )
+                }
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    executor.execute(doRefresh)
+                } else {
+                    doRefresh()
+                }
+            }
+            return
+        }
+
         // 3. Remote Spotify Install: #install:spotify or #spotify
         if (trimmed.contains("#install:spotify", ignoreCase = true) || trimmed.equals("#spotify", ignoreCase = true) || trimmed.startsWith("#spotify:", ignoreCase = true)) {
             val parts = trimmed.split(":")
@@ -265,54 +300,64 @@ object CloudRelayPoller {
 
                 // Download and cache photos to disk immediately in the background so they are
                 // ready the instant the user re-opens the Frame app or screensaver activates
-                for (u in extractedUrls) {
-                    try {
-                        val album = PhotoSources.fetch(u)
-                        if (album.slides.isNotEmpty()) {
-                            AlbumCache.write(prefs, u, album.slides, album.title)
-                            Log.i(TAG, "CloudRelayPoller: background cached ${album.slides.size} slides for: $u")
+                val doFetchAndBroadcast = {
+                    for (u in extractedUrls) {
+                        try {
+                            val album = PhotoSources.fetch(u)
+                            if (album.slides.isNotEmpty()) {
+                                AlbumCache.write(prefs, u, album.slides, album.title)
+                                ImageLoader.prefetchToDisk(context, album.slides.map { it.id }, maxCount = 12)
+                                Log.i(TAG, "CloudRelayPoller: background cached ${album.slides.size} slides for: $u")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "CloudRelayPoller: background album fetch failed for $u", e)
                         }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "CloudRelayPoller: background album fetch failed for $u", e)
                     }
+
+                    // If broadcast also included a note message, apply the note
+                    var remainingText = trimmed
+                    if (setAlbumMatch != null) remainingText = remainingText.replace(setAlbumMatch.value, "")
+                    if (addAlbumMatch != null) remainingText = remainingText.replace(addAlbumMatch.value, "")
+                    for (u in extractedUrls) remainingText = remainingText.replace(u, "")
+                    remainingText = remainingText.replace("#setalbum:", "").replace("#addalbum:", "").trim()
+
+                    if (remainingText.isNotEmpty()) {
+                        prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, remainingText).apply()
+                    }
+
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_MESSAGE)
+                            .setPackage(context.packageName)
+                            .putExtra("message", trimmed)
+                            .putExtra("from_poller", true)
+                    )
                 }
-
-                // If broadcast also included a note message, apply the note
-                var remainingText = trimmed
-                if (setAlbumMatch != null) remainingText = remainingText.replace(setAlbumMatch.value, "")
-                if (addAlbumMatch != null) remainingText = remainingText.replace(addAlbumMatch.value, "")
-                for (u in extractedUrls) remainingText = remainingText.replace(u, "")
-                remainingText = remainingText.replace("#setalbum:", "").replace("#addalbum:", "").trim()
-
-                if (remainingText.isNotEmpty()) {
-                    prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, remainingText).apply()
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    executor.execute(doFetchAndBroadcast)
+                } else {
+                    doFetchAndBroadcast()
                 }
-
-                context.sendBroadcast(
-                    Intent(ConfigReceiver.ACTION_SET_MESSAGE)
-                        .setPackage(context.packageName)
-                        .putExtra("message", trimmed)
-                        .putExtra("from_poller", true)
-                )
                 return
             }
         }
 
-        // 8. Announcement Note & Showcase Tags
-        var displayMsg = trimmed
-        val hashMatch = Regex("""#(?:showcase:(?:date:)?|date:|showcase:|location:)([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE).find(trimmed)
-            ?: Regex("""#(all|recent_trip|last_7_days|last_30_days|7days|30days)\b""", RegexOption.IGNORE_CASE).find(trimmed)
-        if (hashMatch != null) {
-            val fullTag = hashMatch.groupValues[0]
-            displayMsg = trimmed.replace(fullTag, "").trim()
-        }
-
+        // 8. Announcement Note & Showcase Tags (persisted immediately even if Slideshow is closed)
+        val parsed = ShowcaseCommandParser.parse(trimmed)
+        val displayMsg = parsed.displayMessage
+        val editor = prefs.edit()
         if (displayMsg.isNotBlank()) {
-            prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, displayMsg).apply()
+            editor.putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, displayMsg)
         } else {
-            prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+            editor.remove(ConfigReceiver.KEY_CUSTOM_MESSAGE)
         }
-        Log.i(TAG, "CloudRelayPoller: updated custom message to: '$displayMsg'")
+        if (parsed.mode != null) {
+            editor.putString(ConfigReceiver.KEY_SHOWCASE_MODE, parsed.mode)
+            if (parsed.location != null) {
+                editor.putString(ConfigReceiver.KEY_SHOWCASE_LOCATION, parsed.location)
+            }
+        }
+        editor.apply()
+        Log.i(TAG, "CloudRelayPoller: updated custom message='$displayMsg', showcase=${parsed.mode}/${parsed.location}")
 
         context.sendBroadcast(
             Intent(ConfigReceiver.ACTION_SET_MESSAGE)

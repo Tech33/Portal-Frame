@@ -239,8 +239,9 @@ internal object GooglePhotosSource : PhotoProvider {
                 continue
             }
             val tms = captureMillis(item)
+            val ams = addedMillis(item, tms)
             val caption = extractItemCaption(item)
-            out.add(Slide(base + IMG_PARAM, caption, tms, h > w, location = null))
+            out.add(Slide(base + IMG_PARAM, caption, tms, h > w, location = null, addedMs = ams))
         }
         if (videos > 0) {
             Log.i(TAG, "skipped $videos video(s)")
@@ -298,6 +299,33 @@ internal object GooglePhotosSource : PhotoProvider {
             }
         }
         return Slide.NO_DATE
+    }
+
+    /**
+     * Best-effort album-upload / server-added timestamp in epoch millis. When an item contains
+     * both an EXIF capture timestamp and a later upload timestamp (e.g. `,0,1794174977781,[`),
+     * returns the newest valid timestamp so "Recently Added" can surface newly shared old photos.
+     */
+    internal fun addedMillis(item: String, fallbackCaptureMs: Long = Slide.NO_DATE): Long {
+        var count = 0
+        var newest = Slide.NO_DATE
+        val am = ANY_EPOCH_MS.matcher(item)
+        while (am.find()) {
+            try {
+                val t = am.group(1)!!.toLong()
+                if (t in MIN_VALID_TS_MS..MAX_VALID_TS_MS) {
+                    count++
+                    if (newest == Slide.NO_DATE || t > newest) {
+                        newest = t
+                    }
+                }
+            } catch (_: NumberFormatException) {
+            }
+        }
+        if (count >= 2 && newest != Slide.NO_DATE) {
+            return newest
+        }
+        return if (fallbackCaptureMs != Slide.NO_DATE) fallbackCaptureMs else newest
     }
 
     // Cap how much of the share page we'll buffer: it's normally a few MB, but for large

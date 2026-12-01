@@ -834,6 +834,10 @@
             <span class="note-filter-icon">🔒</span>
             <span>Keep Current Filter</span>
           </button>
+          <button id="filter-chip-recently_added" class="note-filter-chip tap-scale" onclick="selectNoteFilter('recently_added')">
+            <span class="note-filter-icon">🆕</span>
+            <span>Recently Added</span>
+          </button>
           <button id="filter-chip-last_7_days" class="note-filter-chip tap-scale" onclick="selectNoteFilter('last_7_days')">
             <span class="note-filter-icon">⚡</span>
             <span>Last 7 Days</span>
@@ -886,6 +890,10 @@
           <button id="chip-recent_trip" class="showcase-chip active tap-scale" onclick="selectShowcase('recent_trip')">
             <span class="showcase-chip-title">✈️ Recent Vacation</span>
             <span class="showcase-chip-desc">Latest trip photos</span>
+          </button>
+          <button id="chip-recently_added" class="showcase-chip tap-scale" onclick="selectShowcase('recently_added')">
+            <span class="showcase-chip-title">🆕 Recently Added</span>
+            <span class="showcase-chip-desc">Latest uploads</span>
           </button>
           <button id="chip-specific_date" class="showcase-chip tap-scale" onclick="selectShowcase('specific_date')">
             <span class="showcase-chip-title">📅 Specific Date</span>
@@ -989,12 +997,15 @@
           <span>🖼️</span> Send Album to Frame
         </button>
 
-        <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08);">
+        <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 8px;">
+          <button id="sync-albums-btn" class="pill-btn tap-scale" style="width: 100%; height: 42px; background: rgba(10, 132, 255, 0.14); border-color: rgba(10, 132, 255, 0.35); color: #4DA6FF;" onclick="sendRefreshAlbums()">
+            <span>⚡</span> Sync Newly Uploaded Photos Now
+          </button>
           <button id="enable-all-btn" class="pill-btn tap-scale" style="width: 100%; height: 42px; background: rgba(48, 209, 88, 0.14); border-color: rgba(48, 209, 88, 0.3); color: #30D158;" onclick="sendEnableAllAlbums()">
             <span>🔄</span> Remotely Enable All Albums on Frame
           </button>
-          <p class="section-desc" style="margin-top: 6px; font-size: 11px;">
-            Accidentally disabled previous albums or want all added albums playing simultaneously? Tap to re-enable everything.
+          <p class="section-desc" style="margin-top: 2px; font-size: 11px;">
+            Added new photos to Google Photos or re-enabling paused albums? Sync immediately without waiting.
           </p>
         </div>
       </div>
@@ -1327,7 +1338,7 @@
 
     function selectNoteFilter(filter) {
       selectedNoteFilter = filter;
-      ['keep', 'last_7_days', 'last_30_days', 'all'].forEach(f => {
+      ['keep', 'recently_added', 'last_7_days', 'last_30_days', 'all'].forEach(f => {
         const el = document.getElementById('filter-chip-' + f);
         if (el) {
           if (f === filter) el.classList.add('active');
@@ -1359,7 +1370,7 @@
     // --- Showcase Selection ---
     function selectShowcase(mode) {
       activeShowcase = mode;
-      ['recent_trip', 'specific_date', 'month_year', 'last_7_days', 'last_30_days', 'all'].forEach(m => {
+      ['recent_trip', 'recently_added', 'specific_date', 'month_year', 'last_7_days', 'last_30_days', 'all'].forEach(m => {
         const chip = document.getElementById('chip-' + m);
         if (chip) {
           if (m === mode) chip.classList.add('active');
@@ -1496,6 +1507,9 @@
       if (activeShowcase === 'recent_trip') {
         tag = '#showcase:recent_trip';
         desc = 'Latest Vacation Photos';
+      } else if (activeShowcase === 'recently_added') {
+        tag = '#showcase:recently_added';
+        desc = 'Recently Added Photos';
       } else if (activeShowcase === 'specific_date') {
         const dateVal = document.getElementById('sc-specific-date').value;
         if (!dateVal) {
@@ -1562,6 +1576,14 @@
 
       // 2. Broadcast via Cloud Relay
       await sendPayload('#enableallalbums', '✓ All configured family albums re-enabled across all Portals!');
+      if (btn) btn.disabled = false;
+    }
+
+    async function sendRefreshAlbums() {
+      const btn = document.getElementById('sync-albums-btn');
+      if (btn) btn.disabled = true;
+      showToast('Syncing latest photos across all Portals...', 'info');
+      await sendPayload('#refresh', '✓ Sync triggered! Newly uploaded photos will appear within seconds.');
       if (btn) btn.disabled = false;
     }
 

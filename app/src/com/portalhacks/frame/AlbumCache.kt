@@ -73,14 +73,16 @@ internal object AlbumCache {
         val arr = JSONArray()
         for (s in capped) {
             try {
-                arr.put(
-                    JSONObject()
-                        .put("u", s.id)
-                        .put("c", s.caption ?: "")
-                        .put("t", s.timeMs)
-                        .put("pt", s.portrait)
-                        .put("loc", s.location ?: ""),
-                )
+                val itemObj = JSONObject()
+                    .put("u", s.id)
+                    .put("c", s.caption ?: "")
+                    .put("t", s.timeMs)
+                    .put("pt", s.portrait)
+                    .put("loc", s.location ?: "")
+                if (s.addedMs != Slide.NO_DATE) {
+                    itemObj.put("a", s.addedMs)
+                }
+                arr.put(itemObj)
             } catch (_: JSONException) {
                 continue
             }
@@ -173,6 +175,7 @@ internal object AlbumCache {
                     o.optLong("t", Slide.NO_DATE),
                     o.optBoolean("pt", false),
                     o.optString("loc", "").ifEmpty { null },
+                    o.optLong("a", Slide.NO_DATE),
                 ),
             )
         }

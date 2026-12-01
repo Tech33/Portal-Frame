@@ -686,6 +686,7 @@ class SettingsActivity : ComponentActivity() {
             val modes = listOf(
                 "all" to ("All Album Photos" to "Display all photos from selected albums in normal rotation"),
                 "recent_trip" to ("Recent Trip / Event (Auto-Cluster)" to "Highlight auto-clustered recent trips and events"),
+                "recently_added" to ("Recently Added to Album" to "Photos most recently uploaded to albums, regardless of date taken"),
                 "last_7_days" to ("Photos from Last 7 Days" to "Showing photos taken within the last 7 days"),
                 "last_30_days" to ("Photos from Last 30 Days" to "Showing photos taken within the last 30 days"),
                 "date_range" to ("Specific Date or Anniversary" to "Showcase photos captured on an exact date across years"),
@@ -1366,6 +1367,7 @@ class SettingsActivity : ComponentActivity() {
                 val displayLabel = when (modeVal) {
                     "all" -> "All Photos"
                     "recent_trip" -> "Recent Trip"
+                    "recently_added" -> "Recently Added"
                     "last_7_days" -> "Last 7 Days"
                     "last_30_days" -> "Last 30 Days"
                     "date_range" -> if (!showcaseDate.value.isNullOrEmpty()) "Date: ${showcaseDate.value}" else "Specific Date"
@@ -2332,6 +2334,7 @@ class SettingsActivity : ComponentActivity() {
                     val modes = listOf(
                         "all" to "All Album Photos",
                         "recent_trip" to "Recent Trip / Event (Auto-Cluster)",
+                        "recently_added" to "Recently Added to Album",
                         "last_7_days" to "Photos from Last 7 Days",
                         "last_30_days" to "Photos from Last 30 Days",
                         "date_range" to "Specific Date or Anniversary",

@@ -250,4 +250,30 @@ class ShowcaseFilterTest {
     fun testNowPlayingBlurDefaults() {
         assertEquals(24, ConfigReceiver.DEFAULT_NOW_PLAYING_BLUR)
     }
+
+    @Test
+    fun testShowcaseCommandParserTagsAndArbitraryHashtags() {
+        val p1 = ShowcaseCommandParser.parse("Happy Diwali #showcase:recently_added")
+        assertEquals("Happy Diwali", p1.displayMessage)
+        assertEquals("recently_added", p1.mode)
+        assertEquals("", p1.location)
+
+        val p2 = ShowcaseCommandParser.parse("#recently_added")
+        assertEquals("", p2.displayMessage)
+        assertEquals("recently_added", p2.mode)
+
+        val p3 = ShowcaseCommandParser.parse("Greetings #showcase:portugal")
+        assertEquals("Greetings", p3.displayMessage)
+        assertEquals("location", p3.mode)
+        assertEquals("portugal", p3.location)
+
+        val p4 = ShowcaseCommandParser.parse("Happy Diwali #diwali #family")
+        assertEquals("Happy Diwali #diwali #family", p4.displayMessage)
+        assertEquals(null, p4.mode)
+        assertEquals(null, p4.location)
+
+        assertTrue(ShowcaseCommandParser.isDescendingShowcaseMode("recent_trip"))
+        assertTrue(ShowcaseCommandParser.isDescendingShowcaseMode("recently_added"))
+        assertFalse(ShowcaseCommandParser.isDescendingShowcaseMode("all"))
+    }
 }

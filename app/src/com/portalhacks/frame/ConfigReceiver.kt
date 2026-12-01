@@ -207,7 +207,7 @@ class ConfigReceiver : BroadcastReceiver() {
                                                 // photo over a blurred fill). Pairs always fill.
         const val KEY_BLUR_RADIUS = "blur_radius" // int: background fill blur radius (1..8)
         const val KEY_RECENT_FIRST = "recent_first" // boolean: sort slideshow newest photos first
-        const val KEY_SHOWCASE_MODE = "showcase_mode" // string: "all", "recent_trip", "last_7_days", "last_30_days", "location", "date_range"
+        const val KEY_SHOWCASE_MODE = "showcase_mode" // string: "all", "recent_trip", "recently_added", "last_7_days", "last_30_days", "location", "date_range"
         const val DEFAULT_SHOWCASE_MODE = "recent_trip"
         const val KEY_SHOWCASE_LOCATION = "showcase_location" // string: filter location/city query or date string
         const val DEFAULT_SHOWCASE_LOCATION = ""
@@ -282,6 +282,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val ACTION_MEDIA_NEXT = "com.portalhacks.frame.MEDIA_NEXT"
         const val ACTION_MEDIA_PREV = "com.portalhacks.frame.MEDIA_PREV"
         const val ACTION_RELOAD_SETTINGS = "com.portalhacks.frame.RELOAD_SETTINGS"
+        const val ACTION_REFRESH_ALBUMS = "com.portalhacks.frame.REFRESH_ALBUMS"
 
         /** Stable URL — always serves the latest release's version.json asset. */
         const val UPDATE_MANIFEST_URL =

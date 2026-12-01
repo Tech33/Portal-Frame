@@ -335,53 +335,11 @@ class ImageLoader(context: Context) {
     }
 
     private fun download(urlStr: String?, dest: File): Boolean {
-        if (urlStr == null || !urlStr.startsWith("https://")) {
-            Log.w(TAG, "refusing non-HTTPS image URL")
-            return false
+        val ok = downloadToFile(urlStr, dest)
+        if (ok) {
+            pruneDiskCacheIfNeeded()
         }
-        var c: HttpURLConnection? = null
-        try {
-            c = URL(urlStr).openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = true
-            c.connectTimeout = 15000
-            c.readTimeout = 20000
-            c.setRequestProperty("User-Agent", UA)
-            val code = c.responseCode
-            if (code != 200) {
-                Log.w(TAG, "image http $code for $urlStr")
-                return false
-            }
-            val tmp = File(dest.absolutePath + ".tmp")
-            val `in` = BufferedInputStream(c.inputStream)
-            val out = FileOutputStream(tmp)
-            val buf = ByteArray(8192)
-            var n: Int
-            var total = 0
-            while (`in`.read(buf).also { n = it } != -1) {
-                total += n
-                if (total > MAX_IMAGE_BYTES) {
-                    out.close()
-                    `in`.close()
-                    tmp.delete()
-                    Log.w(TAG, "image exceeds $MAX_IMAGE_BYTES bytes: $urlStr")
-                    return false
-                }
-                out.write(buf, 0, n)
-            }
-            out.flush()
-            out.close()
-            `in`.close()
-            val ok = tmp.renameTo(dest)
-            if (ok) {
-                pruneDiskCacheIfNeeded()
-            }
-            return ok
-        } catch (e: Exception) {
-            Log.e(TAG, "download failed $urlStr", e)
-            return false
-        } finally {
-            c?.disconnect()
-        }
+        return ok
     }
 
     companion object {
@@ -397,6 +355,83 @@ class ImageLoader(context: Context) {
         // Cap a single image download so a hostile/oversized response can't fill the
         // cache disk or blow up decoding (a photo thumbnail is well under this).
         private const val MAX_IMAGE_BYTES = 30 * 1024 * 1024
+
+        private val diskPrefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "image-disk-prefetch").apply { priority = Thread.MIN_PRIORITY }
+        }
+
+        /**
+         * Pre-warms the on-disk photo cache (`photos_v2`) for up to [maxCount] remote URLs without
+         * allocating bitmaps in RAM, so newly added photos display instantly even on flaky Wi-Fi.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun prefetchToDisk(context: Context, urls: List<String>, maxCount: Int = 12) {
+            if (urls.isEmpty() || maxCount <= 0) return
+            val appCtx = context.applicationContext
+            val targets = urls.filter { it.startsWith("https://") }.take(maxCount)
+            if (targets.isEmpty()) return
+            diskPrefetchExecutor.execute {
+                val dir = File(appCtx.cacheDir, "photos_v2").apply { mkdirs() }
+                for (u in targets) {
+                    try {
+                        val dest = File(dir, md5(u) + ".img")
+                        if (!dest.exists() || dest.length() == 0L) {
+                            downloadToFile(u, dest)
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        private val tmpCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+        private fun downloadToFile(urlStr: String?, dest: File): Boolean {
+            if (urlStr == null || !urlStr.startsWith("https://")) {
+                Log.w(TAG, "refusing non-HTTPS image URL")
+                return false
+            }
+            var c: HttpURLConnection? = null
+            val tmp = File(dest.absolutePath + "." + tmpCounter.incrementAndGet() + ".tmp")
+            try {
+                c = URL(urlStr).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = true
+                c.connectTimeout = 15000
+                c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", UA)
+                val code = c.responseCode
+                if (code != 200) {
+                    Log.w(TAG, "image http $code for $urlStr")
+                    return false
+                }
+                val `in` = BufferedInputStream(c.inputStream)
+                val out = FileOutputStream(tmp)
+                val buf = ByteArray(8192)
+                var n: Int
+                var total = 0
+                while (`in`.read(buf).also { n = it } != -1) {
+                    total += n
+                    if (total > MAX_IMAGE_BYTES) {
+                        out.close()
+                        `in`.close()
+                        tmp.delete()
+                        Log.w(TAG, "image exceeds $MAX_IMAGE_BYTES bytes: $urlStr")
+                        return false
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.flush()
+                out.close()
+                `in`.close()
+                return tmp.renameTo(dest)
+            } catch (e: Exception) {
+                Log.e(TAG, "download failed $urlStr", e)
+                tmp.delete()
+                return false
+            } finally {
+                c?.disconnect()
+            }
+        }
 
         /**
          * Compose [src] into a screen-sized frame. [zoomFill] = center-crop to fill (zoom in,

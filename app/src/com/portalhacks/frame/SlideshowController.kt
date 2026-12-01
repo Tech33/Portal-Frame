@@ -270,6 +270,7 @@ class SlideshowController(
     private var shuffle: Boolean = false // play photos in random order
     private var recentFirst: Boolean = ConfigReceiver.DEFAULT_RECENT_FIRST // sort newest photos first
     private var forceDescending: Boolean = false // override shuffle to enforce strict reverse-chronological playback
+    private var forceAddedOrder: Boolean = false // override shuffle to play newest-added slides first
     private var pairs: Boolean = ConfigReceiver.DEFAULT_PAIRS // pair two photos to fill the screen (side-by-side or stacked)
     private var kenBurns: Boolean = ConfigReceiver.DEFAULT_KEN_BURNS // cinematic slow pan + zoom while held
     private var showClock: Boolean = ConfigReceiver.DEFAULT_CLOCK // clock + weather overlay
@@ -3113,13 +3114,35 @@ class SlideshowController(
         }
     }
 
-    fun setForceDescending(force: Boolean) {
+    fun setForceDescending(force: Boolean, applyNow: Boolean = true) {
         forceDescending = force
-        if (force && items.isNotEmpty()) {
+        if (!force) forceAddedOrder = false
+        if (applyNow && force && items.isNotEmpty()) {
             items = ArrayList(sortByCaptureDescending(items))
             index = 0
             if (running && !clockOnly) {
                 showImmediate(0)
+            }
+        }
+    }
+
+    /**
+     * Aligns playback ordering with the active showcase [mode] ("recently_added" sorts by upload
+     * timestamp descending; other showcase modes sort by capture timestamp descending; "all" uses
+     * normal user shuffle/recentFirst preferences).
+     */
+    fun setShowcaseOrder(mode: String?, applyNow: Boolean = true) {
+        forceAddedOrder = (mode == "recently_added")
+        forceDescending = (mode != "recently_added") && ShowcaseCommandParser.isDescendingShowcaseMode(mode)
+        if (applyNow && items.isNotEmpty()) {
+            if (forceAddedOrder) {
+                items = ArrayList(sortByAddedDescending(items))
+                index = 0
+                if (running && !clockOnly) showImmediate(0)
+            } else if (forceDescending) {
+                items = ArrayList(sortByCaptureDescending(items))
+                index = 0
+                if (running && !clockOnly) showImmediate(0)
             }
         }
     }
@@ -3134,14 +3157,16 @@ class SlideshowController(
         forwardHistory.clear()
         isNavigatingHistory = false
         transitionDirection = 0
-        if (forceDescending) {
+        if (forceAddedOrder) {
+            items = ArrayList(sortByAddedDescending(items))
+        } else if (forceDescending) {
             items = ArrayList(sortByCaptureDescending(items))
         } else if (recentFirst && !shuffle) {
             items.sortByDescending { it.timeMs }
         } else if (shuffle) {
             smartShuffle(items)
         }
-        if (onThisDay && !forceDescending) {
+        if (onThisDay && !forceDescending && !forceAddedOrder) {
             promoteOnThisDay(items)
         }
         remote = true
@@ -3226,7 +3251,7 @@ class SlideshowController(
             if (index + step >= items.size) {
                 // Wrapped a full loop: reshuffle so the next loop differs and
                 // doesn't open with a photo we just showed.
-                if (shuffle && items.size > 2) {
+                if (shuffle && !forceDescending && !forceAddedOrder && items.size > 2) {
                     smartShuffle(items)
                 }
                 next = 0
@@ -4706,6 +4731,7 @@ class SlideshowController(
 
             return when (mode) {
                 "date_descending" -> sortByCaptureDescending(allSlides)
+                "recently_added" -> sortByAddedDescending(allSlides).take(30)
                 "recent_trip" -> extractRecentTrip(allSlides)
                 "last_7_days" -> {
                     val cutoff = System.currentTimeMillis() - 7L * 86400000L
@@ -4726,6 +4752,14 @@ class SlideshowController(
         fun sortByCaptureDescending(slides: List<Slide>): List<Slide> {
             val dated = slides.filter { it.timeMs != Slide.NO_DATE }.sortedByDescending { it.timeMs }
             val undated = slides.filter { it.timeMs == Slide.NO_DATE }
+            return dated + undated
+        }
+
+        @JvmStatic
+        fun sortByAddedDescending(slides: List<Slide>): List<Slide> {
+            val effectiveAdded = { s: Slide -> if (s.addedMs != Slide.NO_DATE) s.addedMs else s.timeMs }
+            val dated = slides.filter { effectiveAdded(it) != Slide.NO_DATE }.sortedByDescending { effectiveAdded(it) }
+            val undated = slides.filter { effectiveAdded(it) == Slide.NO_DATE }
             return dated + undated
         }
 
