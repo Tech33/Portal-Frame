@@ -39,10 +39,24 @@ internal object GooglePhotosSource : PhotoProvider {
         "\"(https://lh3\\.googleusercontent\\.com/[^\"]+?)\",(\\d{2,5}),(\\d{2,5})",
     )
 
-    // Capture time (ms) , "mediaId" , tzOffset(ms)
+    // Capture time (ms) , "mediaId" , tzOffset(ms) — tzOffset can be 0 (UTC/GMT, 1 digit) up to +/-14h (8-9 digits).
     private val DATE: Pattern = Pattern.compile(
-        ",(\\d{13}),\"[A-Za-z0-9_\\-]+\",(-?\\d{5,9}),",
+        ",(\\d{13}),\"[A-Za-z0-9_\\-]+\",(-?\\d{1,9})[,\\]]",
     )
+
+    // Relaxed capture time when mediaId or tzOffset is empty or null.
+    private val DATE_RELAXED: Pattern = Pattern.compile(
+        ",(\\d{13}),(?:\"[^\"]*\"|null),(-?\\d{1,9}|null)[,\\]]",
+    )
+
+    // Fallback: any 13-digit epoch-ms timestamp in the item array (e.g. upload timestamp).
+    private val ANY_EPOCH_MS: Pattern = Pattern.compile(
+        ",(\\d{13})(?=[,\\]])",
+    )
+
+    private const val MIN_VALID_TS_MS = 315_532_800_000L // 1980-01-01T00:00:00Z
+    private const val MAX_VALID_TS_MS = 4_102_444_800_000L // 2100-01-01T00:00:00Z
+    private const val MAX_TZ_OFFSET_MS = 50_400_000L // +14h max UTC offset
 
     // The only reliable POSITIVE video signal: a transcoded download URL on this
     // host. The earlier heuristics (absence of EXIF/filesize, "video-only"
@@ -121,24 +135,71 @@ internal object GooglePhotosSource : PhotoProvider {
         return t
     }
 
-    private fun extractItemCaption(item: String): String? {
-        val stripped = item.replace(Regex("""https?://[^\s",\\]+"""), "")
-        val m = Pattern.compile("\"([^\"]{3,100})\"").matcher(stripped)
-        while (m.find()) {
-            val s = m.group(1) ?: continue
-            if (s.startsWith("AF1Qip") || s.startsWith("CAE") || s.startsWith("CAMS")) continue
-            if (s.contains("/") || s.contains("\\")) continue
-            if (s.all { it.isDigit() }) continue // Filter internal numeric IDs like 128649
-            if (s.length > 20 && !s.contains(" ") && !s.contains("_") && !s.contains("-")) continue
-            val unescaped = s.replace("\\n", " ").trim()
-            if (unescaped.length in 3..80 && !unescaped.all { it.isDigit() }) {
-                return unescaped
+    /**
+     * Extract actual quoted string literals from a JS/JSON item array without ever matching
+     * unquoted array syntax between closing and opening quotes (e.g. `,0,1794174977781,[`).
+     */
+    private fun extractQuotedStrings(item: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        val n = item.length
+        while (i < n) {
+            if (item[i] == '"') {
+                val sb = StringBuilder()
+                i++
+                var closed = false
+                while (i < n) {
+                    val ch = item[i]
+                    if (ch == '\\' && i + 1 < n) {
+                        val next = item[i + 1]
+                        when (next) {
+                            'n', 't' -> sb.append(' ')
+                            'r' -> {}
+                            '"', '\\', '/' -> sb.append(next)
+                            'u' -> {
+                                if (i + 5 < n) {
+                                    val code = item.substring(i + 2, i + 6).toIntOrNull(16)
+                                    if (code != null) {
+                                        sb.append(code.toChar())
+                                        i += 4
+                                    }
+                                }
+                            }
+                            else -> sb.append(next)
+                        }
+                        i += 2
+                    } else if (ch == '"') {
+                        closed = true
+                        i++
+                        break
+                    } else {
+                        sb.append(ch)
+                        i++
+                    }
+                }
+                if (closed && sb.isNotEmpty()) {
+                    out.add(sb.toString())
+                }
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
+    internal fun extractItemCaption(item: String): String? {
+        for (raw in extractQuotedStrings(item)) {
+            if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) continue
+            val clean = Slide.sanitizeCaption(raw) ?: continue
+            // Require multi-word human caption text so internal JSON keys/tokens never leak as captions.
+            if (clean.length in 3..80 && clean.contains(' ')) {
+                return clean
             }
         }
         return null
     }
 
-    private fun parse(html: String, title: String = ""): List<Slide> {
+    internal fun parse(html: String, title: String = ""): List<Slide> {
         val out = ArrayList<Slide>()
         val seen: MutableSet<String> = LinkedHashSet()
 
@@ -202,14 +263,38 @@ internal object GooglePhotosSource : PhotoProvider {
      * the value reads as the local wall clock when formatted in UTC. Returns
      * [Slide.NO_DATE] when the item carries no timestamp.
      */
-    private fun captureMillis(item: String): Long {
+    internal fun captureMillis(item: String): Long {
         val dm = DATE.matcher(item)
         if (dm.find()) {
             try {
                 val t = dm.group(1)!!.toLong()
                 val tz = dm.group(2)!!.toLong()
-                return t + tz
-            } catch (ignored: NumberFormatException) {
+                if (t in MIN_VALID_TS_MS..MAX_VALID_TS_MS && kotlin.math.abs(tz) <= MAX_TZ_OFFSET_MS) {
+                    return t + tz
+                }
+            } catch (_: NumberFormatException) {
+            }
+        }
+        val drm = DATE_RELAXED.matcher(item)
+        if (drm.find()) {
+            try {
+                val t = drm.group(1)!!.toLong()
+                val tzGroup = drm.group(2)
+                val tz = if (tzGroup == null || tzGroup == "null") 0L else tzGroup.toLong()
+                if (t in MIN_VALID_TS_MS..MAX_VALID_TS_MS && kotlin.math.abs(tz) <= MAX_TZ_OFFSET_MS) {
+                    return t + tz
+                }
+            } catch (_: NumberFormatException) {
+            }
+        }
+        val am = ANY_EPOCH_MS.matcher(item)
+        while (am.find()) {
+            try {
+                val t = am.group(1)!!.toLong()
+                if (t in MIN_VALID_TS_MS..MAX_VALID_TS_MS) {
+                    return t
+                }
+            } catch (_: NumberFormatException) {
             }
         }
         return Slide.NO_DATE

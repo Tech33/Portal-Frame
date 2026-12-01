@@ -627,7 +627,7 @@ class AlbumServer(
         for (s in slides) {
             val obj = JSONObject()
                 .put("id", s.id)
-                .put("caption", s.caption ?: "")
+                .put("caption", Slide.sanitizeCaption(s.caption) ?: "")
                 .put("timeMs", s.timeMs)
                 .put("portrait", s.portrait)
                 .put("photoUrl", "/api/photo?id=" + java.net.URLEncoder.encode(s.id, "UTF-8"))

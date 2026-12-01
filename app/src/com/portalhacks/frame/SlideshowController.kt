@@ -3600,9 +3600,7 @@ class SlideshowController(
     private fun captionOf(i: Int): String {
         if (i < 0 || i >= items.size) return ""
         val s = items[i]
-        val cleanCaption = s.caption?.trim()?.takeIf { c ->
-            !c.all { it.isDigit() } && c.length >= 3
-        }
+        val cleanCaption = Slide.sanitizeCaption(s.caption)
         val timeStr = if (cleanCaption != null && (cleanCaption.contains("today", ignoreCase = true) || cleanCaption.contains("ago", ignoreCase = true))) {
             cleanCaption // explicit override (e.g. an "On this day" badge)
         } else if (s.timeMs != Slide.NO_DATE) {

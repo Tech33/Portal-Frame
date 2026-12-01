@@ -169,7 +169,7 @@ internal object AlbumCache {
             out.add(
                 Slide(
                     id,
-                    o.optString("c", "").ifEmpty { null },
+                    Slide.sanitizeCaption(o.optString("c", "")),
                     o.optLong("t", Slide.NO_DATE),
                     o.optBoolean("pt", false),
                     o.optString("loc", "").ifEmpty { null },

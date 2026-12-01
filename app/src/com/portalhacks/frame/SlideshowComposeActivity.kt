@@ -1268,7 +1268,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         private fun idsOf(slides: List<Slide>): List<String> {
             val ids = ArrayList<String>(slides.size)
             for (s in slides) {
-                ids.add(s.id)
+                ids.add("${s.id}|${s.timeMs}|${s.caption ?: ""}")
             }
             return ids
         }
