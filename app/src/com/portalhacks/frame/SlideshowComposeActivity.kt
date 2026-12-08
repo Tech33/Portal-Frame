@@ -980,6 +980,10 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (::controller.isInitialized && controller.isMediaStageOpen()) {
+            controller.dismissMediaStage()
+            return
+        }
         exitToHome()
     }
 

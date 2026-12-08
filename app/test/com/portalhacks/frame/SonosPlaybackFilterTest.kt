@@ -102,4 +102,13 @@ class SonosPlaybackFilterTest {
         assertFalse(MediaMonitor.currentState.isPlaying)
         assertEquals("", MediaMonitor.currentState.title)
     }
+
+    @Test
+    fun testPlaybackOriginClassificationPreventsSonosToSpotifyFallback() {
+        assertEquals(MediaMonitor.PlaybackOrigin.SONOS, MediaMonitor.classifySource("Sonos Living Room"))
+        assertEquals(MediaMonitor.PlaybackOrigin.SONOS, MediaMonitor.classifySource("Sonos"))
+        assertEquals(MediaMonitor.PlaybackOrigin.AIRPLAY, MediaMonitor.classifySource("AirPlay"))
+        assertEquals(MediaMonitor.PlaybackOrigin.APPLE_MUSIC, MediaMonitor.classifySource("Apple Music", "com.apple.android.music"))
+        assertEquals(MediaMonitor.PlaybackOrigin.SPOTIFY, MediaMonitor.classifySource("Spotify", "com.spotify.music"))
+    }
 }

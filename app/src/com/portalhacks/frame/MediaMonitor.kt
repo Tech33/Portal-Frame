@@ -231,8 +231,48 @@ object MediaMonitor {
         }
     }
 
+    enum class PlaybackOrigin {
+        SONOS,
+        AIRPLAY,
+        APPLE_MUSIC,
+        SPOTIFY,
+        OTHER,
+    }
+
+    fun classifySource(source: String, packageName: String = ""): PlaybackOrigin = when {
+        source.contains("Sonos", ignoreCase = true) || packageName.contains("sonos", ignoreCase = true) -> PlaybackOrigin.SONOS
+        source.equals("AirPlay", ignoreCase = true) -> PlaybackOrigin.AIRPLAY
+        source.contains("Apple", ignoreCase = true) || packageName.contains("apple", ignoreCase = true) -> PlaybackOrigin.APPLE_MUSIC
+        source.contains("Spotify", ignoreCase = true) || packageName.contains("spotify", ignoreCase = true) -> PlaybackOrigin.SPOTIFY
+        else -> PlaybackOrigin.OTHER
+    }
+
     fun launchApp(context: Context) {
         try {
+            val origin = classifySource(currentState.source, currentState.packageName)
+
+            if (origin == PlaybackOrigin.SONOS) {
+                for (sonosPkg in listOf("com.sonos.acr2", "com.sonos.acr")) {
+                    val intent = context.packageManager.getLaunchIntentForPackage(sonosPkg)
+                    if (intent != null) {
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        return
+                    }
+                }
+                val webIntent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://play.sonos.com")
+                ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(webIntent)
+                return
+            }
+
+            if (origin == PlaybackOrigin.AIRPLAY) {
+                android.widget.Toast.makeText(context, "Streaming via AirPlay", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+
             val ctrl = activeController
             val sessionAct = ctrl?.sessionActivity
             if (sessionAct != null) {
@@ -241,20 +281,16 @@ object MediaMonitor {
             }
             val installedSpotify = CompanionAppInstaller.getInstalledSpotifyPackage(context)
             val installedAppleMusic = CompanionAppInstaller.getInstalledAppleMusicPackage(context)
-            val isAppleSource = currentState.source.contains("Apple", ignoreCase = true) ||
-                    currentState.packageName.contains("apple", ignoreCase = true)
-            val isSpotifySource = currentState.source.contains("Spotify", ignoreCase = true) ||
-                    currentState.packageName.contains("spotify", ignoreCase = true)
 
-            if (isAppleSource) {
+            if (origin == PlaybackOrigin.APPLE_MUSIC) {
                 if (CompanionAppInstaller.launchAppleMusic(context)) return
-            } else if (isSpotifySource) {
+            } else if (origin == PlaybackOrigin.SPOTIFY) {
                 if (CompanionAppInstaller.launchSpotify(context)) return
             }
 
             val targetPkg = currentState.packageName.ifEmpty {
-                if (isAppleSource) (installedAppleMusic ?: "com.apple.android.music")
-                else (installedSpotify ?: if (currentState.source.contains("Spotify", ignoreCase = true)) "com.spotify.music" else "")
+                if (origin == PlaybackOrigin.APPLE_MUSIC) (installedAppleMusic ?: "com.apple.android.music")
+                else (installedSpotify ?: if (origin == PlaybackOrigin.SPOTIFY) "com.spotify.music" else "")
             }
             if (targetPkg.isNotEmpty()) {
                 val intent = context.packageManager.getLaunchIntentForPackage(targetPkg)
