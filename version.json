@@ -1,7 +1,7 @@
 {
-  "versionCode": 91,
-  "versionName": "1.6.49",
+  "versionCode": 92,
+  "versionName": "1.6.50",
   "apkUrl": "https://github.com/Tech33/Portal-Frame/releases/latest/download/Frame.apk",
-  "sha256": "35a19d7c5e5b99d1c0bd6088d20f10f74f68228d8585a4f8e884e115eaa79d40",
-  "releaseNotes": "See the GitHub release notes for v1.6.49."
+  "sha256": "d56aefde2464e1ef55428628aaf301777ce32e2e891b49fffbc49f0efc0757ab",
+  "releaseNotes": "See the GitHub release notes for v1.6.50."
 }
