@@ -1075,7 +1075,7 @@ class SettingsActivity : ComponentActivity() {
         }
 
         val cardPortalIdentity: @Composable () -> Unit = {
-            Card("Phone Remote & Local Web Dashboard (message.html)") {
+            Card("Phone Remote & Local Web Dashboard (remote.html)") {
                 val displayName = ConfigReceiver.getDeviceDisplayName(ctx)
                 val shortId = ConfigReceiver.getDeviceShortId(ctx)
                 val localIp = remember { getLocalIpAddress() }
@@ -1174,7 +1174,7 @@ class SettingsActivity : ComponentActivity() {
                     val aesKey = CryptoUtils.deriveAesKey(currentChannel)
                     val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
                     val hostParam = if (localIp != null) "&host=${localIp}:8080" else ""
-                    val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/message.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
+                    val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
                     val qrBmp = remember(pairUrl) { generateQrBitmap(pairUrl, 360) }
 
                     Column(
@@ -1201,7 +1201,7 @@ class SettingsActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Auto-configures wireless APK upload and Spotify install.",
+                            text = "Auto-configures wireless APK upload, Spotify, and Snapcast install.",
                             color = Color(0xFF636366),
                             fontSize = 11.sp
                         )
@@ -1224,7 +1224,7 @@ class SettingsActivity : ComponentActivity() {
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "• Web Remote & Fleet: http://${localIp ?: "<Portal-IP>"}:8080/remote (or message.html)\n• 1-Click APK Installer: http://${localIp ?: "<Portal-IP>"}:8080/upload\n• Live Slideshow Stream: http://${localIp ?: "<Portal-IP>"}:8080/",
+                        text = "• Web Remote & Fleet: http://${localIp ?: "<Portal-IP>"}:8080/remote (or remote.html)\n• 1-Click APK Installer: http://${localIp ?: "<Portal-IP>"}:8080/upload\n• Live Slideshow Stream: http://${localIp ?: "<Portal-IP>"}:8080/",
                         color = PortalColors.TextMuted,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
@@ -1615,7 +1615,7 @@ class SettingsActivity : ComponentActivity() {
         val cardMediaAudio: @Composable () -> Unit = {
             Card("Media & Audio Streaming") {
                 Body(
-                    "Stream music from your iPhone, iPad, Mac, or Spotify using standalone companion apps (AirReceiver, AirScreen, Spotify Connect). Frame automatically displays the floating Now Playing mini-player over your photo slideshow.",
+                    "Stream music from Music Assistant (Snapcast), Spotify Connect, AirPlay, or Sonos. Frame automatically displays the floating Now Playing mini-player over your photo slideshow.",
                 )
                 Spacer(Modifier.height(10.dp))
                 Divider()
@@ -1628,7 +1628,7 @@ class SettingsActivity : ComponentActivity() {
                     label = "Now Playing Screen Widget",
                     key = ConfigReceiver.KEY_NOW_PLAYING_ENABLED,
                     def = ConfigReceiver.DEFAULT_NOW_PLAYING_ENABLED,
-                    subtitle = "Floating album art, title, and playback controls (⏮ ⏯ ⏭) when music is playing (Spotify, YouTube, AirPlay).",
+                    subtitle = "Floating album art, title, and playback controls (⏮ ⏯ ⏭) when music is playing (Snapcast/Music Assistant, Spotify, Sonos, AirPlay).",
                     iconRes = R.drawable.ic_music,
                     iconBg = Color(0xFF34C759),
                 )
@@ -1678,7 +1678,7 @@ class SettingsActivity : ComponentActivity() {
                     CycleRow(
                         label = "Idle Inactivity Timeout",
                         value = timeoutLabel,
-                        subtitle = "Auto-fades widget and terminates background Spotify app on timeout to save battery on Portal Go.",
+                        subtitle = "Auto-fades idle widget after inactivity and stops background Spotify playback to save battery on Portal Go.",
                         iconRes = R.drawable.ic_clock,
                         iconBg = Color(0xFFFF9500),
                     ) {
@@ -1702,7 +1702,7 @@ class SettingsActivity : ComponentActivity() {
                     )
                 }
                 val isSpotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(ctx)
-                val isAppleMusicInstalled = CompanionAppInstaller.isAppleMusicInstalled(ctx)
+                var isSnapcastInstalled by remember { mutableStateOf(CompanionAppInstaller.isSnapcastInstalled(ctx)) }
                 if (isSpotifyInstalled) {
                     Spacer(Modifier.height(10.dp))
                     ToggleRow(
@@ -1714,15 +1714,23 @@ class SettingsActivity : ComponentActivity() {
                         iconBg = Color(0xFF1DB954),
                     )
                 }
-                if (isAppleMusicInstalled) {
+                if (isSnapcastInstalled) {
                     Spacer(Modifier.height(10.dp))
                     ToggleRow(
-                        label = "Apple Music Shortcut Button",
-                        key = ConfigReceiver.KEY_APPLE_MUSIC_SHORTCUT,
-                        def = ConfigReceiver.DEFAULT_APPLE_MUSIC_SHORTCUT,
-                        subtitle = "Bottom-right floating shortcut to quickly open Apple Music from the photo slideshow.",
-                        iconRes = R.drawable.ic_apple_music,
-                        iconBg = Color(0xFFFA243C),
+                        label = "Snapcast Shortcut Button",
+                        key = ConfigReceiver.KEY_SNAPCAST_SHORTCUT,
+                        def = ConfigReceiver.DEFAULT_SNAPCAST_SHORTCUT,
+                        subtitle = "Bottom-right floating shortcut to quickly open Snapcast from the photo slideshow.",
+                        iconRes = R.drawable.ic_snapcast,
+                        iconBg = Color(0xFFFF6B35),
+                    )
+                    ToggleRow(
+                        label = "Auto-Start Snapcast Receiver",
+                        key = ConfigReceiver.KEY_SNAPCAST_AUTO_START,
+                        def = ConfigReceiver.DEFAULT_SNAPCAST_AUTO_START,
+                        subtitle = "Automatically launch Snapclient in the background on boot for Music Assistant playback.",
+                        iconRes = R.drawable.ic_music,
+                        iconBg = Color(0xFF007AFF),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -1841,66 +1849,130 @@ class SettingsActivity : ComponentActivity() {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(
+                var showSnapcastHostDialog by remember { mutableStateOf(false) }
+                var snapcastHostSaved by remember {
+                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_SNAPCAST_HOST, ConfigReceiver.DEFAULT_SNAPCAST_HOST) ?: "")
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0x12FFFFFF))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(14.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Apple Music",
-                                color = PortalColors.Text,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isAppleMusicInstalled) Color(0x3334C759) else Color(0x228E8E93))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    if (isAppleMusicInstalled) "Installed ✓" else "Companion App",
-                                    color = if (isAppleMusicInstalled) Color(0xFF34C759) else Color(0xFF8E8E93),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    "Snapcast (Music Assistant)",
+                                    color = PortalColors.Text,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
                                 )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Apple Music for Android. Stream your library and lossless tracks wirelessly behind photos.",
-                            color = PortalColors.Text.copy(alpha = 0.65f),
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    if (isAppleMusicInstalled) {
-                        SmallAction("Launch", true) {
-                            if (!CompanionAppInstaller.launchAppleMusic(ctx)) {
-                                Toast.makeText(ctx, "Could not launch Apple Music", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    } else {
-                        var installStatus by remember { mutableStateOf("") }
-                        Column(horizontalAlignment = Alignment.End) {
-                            SmallAction(if (installStatus.isEmpty()) "Install OTA" else "Installing…", installStatus.isEmpty()) {
-                                CompanionAppInstaller.installAppleMusic(ctx) { st ->
-                                    installStatus = st
-                                    Toast.makeText(ctx, st, Toast.LENGTH_SHORT).show()
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSnapcastInstalled) Color(0x3334C759) else Color(0x228E8E93))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        if (isSnapcastInstalled) "Installed ✓" else "Default Receiver",
+                                        color = if (isSnapcastInstalled) Color(0xFF34C759) else Color(0xFF8E8E93),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
-                            if (installStatus.isNotEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(installStatus, color = Color(0xFF007AFF), fontSize = 10.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Synced Snapcast audio receiver (Snapdroid) for Home Assistant / Music Assistant playback behind photos. ${if (snapcastHostSaved.isBlank()) "Server: Auto-discover (mDNS)" else "Server: $snapcastHostSaved"}",
+                                color = PortalColors.Text.copy(alpha = 0.65f),
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        if (isSnapcastInstalled) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                SmallAction("Launch", true) {
+                                    CompanionAppInstaller.startSnapcastIfEnabled(ctx, force = true)
+                                    if (!CompanionAppInstaller.launchSnapcast(ctx)) {
+                                        Toast.makeText(ctx, "Could not launch Snapcast", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                SmallAction("Server IP", false) {
+                                    showSnapcastHostDialog = true
+                                }
+                            }
+                        } else {
+                            var installStatus by remember { mutableStateOf("") }
+                            Column(horizontalAlignment = Alignment.End) {
+                                SmallAction(if (installStatus.isEmpty()) "Install OTA" else "Installing…", installStatus.isEmpty()) {
+                                    CompanionAppInstaller.installSnapcast(
+                                        context = ctx,
+                                        onInstalled = { isSnapcastInstalled = true },
+                                    ) { st ->
+                                        installStatus = st
+                                        Toast.makeText(ctx, st, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                if (installStatus.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(installStatus, color = Color(0xFF007AFF), fontSize = 10.sp)
+                                }
                             }
                         }
+                    }
+                    if (showSnapcastHostDialog) {
+                        var draftHost by remember(snapcastHostSaved) { mutableStateOf(snapcastHostSaved) }
+                        AlertDialog(
+                            onDismissRequest = { showSnapcastHostDialog = false },
+                            title = {
+                                Text("Music Assistant / Snapserver", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            },
+                            text = {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Optional host or IP:port (leave blank for automatic mDNS _snapcast._tcp discovery):",
+                                        color = PortalColors.TextMuted,
+                                        fontSize = 13.sp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = draftHost,
+                                        onValueChange = { draftHost = it },
+                                        placeholder = { Text("192.168.1.50:1704", color = Color.Gray, fontSize = 14.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val clean = draftHost.trim()
+                                    prefs.edit().putString(ConfigReceiver.KEY_SNAPCAST_HOST, clean).apply()
+                                    snapcastHostSaved = clean
+                                    showSnapcastHostDialog = false
+                                    if (isSnapcastInstalled) {
+                                        CompanionAppInstaller.startSnapcastIfEnabled(ctx, force = true)
+                                    }
+                                }) {
+                                    Text("Save & Connect", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showSnapcastHostDialog = false }) {
+                                    Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
+                                }
+                            },
+                            containerColor = PortalColors.Surface,
+                            shape = RoundedCornerShape(20.dp),
+                        )
                     }
                 }
             }
@@ -1916,7 +1988,7 @@ class SettingsActivity : ComponentActivity() {
                     "👆 Touch & Drag" to "Move the floating capsule anywhere on the screen.",
                     "⏯️ Double-Tap Capsule" to "Instantly pause or mute playback with tactile spring feedback.",
                     "⏭️ Swipe Left / Right" to "Swipe across the capsule to skip to the next or previous track.",
-                    "🎵 Tap Album Art / Title" to "Directly opens the active player (Spotify Connect / SmartTube).",
+                    "🎵 Tap Album Art / Title" to "Directly opens the active player (Spotify Connect / Snapcast / Sonos / SmartTube).",
                     "⏸️ Tap Play / Pause" to "Direct one-tap toggle for music playback."
                 )
                 gestures.forEachIndexed { i, (title, desc) ->
@@ -1966,6 +2038,7 @@ class SettingsActivity : ComponentActivity() {
                         
                         Body("Broker: ${if (host.isEmpty()) "Not configured" else "$host:$port"}")
                         if (user.isNotEmpty()) Body("User: $user")
+                        Body("Topic Prefix: ${MqttManager.getEffectiveTopicPrefix(ctx)}")
                         Spacer(Modifier.height(8.dp))
                         SecondaryBtn("Configure MQTT Connection") {
                             showMqttConfigDialog = true
@@ -2666,7 +2739,7 @@ class SettingsActivity : ComponentActivity() {
         var portStr by remember { mutableStateOf(prefs.getInt(ConfigReceiver.KEY_MQTT_PORT, 1883).toString()) }
         var user by remember { mutableStateOf(prefs.getString(ConfigReceiver.KEY_MQTT_USER, "") ?: "") }
         var pass by remember { mutableStateOf(prefs.getString(ConfigReceiver.KEY_MQTT_PASS, "") ?: "") }
-        var prefix by remember { mutableStateOf(prefs.getString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, "portal") ?: "portal") }
+        var prefix by remember { mutableStateOf(prefs.getString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, "") ?: "") }
 
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -2713,12 +2786,12 @@ class SettingsActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("Topic Prefix:", color = PortalColors.TextMuted, fontSize = 13.sp)
+                    Text("Topic Prefix (blank = auto per Portal):", color = PortalColors.TextMuted, fontSize = 13.sp)
                     Spacer(Modifier.height(4.dp))
                     androidx.compose.material3.OutlinedTextField(
                         value = prefix,
                         onValueChange = { prefix = it },
-                        placeholder = { Text("portal", color = Color.Gray, fontSize = 14.sp) },
+                        placeholder = { Text("Auto: ${MqttManager.getEffectiveTopicPrefix(ctx)}", color = Color.Gray, fontSize = 14.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2733,7 +2806,7 @@ class SettingsActivity : ComponentActivity() {
                             .putInt(ConfigReceiver.KEY_MQTT_PORT, p)
                             .putString(ConfigReceiver.KEY_MQTT_USER, user.trim())
                             .putString(ConfigReceiver.KEY_MQTT_PASS, pass.trim())
-                            .putString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, prefix.trim().ifEmpty { "portal" })
+                            .putString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, prefix.trim())
                             .apply()
                         MqttManager.getInstance(ctx).apply {
                             stop()

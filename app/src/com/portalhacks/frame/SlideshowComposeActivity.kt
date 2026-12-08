@@ -204,14 +204,22 @@ class SlideshowComposeActivity : ComponentActivity() {
             }
         }
 
-        // 0.3 Remote Apple Music Install Command: #install:applemusic or #applemusic
-        if (trimmed.contains("#install:applemusic", ignoreCase = true) || trimmed.equals("#applemusic", ignoreCase = true) || trimmed.startsWith("#applemusic:", ignoreCase = true)) {
+        // 0.3 Remote Snapcast Install Command: #install:snapcast or #snapcast (alias #snapdroid)
+        if (trimmed.contains("#install:snapcast", ignoreCase = true) ||
+            trimmed.contains("#install:snapdroid", ignoreCase = true) ||
+            trimmed.equals("#snapcast", ignoreCase = true) ||
+            trimmed.startsWith("#snapcast:", ignoreCase = true) ||
+            trimmed.equals("#snapdroid", ignoreCase = true) ||
+            trimmed.startsWith("#snapdroid:", ignoreCase = true)
+        ) {
             val parts = trimmed.split(":")
-            val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("applemusic", true)) parts[1].trim() else "all"
+            val targetId = if (parts.size >= 3) parts[2].trim()
+            else if (parts.size == 2 && !parts[1].equals("snapcast", true) && !parts[1].equals("snapdroid", true)) parts[1].trim()
+            else "all"
             if (CloudRelayPoller.matchesDevice(this, targetId)) {
-                controller.showTemporaryBanner("⬇️ Downloading & installing Apple Music in background…")
+                controller.showTemporaryBanner("⬇️ Downloading & installing Snapcast in background…")
                 if (!fromPoller) {
-                    CompanionAppInstaller.installAppleMusic(this) { status ->
+                    CompanionAppInstaller.installSnapcast(this) { status ->
                         controller.showTemporaryBanner(status)
                     }
                 }
@@ -462,6 +470,8 @@ class SlideshowComposeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AlbumCache.setContext(this)
+        AutoUpdateWorker.reportSuccessIfUpgraded(this)
+        AutoUpdateWorker.postHeartbeat(this)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -484,6 +494,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         ScreenControl.enableAccessibility(this)
         ScreenControl.enableNotificationListener(this)
         SonosMonitor.start(this)
+        CompanionAppInstaller.ensureSnapcastInstalledAndRunning(this)
 
         loader = ImageLoader(this)
         val root = FrameLayout(this).apply {

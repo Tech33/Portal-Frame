@@ -91,16 +91,14 @@ Each release publishes a **`version.json`** on GitHub (repo root and attached to
 - **Multi-Album Rotation**: Add as many albums as you like; merge or interleave them seamlessly.
 - **Side-by-Side Portraits**: Pairs vertical photos automatically for landscape displays.
 
-### 🏡 Home Assistant & MQTT Integration
-- **Zero-Config Auto-Discovery**: Automatically exposes the Portal as a rich Home Assistant device over standard MQTT:
-  - **Screen Power Switch**: Turn physical display sleep and wake on/off via automations.
-  - **Screen Brightness Slider**: Smooth backlight control.
-  - **Media Volume Control**: Adjust playback volume.
-  - **Chimes & Alert Tones**: Play doorbell chimes and alert beeps remotely.
-  - **Battery Sensors**: Live battery level, charging state, and AC power status.
-  - **Ambient Light & Sound Level**: Real-time lux reading and room noise level monitoring.
-  - **Broadcast Message Text & Entity**: Push instant announcements and banner messages from Home Assistant.
-  - **Embedded HA Dashboard**: Quick one-tap floating pill to open your native Home Assistant dashboard.
+### 🏡 Home Assistant, MQTT & Music Assistant Integration
+- **Multi-Portal MQTT Auto-Discovery**: Automatically exposes each Portal (`portal_<id>`) with MQTT Last Will availability, per-entity availability tracking, and rich controls & sensors:
+  - **Screen Power Switch & Brightness Light**: Turn physical display sleep/wake on/off and adjust backlight brightness smoothly.
+  - **Media Volume & Now Playing Bridge**: Adjust playback volume, see track/artist/source in HA (`Now Playing` sensor), trigger Play/Pause/Next/Prev, and push Music Assistant metadata (`POST /api/media/update` or `$prefix/media/set`) to show album art and controls on Frame while **Snapcast (`snapcast.apk`)** streams synced audio.
+  - **Snapcast & OTA Update Entities**: Monitor Snapcast receiver status, restart Snapclient remotely, check app version (`App Version` sensor), and trigger background OTA updates from HA.
+  - **Photo Showcase, Transition & Album Sync**: Switch showcase modes (`recent_trip`, `recently_added`, `last_7_days`, `all`), transitions, widget opacity, or force album syncs.
+  - **Chimes, Alert Tones & Sensors**: Play doorbell chimes/alert beeps, monitor battery %, illuminance lux, ambient sound level, and tap/knock gestures.
+  - **Embedded HA Dashboard & Web Remote (`remote.html`)**: One-tap floating pill to open your native Home Assistant dashboard, plus [remote.html](remote.html) for multi-Portal fleet telemetry, version tracking, notes, and OTA triggers.
 
 ### 📍 Smart Broadcast Announcements & Trip Showcases
 - **Location Clue Recognition**: Broadcast messages like *"Our trip to Portugal! 🇵🇹"* or *"Visiting Dublin"* automatically detect the destination and isolate photos taken during that vacation.

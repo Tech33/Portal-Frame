@@ -43,6 +43,20 @@ object MediaReceivers {
             downloadTip = "Obtain Spotify APK via APKMirror or Aurora Store on OpenPortal."
         ),
         ReceiverItem(
+            id = "snapcast",
+            name = "Snapcast (Music Assistant)",
+            protocol = "Snapcast Synced Audio (TCP 1704)",
+            shortDesc = "Synchronized multi-room audio receiver for Music Assistant & Home Assistant.",
+            packageNames = listOf(CompanionAppInstaller.SNAPCAST_PACKAGE),
+            setupSteps = listOf(
+                "Installed automatically with Portal-Frame (or via Settings / Provisioning).",
+                "Portal discovers Music Assistant's Snapserver via mDNS (_snapcast._tcp) automatically, or enter your server IP in Settings.",
+                "In Music Assistant → Settings → Players, select this Portal as a Snapcast player.",
+                "Stream synchronized music across rooms while Frame displays your photos."
+            ),
+            downloadTip = "Auto-installed OTA via Frame or bundled as snapcast.apk in GitHub Releases."
+        ),
+        ReceiverItem(
             id = "smarttube",
             name = "SmartTube (YouTube Music)",
             protocol = "Link with TV Code",
@@ -75,7 +89,7 @@ object MediaReceivers {
                 "Sideload AirReceiver or AirScreen APK via OpenPortal.",
                 "Open the app on Portal and enable the AirPlay Audio background service.",
                 "On your iPhone, swipe down Control Center, tap the AirPlay icon, and choose Portal Go.",
-                "All audio (Spotify, Apple Music, Podcasts, YouTube) pipes directly to Portal."
+                "All audio (Spotify, Music, Podcasts, YouTube) pipes directly to Portal."
             ),
             downloadTip = "AirReceiver or AirScreen APKs can be sideloaded via OpenPortal browser or ADB."
         )

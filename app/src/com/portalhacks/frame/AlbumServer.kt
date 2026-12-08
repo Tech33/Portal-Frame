@@ -167,15 +167,15 @@ class AlbumServer(
                     sendResponse(socket, 200, "OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
                 }
 
-                // 1-Tap redirect to Web Dashboard (message.html) with auto-credentials
-                method == "GET" && (rawPath == "/remote" || rawPath == "/dashboard" || rawPath == "/message.html" || rawPath == "/control") -> {
+                // 1-Tap redirect to Web Remote Dashboard (remote.html) with auto-credentials
+                method == "GET" && (rawPath == "/remote" || rawPath == "/dashboard" || rawPath == "/remote.html" || rawPath == "/message.html" || rawPath == "/control") -> {
                     val channel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
                     val aesKey = CryptoUtils.deriveAesKey(channel)
                     val shortId = ConfigReceiver.getDeviceShortId(context)
                     val displayName = java.net.URLEncoder.encode(ConfigReceiver.getDeviceDisplayName(context), "UTF-8")
                     val host = socket.localAddress?.hostAddress ?: ""
                     val hostParam = if (host.isNotEmpty() && !host.startsWith("127.")) "&host=${host}:8080" else ""
-                    val dest = "https://raw.githack.com/Tech33/Portal-Frame/main/message.html?channel=$channel&key=$aesKey&id=$shortId&name=$displayName$hostParam&v=1.6.28"
+                    val dest = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$channel&key=$aesKey&id=$shortId&name=$displayName$hostParam&v=1.6.28"
                     val resp = "HTTP/1.1 302 Found\r\nLocation: $dest\r\nConnection: close\r\n\r\n"
                     socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
                     socket.getOutputStream().flush()
@@ -317,7 +317,7 @@ class AlbumServer(
                         .put("customMessage", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: "")
                         .put("media", mediaObj)
                         .put("spotifyInstalled", CompanionAppInstaller.isSpotifyInstalled(context))
-                        .put("appleMusicInstalled", CompanionAppInstaller.isAppleMusicInstalled(context))
+                        .put("snapcastInstalled", CompanionAppInstaller.isSnapcastInstalled(context))
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", status.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -388,11 +388,18 @@ class AlbumServer(
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
-                // Remote Apple Music Installation
-                (method == "POST" || method == "GET") && (rawPath == "/api/apps/applemusic/install" || rawPath == "/api/apps/apple/install") -> {
+                // Remote Snapcast (Music Assistant) Installation
+                (method == "POST" || method == "GET") && (rawPath == "/api/apps/snapcast/install" || rawPath == "/api/apps/snapdroid/install") -> {
                     val url = parseQueryParam(queryString, "url")
-                    CompanionAppInstaller.installAppleMusic(context, url)
-                    val resp = JSONObject().put("status", "ok").put("message", "Apple Music installation initiated in background")
+                    CompanionAppInstaller.installSnapcast(context, url)
+                    val resp = JSONObject().put("status", "ok").put("message", "Snapcast installation initiated in background")
+                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                // Remote Snapcast Service Start
+                (method == "POST" || method == "GET") && rawPath == "/api/apps/snapcast/start" -> {
+                    CompanionAppInstaller.startSnapcastIfEnabled(context, force = true)
+                    val resp = JSONObject().put("status", "ok").put("message", "Snapcast start triggered")
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -401,8 +408,8 @@ class AlbumServer(
                     val resp = JSONObject()
                         .put("spotifyInstalled", CompanionAppInstaller.isSpotifyInstalled(context))
                         .put("spotifyPackage", CompanionAppInstaller.getInstalledSpotifyPackage(context) ?: "")
-                        .put("appleMusicInstalled", CompanionAppInstaller.isAppleMusicInstalled(context))
-                        .put("appleMusicPackage", CompanionAppInstaller.getInstalledAppleMusicPackage(context) ?: "")
+                        .put("snapcastInstalled", CompanionAppInstaller.isSnapcastInstalled(context))
+                        .put("snapcastPackage", CompanionAppInstaller.getInstalledSnapcastPackage(context) ?: "")
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -468,7 +475,7 @@ class AlbumServer(
                     }
                 }
 
-                // Remote Rename from message.html
+                // Remote Rename from remote.html
                 method == "POST" && (rawPath == "/api/fleet/rename" || rawPath == "/fleet/rename") -> {
                     val bodyStr = readBodyString(input, contentLength)
                     val newName = parseFormParam(bodyStr, "name") ?: parseJsonField(bodyStr, "name") ?: ""
@@ -480,6 +487,18 @@ class AlbumServer(
                         .put("status", "saved")
                         .put("name", ConfigReceiver.getDeviceDisplayName(context))
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                // Receive Now Playing metadata pushed from Home Assistant / Music Assistant
+                method == "POST" && (rawPath == "/api/media/update" || rawPath == "/media/update") -> {
+                    val bodyStr = readBodyString(input, contentLength)
+                    val ok = MediaMonitor.updateFromExternalJson(bodyStr, context)
+                    if (ok) {
+                        val resp = JSONObject().put("status", "ok")
+                        sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                    } else {
+                        sendResponse(socket, 400, "Bad Request", "application/json; charset=utf-8", "{\"error\":\"Invalid JSON payload\"}".toByteArray(Charsets.UTF_8))
+                    }
                 }
 
                 // Remote Media Control (Play/Pause, Next, Prev, Launch)
@@ -500,8 +519,8 @@ class AlbumServer(
                 method == "GET" && (rawPath == "/upload" || rawPath == "/apk") -> {
                     val deviceName = ConfigReceiver.getDeviceDisplayName(context)
                     val isSpotify = CompanionAppInstaller.isSpotifyInstalled(context)
-                    val isAppleMusic = CompanionAppInstaller.isAppleMusicInstalled(context)
-                    sendResponse(socket, 200, "OK", "text/html; charset=utf-8", getUploadApkHtml(deviceName, isSpotify, isAppleMusic).toByteArray(Charsets.UTF_8))
+                    val isSnapcast = CompanionAppInstaller.isSnapcastInstalled(context)
+                    sendResponse(socket, 200, "OK", "text/html; charset=utf-8", getUploadApkHtml(deviceName, isSpotify, isSnapcast).toByteArray(Charsets.UTF_8))
                 }
 
                 // Form to add album via QR code
@@ -1756,7 +1775,7 @@ class AlbumServer(
         """.trimIndent()
     }
 
-    private fun getUploadApkHtml(deviceName: String, isSpotifyInstalled: Boolean, isAppleMusicInstalled: Boolean): String {
+    private fun getUploadApkHtml(deviceName: String, isSpotifyInstalled: Boolean, isSnapcastInstalled: Boolean): String {
         val safeName = sanitizeHtml(deviceName)
         return """
             <!DOCTYPE html>
@@ -1859,10 +1878,10 @@ class AlbumServer(
                 }
                 .btn-spotify:active { transform: scale(0.98); }
                 .btn-spotify:disabled { opacity: 0.5; cursor: not-allowed; }
-                .btn-applemusic {
+                .btn-snapcast {
                   width: 100%;
                   height: 48px;
-                  background: #FA243C;
+                  background: #FF6B35;
                   border: none;
                   border-radius: 14px;
                   color: #FFFFFF;
@@ -1873,11 +1892,11 @@ class AlbumServer(
                   align-items: center;
                   justify-content: center;
                   gap: 8px;
-                  box-shadow: 0 4px 16px rgba(250, 36, 60, 0.35);
+                  box-shadow: 0 4px 16px rgba(255, 107, 53, 0.35);
                   transition: transform 0.1s, opacity 0.2s;
                 }
-                .btn-applemusic:active { transform: scale(0.98); }
-                .btn-applemusic:disabled { opacity: 0.5; cursor: not-allowed; }
+                .btn-snapcast:active { transform: scale(0.98); }
+                .btn-snapcast:disabled { opacity: 0.5; cursor: not-allowed; }
                 .file-drop {
                   border: 2px dashed rgba(255, 255, 255, 0.2);
                   border-radius: 14px;
@@ -1977,16 +1996,16 @@ class AlbumServer(
                   <div id="spotify-status" class="status-msg"></div>
                 </div>
 
-                <!-- Section 2: 1-Click Apple Music -->
+                <!-- Section 2: 1-Click Snapcast (Music Assistant) -->
                 <div class="section">
                   <div class="section-title">
-                    <span>🍎</span> Apple Music
+                    <span>🔊</span> Snapcast (Music Assistant)
                   </div>
-                  <p class="section-desc">Installs Apple Music for Android. Stream your library and lossless tracks wirelessly behind photos.</p>
-                  <button id="applemusic-btn" class="btn-applemusic" onclick="installAppleMusic()">
-                    <span>⚡</span> ${if (isAppleMusicInstalled) "Reinstall / Update Apple Music" else "1-Click Install Apple Music"}
+                  <p class="section-desc">Installs Snapcast client (Snapdroid) for synchronized multi-room Music Assistant playback behind photos.</p>
+                  <button id="snapcast-btn" class="btn-snapcast" onclick="installSnapcast()">
+                    <span>⚡</span> ${if (isSnapcastInstalled) "Reinstall / Update Snapcast" else "1-Click Install Snapcast"}
                   </button>
-                  <div id="applemusic-status" class="status-msg"></div>
+                  <div id="snapcast-status" class="status-msg"></div>
                 </div>
 
                 <!-- Section 3: Direct Upload Any APK -->
@@ -2049,20 +2068,20 @@ class AlbumServer(
                   }
                 }
 
-                async function installAppleMusic() {
-                  const btn = document.getElementById('applemusic-btn');
-                  const status = document.getElementById('applemusic-status');
+                async function installSnapcast() {
+                  const btn = document.getElementById('snapcast-btn');
+                  const status = document.getElementById('snapcast-status');
                   btn.disabled = true;
                   btn.innerText = 'Connecting to download server…';
                   status.className = 'status-msg info';
-                  status.innerText = 'Downloading Apple Music APK on Portal…';
+                  status.innerText = 'Downloading Snapcast APK on Portal…';
 
                   try {
-                    const res = await fetch('/api/apps/applemusic/install', { method: 'POST' });
+                    const res = await fetch('/api/apps/snapcast/install', { method: 'POST' });
                     const data = await res.json();
                     if (data.status === 'ok') {
                       status.className = 'status-msg success';
-                      status.innerText = '✓ Download & Auto-install started! Check Portal screen in ~15s.';
+                      status.innerText = '✓ Download & Auto-install started! Check Portal screen in ~10s.';
                       btn.innerText = '✓ Install Initiated';
                     } else {
                       throw new Error(data.message || 'Unknown error');
@@ -2071,7 +2090,7 @@ class AlbumServer(
                     status.className = 'status-msg error';
                     status.innerText = 'Failed: ' + e.message;
                     btn.disabled = false;
-                    btn.innerText = '⚡ 1-Click Install Apple Music';
+                    btn.innerText = '⚡ 1-Click Install Snapcast';
                   }
                 }
 

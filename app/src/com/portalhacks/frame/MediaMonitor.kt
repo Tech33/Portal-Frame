@@ -2,12 +2,17 @@ package com.portalhacks.frame
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 /**
  * Unified media monitor and transport hub for Portal-Frame.
@@ -45,6 +50,11 @@ object MediaMonitor {
 
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val artExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "media-art-fetch").apply { isDaemon = true }
+    }
+    @Volatile
+    private var lastExternalArtUrl: String = ""
 
     @Volatile
     var isListenerConnected: Boolean = false
@@ -57,6 +67,9 @@ object MediaMonitor {
 
     @Volatile
     var sonosActionCallback: ((action: String, arg: Any?) -> Unit)? = null
+
+    @Volatile
+    var externalActionCallback: ((action: String, arg: Any?) -> Unit)? = null
 
     fun addListener(listener: Listener) {
         if (!listeners.contains(listener)) {
@@ -111,7 +124,7 @@ object MediaMonitor {
             title = safeTitle,
             artist = safeArtist,
             album = album.trim(),
-            art = art ?: if (isPlaying && safeTitle == currentState.title) currentState.art else null,
+            art = art ?: if (safeTitle.isNotEmpty() && safeTitle == currentState.title) currentState.art else null,
             source = source,
             packageName = packageName,
             deviceName = effectiveDevice,
@@ -119,13 +132,130 @@ object MediaMonitor {
             timestamp = System.currentTimeMillis()
         )
         currentState = newState
-        mainHandler.post {
-            for (l in listeners) {
-                try {
-                    l.onMediaStateChanged(newState)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error in media listener", e)
+        notifyListeners()
+    }
+
+    internal fun applyExternalMedia(
+        isPlaying: Boolean,
+        title: String,
+        artist: String = "",
+        album: String = "",
+        source: String = "Music Assistant",
+        artUrl: String = "",
+        deviceName: String = "",
+        volume: Int = -1,
+        context: Context? = null
+    ) {
+        val cleanTitle = title.trim()
+        if (!isPlaying && cleanTitle.isEmpty()) {
+            lastExternalArtUrl = ""
+            clear()
+            return
+        }
+
+        val effectiveSource = source.trim().ifEmpty { "Music Assistant" }
+        val effectiveDevice = deviceName.trim()
+            .ifEmpty { context?.let { ConfigReceiver.getDeviceDisplayName(it) } ?: "Portal" }
+        val cleanArtUrl = artUrl.trim()
+        val pkg = if (classifySource(effectiveSource) == PlaybackOrigin.SNAPCAST) CompanionAppInstaller.SNAPCAST_PACKAGE else ""
+        if (cleanArtUrl.isEmpty()) lastExternalArtUrl = ""
+
+        update(
+            isPlaying = isPlaying,
+            title = cleanTitle,
+            artist = artist,
+            album = album,
+            art = null,
+            source = effectiveSource,
+            packageName = pkg,
+            deviceName = effectiveDevice,
+            volume = volume
+        )
+
+        if (cleanArtUrl.startsWith("http://", ignoreCase = true) || cleanArtUrl.startsWith("https://", ignoreCase = true)) {
+            if (cleanArtUrl != lastExternalArtUrl || currentState.art == null) {
+                lastExternalArtUrl = cleanArtUrl
+                fetchExternalAlbumArt(cleanArtUrl, cleanTitle)
+            }
+        }
+    }
+
+    /**
+     * Parses external media state pushed from Home Assistant / Music Assistant
+     * (`POST /api/media/update` or MQTT `$prefix/media/set`) and fetches artwork when given.
+     */
+    fun updateFromExternalJson(
+        rawJson: String,
+        context: Context? = null,
+        defaultSource: String = "Music Assistant"
+    ): Boolean {
+        return try {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty() || trimmed.equals("clear", ignoreCase = true) || trimmed.equals("idle", ignoreCase = true)) {
+                lastExternalArtUrl = ""
+                clear()
+                return true
+            }
+            val json = JSONObject(trimmed)
+            val stateStr = (json.optString("state", "") as String?)?.trim() ?: ""
+            val isPlaying = when {
+                json.has("isPlaying") -> json.optBoolean("isPlaying", false)
+                json.has("playing") -> json.optBoolean("playing", false)
+                stateStr.isNotEmpty() -> stateStr.equals("playing", ignoreCase = true)
+                else -> true
+            }
+            val title = ((json.optString("title", "") as String?)?.ifEmpty { json.optString("track", "") as String? })?.trim() ?: ""
+            val artist = (json.optString("artist", "") as String?)?.trim() ?: ""
+            val album = (json.optString("album", "") as String?)?.trim() ?: ""
+            val source = ((json.optString("source", "") as String?)?.trim() ?: "").ifEmpty { defaultSource }
+            val deviceName = ((json.optString("deviceName", "") as String?)?.ifEmpty { json.optString("player", "") as String? })?.trim() ?: ""
+            val artUrl = ((json.optString("artUrl", "") as String?)?.ifEmpty { json.optString("entity_picture", "") as String? })?.trim() ?: ""
+            val rawVol = if (json.has("volume")) json.optDouble("volume", -1.0) else -1.0
+            val vol = when {
+                rawVol > 0.0 && rawVol <= 1.0 && !json.optBoolean("volume_is_percent", false) ->
+                    (rawVol * 100.0).toInt().coerceIn(0, 100)
+                rawVol >= 0.0 -> rawVol.toInt().coerceIn(0, 100)
+                else -> -1
+            }
+
+            applyExternalMedia(
+                isPlaying = isPlaying,
+                title = title,
+                artist = artist,
+                album = album,
+                source = source,
+                artUrl = artUrl,
+                deviceName = deviceName,
+                volume = vol,
+                context = context
+            )
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed parsing external media JSON: ${e.message}")
+            false
+        }
+    }
+
+    private fun fetchExternalAlbumArt(artUrl: String, expectedTitle: String) {
+        artExecutor.execute {
+            try {
+                val conn = (URL(artUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 8000
+                    instanceFollowRedirects = true
                 }
+                if (conn.responseCode in 200..299) {
+                    val bmp = conn.inputStream.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                    if (bmp != null && currentState.title == expectedTitle) {
+                        currentState = currentState.copy(art = bmp)
+                        notifyListeners()
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.d(TAG, "Failed fetching external album art ($artUrl): ${e.message}")
             }
         }
     }
@@ -156,8 +286,11 @@ object MediaMonitor {
             } else {
                 ctrl.transportControls.play()
             }
-        } else if (context != null) {
-            sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        } else {
+            externalActionCallback?.invoke("play_pause", null)
+            if (context != null) {
+                sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
         }
     }
 
@@ -172,8 +305,11 @@ object MediaMonitor {
         }
         if (activeController != null) {
             activeController?.transportControls?.skipToNext()
-        } else if (context != null) {
-            sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+        } else {
+            externalActionCallback?.invoke("next", null)
+            if (context != null) {
+                sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+            }
         }
     }
 
@@ -188,8 +324,11 @@ object MediaMonitor {
         }
         if (activeController != null) {
             activeController?.transportControls?.skipToPrevious()
-        } else if (context != null) {
-            sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        } else {
+            externalActionCallback?.invoke("prev", null)
+            if (context != null) {
+                sendMediaKeyEvent(context, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            }
         }
     }
 
@@ -213,6 +352,9 @@ object MediaMonitor {
                 Log.w(TAG, "Failed setting audio stream volume", e)
             }
         }
+        if (activeController == null) {
+            externalActionCallback?.invoke("volume", safeVol)
+        }
         currentState = currentState.copy(volume = safeVol)
         notifyListeners()
     }
@@ -234,7 +376,7 @@ object MediaMonitor {
     enum class PlaybackOrigin {
         SONOS,
         AIRPLAY,
-        APPLE_MUSIC,
+        SNAPCAST,
         SPOTIFY,
         OTHER,
     }
@@ -242,7 +384,10 @@ object MediaMonitor {
     fun classifySource(source: String, packageName: String = ""): PlaybackOrigin = when {
         source.contains("Sonos", ignoreCase = true) || packageName.contains("sonos", ignoreCase = true) -> PlaybackOrigin.SONOS
         source.equals("AirPlay", ignoreCase = true) -> PlaybackOrigin.AIRPLAY
-        source.contains("Apple", ignoreCase = true) || packageName.contains("apple", ignoreCase = true) -> PlaybackOrigin.APPLE_MUSIC
+        source.contains("Snapcast", ignoreCase = true) ||
+            source.contains("Music Assistant", ignoreCase = true) ||
+            packageName.contains("snapcast", ignoreCase = true) ||
+            packageName.contains("snapdroid", ignoreCase = true) -> PlaybackOrigin.SNAPCAST
         source.contains("Spotify", ignoreCase = true) || packageName.contains("spotify", ignoreCase = true) -> PlaybackOrigin.SPOTIFY
         else -> PlaybackOrigin.OTHER
     }
@@ -280,17 +425,20 @@ object MediaMonitor {
                 return
             }
             val installedSpotify = CompanionAppInstaller.getInstalledSpotifyPackage(context)
-            val installedAppleMusic = CompanionAppInstaller.getInstalledAppleMusicPackage(context)
 
-            if (origin == PlaybackOrigin.APPLE_MUSIC) {
-                if (CompanionAppInstaller.launchAppleMusic(context)) return
+            if (origin == PlaybackOrigin.SNAPCAST) {
+                if (CompanionAppInstaller.launchSnapcast(context)) return
             } else if (origin == PlaybackOrigin.SPOTIFY) {
                 if (CompanionAppInstaller.launchSpotify(context)) return
             }
 
             val targetPkg = currentState.packageName.ifEmpty {
-                if (origin == PlaybackOrigin.APPLE_MUSIC) (installedAppleMusic ?: "com.apple.android.music")
-                else (installedSpotify ?: if (origin == PlaybackOrigin.SPOTIFY) "com.spotify.music" else "")
+                when (origin) {
+                    PlaybackOrigin.SNAPCAST -> CompanionAppInstaller.getInstalledSnapcastPackage(context)
+                        ?: CompanionAppInstaller.SNAPCAST_PACKAGE
+                    PlaybackOrigin.SPOTIFY -> installedSpotify ?: "com.spotify.music"
+                    else -> installedSpotify ?: ""
+                }
             }
             if (targetPkg.isNotEmpty()) {
                 val intent = context.packageManager.getLaunchIntentForPackage(targetPkg)
@@ -300,9 +448,9 @@ object MediaMonitor {
                     return
                 }
             }
-            // Fallback for Spotify or Apple Music standalone on Portal
+            // Fallback for Spotify or Snapcast standalone on Portal
             if (CompanionAppInstaller.launchSpotify(context)) return
-            if (CompanionAppInstaller.launchAppleMusic(context)) return
+            if (CompanionAppInstaller.launchSnapcast(context)) return
 
             android.widget.Toast.makeText(context, "Music player is not installed on this Portal", android.widget.Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {

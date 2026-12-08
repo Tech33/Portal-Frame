@@ -59,10 +59,10 @@ class SensorBridge(
     private var lastTempMs = 0L
     private var lastTemp = Float.MIN_VALUE
 
-    @Volatile private var deviceId: String = ""
+    @Volatile private var topicPrefix: String = "portal"
 
-    fun start(deviceId: String) {
-        this.deviceId = deviceId
+    fun start(topicPrefix: String) {
+        this.topicPrefix = topicPrefix.trim().trim('/').ifEmpty { "portal" }
         val manager = sm ?: return
 
         manager.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
@@ -105,8 +105,7 @@ class SensorBridge(
         if (now - lastLightMs < LIGHT_THROTTLE_MS && abs(lux - lastLux) < LIGHT_MIN_DELTA) return
         lastLightMs = now
         lastLux = lux
-        val prefix = "portal-frame/$deviceId"
-        onPublish("$prefix/illuminance/state", "%.1f".format(lux), 0)
+        onPublish("$topicPrefix/illuminance/state", "%.1f".format(lux), 0)
     }
 
     private fun handleRgb(event: SensorEvent) {
@@ -116,9 +115,8 @@ class SensorBridge(
         val r = event.values.getOrElse(0) { 0f }
         val g = event.values.getOrElse(1) { 0f }
         val b = event.values.getOrElse(2) { 0f }
-        val prefix = "portal-frame/$deviceId"
         onPublish(
-            "$prefix/rgb/state",
+            "$topicPrefix/rgb/state",
             """{"r":${"%.1f".format(r)},"g":${"%.1f".format(g)},"b":${"%.1f".format(b)}}""",
             0
         )
@@ -130,8 +128,7 @@ class SensorBridge(
         if (now - lastTempMs < TEMP_THROTTLE_MS && abs(c - lastTemp) < TEMP_MIN_DELTA) return
         lastTempMs = now
         lastTemp = c
-        val prefix = "portal-frame/$deviceId"
-        onPublish("$prefix/temperature/state", "%.1f".format(c), 0)
+        onPublish("$topicPrefix/temperature/state", "%.1f".format(c), 0)
     }
 
     private fun handleAccel(event: SensorEvent) {
@@ -160,11 +157,10 @@ class SensorBridge(
                 else -> if (isCipher) { if (lz > 0) "up" else "down" } else { if (lz > 0) "front" else "back" }
             }
             Log.i(TAG, "Tap detected: $dir force=%.1f threshold=%.1f".format(force, threshold))
-            val prefix = "portal-frame/$deviceId"
-            onPublish("$prefix/tap/state", dir, 0)
+            onPublish("$topicPrefix/tap/state", dir, 0)
             handler.removeCallbacksAndMessages("tap_reset")
             handler.postAtTime({
-                onPublish("$prefix/tap/state", "none", 0)
+                onPublish("$topicPrefix/tap/state", "none", 0)
             }, "tap_reset", SystemClock.uptimeMillis() + TAP_RESET_MS)
         }
     }

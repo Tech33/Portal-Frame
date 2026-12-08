@@ -23,6 +23,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocketFactory
@@ -31,8 +32,9 @@ import kotlin.concurrent.thread
 /**
  * Pure Kotlin MQTT 3.1.1 Client with zero external dependencies.
  *
- * Automatically discovers all device controls (Screen, Brightness, Volume, Battery,
- * Custom Messages, Photo Controls, Dashboard) into Home Assistant.
+ * Automatically discovers Portal controls and sensors (Screen, Brightness, Volume, Battery,
+ * Custom Messages, Photos/Showcases, OTA Version, Snapcast, Music Assistant Now Playing, and Dashboard)
+ * into Home Assistant with per-Portal topic isolation and MQTT Last Will availability.
  */
 class MqttManager private constructor(context: Context) {
 
@@ -58,10 +60,19 @@ class MqttManager private constructor(context: Context) {
         if (!androidId.isNullOrEmpty()) "portal_$androidId" else "portal_frame"
     }
 
-    private val deviceName = "Meta Portal Frame"
+    private fun resolveDeviceName(): String =
+        ConfigReceiver.getDeviceDisplayName(appContext)
+
+    private val mediaListener = object : MediaMonitor.Listener {
+        override fun onMediaStateChanged(state: MediaMonitor.State) {
+            if (!isRunning.get() || socket == null) return
+            publishMediaState(getPrefix(), state)
+        }
+    }
 
     companion object {
         private const val TAG = "PortalFrame-MQTT"
+
         @Volatile
         private var instance: MqttManager? = null
 
@@ -79,6 +90,27 @@ class MqttManager private constructor(context: Context) {
                 getInstance(context).stop()
             }
         }
+
+        /**
+         * Resolves a collision-free MQTT topic prefix per Portal.
+         * Leaves any explicit user-defined prefix intact, while scoping the generic
+         * "portal" / empty default to `portal_<shortId>` so multi-Portal fleets don't collide.
+         */
+        internal fun resolveTopicPrefix(customPrefix: String?, shortId: String): String {
+            val trimmed = customPrefix?.trim()?.trim('/') ?: ""
+            if (trimmed.isNotEmpty() && !trimmed.equals(ConfigReceiver.DEFAULT_MQTT_TOPIC_PREFIX, ignoreCase = true)) {
+                return trimmed
+            }
+            val cleanId = shortId.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]"), "")
+            return if (cleanId.isNotEmpty()) "portal_$cleanId" else "portal"
+        }
+
+        fun getEffectiveTopicPrefix(context: Context): String {
+            val p = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            val raw = p.getString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, "")
+            val shortId = ConfigReceiver.getDeviceShortId(context)
+            return resolveTopicPrefix(raw, shortId)
+        }
     }
 
     private var screenStateReceiver: android.content.BroadcastReceiver? = null
@@ -86,6 +118,13 @@ class MqttManager private constructor(context: Context) {
     fun start() {
         if (isRunning.compareAndSet(false, true)) {
             registerScreenStateReceiver()
+            MediaMonitor.addListener(mediaListener)
+            MediaMonitor.externalActionCallback = { action, arg ->
+                if (isRunning.get() && socket != null) {
+                    val payload = if (arg != null) "$action:$arg" else action
+                    publishState("${getPrefix()}/media/command", payload)
+                }
+            }
             clientThread = thread(name = "PortalFrame-MqttClient") { runClientLoop() }
         }
     }
@@ -93,6 +132,8 @@ class MqttManager private constructor(context: Context) {
     fun stop() {
         if (isRunning.compareAndSet(true, false)) {
             unregisterScreenStateReceiver()
+            MediaMonitor.removeListener(mediaListener)
+            MediaMonitor.externalActionCallback = null
             try {
                 val prefix = getPrefix()
                 publishSync("$prefix/availability", "offline".toByteArray(StandardCharsets.UTF_8), retain = true)
@@ -148,7 +189,9 @@ class MqttManager private constructor(context: Context) {
             socket?.close()
         } catch (_: Exception) {}
         socket = null
-        outStream = null
+        synchronized(writeLock) {
+            outStream = null
+        }
         inStream = null
     }
 
@@ -184,8 +227,9 @@ class MqttManager private constructor(context: Context) {
                 }
                 inStream = inS
 
-                // Send CONNECT
-                sendConnect(out, deviceId, user, pass)
+                val prefix = getPrefix()
+                // Send CONNECT with retained Last Will so unexpected disconnects mark Portal offline in HA
+                sendConnect(out, deviceId, user, pass, "$prefix/availability", "offline")
 
                 // Read CONNACK
                 inS.readUnsignedByte()
@@ -201,11 +245,10 @@ class MqttManager private constructor(context: Context) {
                     continue
                 }
 
-                Log.i(TAG, "Connected to Home Assistant MQTT Broker ✓")
+                Log.i(TAG, "Connected to Home Assistant MQTT Broker ✓ (prefix=$prefix)")
                 backoffMs = 3000L
 
                 // 1. Publish LWT availability status as online
-                val prefix = getPrefix()
                 publishSync("$prefix/availability", "online".toByteArray(StandardCharsets.UTF_8), retain = true)
 
                 // 2. Publish HA Auto-Discovery
@@ -224,7 +267,7 @@ class MqttManager private constructor(context: Context) {
                 sensorBridge?.stop()
                 sensorBridge = SensorBridge(appContext) { topic, payload, _ ->
                     publishState(topic, payload)
-                }.also { it.start(deviceId) }
+                }.also { it.start(prefix) }
 
                 // Start ambient sound monitor (if RECORD_AUDIO granted)
                 soundMonitor?.stop()
@@ -274,7 +317,14 @@ class MqttManager private constructor(context: Context) {
         }
     }
 
-    private fun sendConnect(out: DataOutputStream, clientId: String, user: String, pass: String) {
+    private fun sendConnect(
+        out: DataOutputStream,
+        clientId: String,
+        user: String,
+        pass: String,
+        willTopic: String,
+        willMessage: String
+    ) {
         val payload = ByteArrayOutputStream()
         val pOut = DataOutputStream(payload)
 
@@ -282,13 +332,16 @@ class MqttManager private constructor(context: Context) {
         pOut.writeUTF("MQTT")
         pOut.writeByte(4) // 3.1.1
 
-        var flags = 0x02 // Clean session
+        var flags = 0x02 or 0x04 or 0x20 // CleanSession | WillFlag | WillRetain
         if (user.isNotEmpty()) flags = flags or 0x80
         if (pass.isNotEmpty()) flags = flags or 0x40
         pOut.writeByte(flags)
         pOut.writeShort(60) // Keepalive 60s
 
         pOut.writeUTF(clientId)
+        // MQTT 3.1.1 payload order: clientId, willTopic, willMessage, userName, password
+        pOut.writeUTF(willTopic)
+        pOut.writeUTF(willMessage)
         if (user.isNotEmpty()) pOut.writeUTF(user)
         if (pass.isNotEmpty()) pOut.writeUTF(pass)
 
@@ -350,171 +403,250 @@ class MqttManager private constructor(context: Context) {
         val prefix = getPrefix()
         val devInfo = JSONObject()
             .put("identifiers", JSONArray().put(deviceId))
-            .put("name", deviceName)
+            .put("name", resolveDeviceName())
             .put("model", "Meta Portal")
             .put("manufacturer", "Meta")
             .put("sw_version", UpdateChecker.currentVersionName(appContext))
 
+        fun publishEntity(component: String, objectId: String, config: JSONObject) {
+            config.put("unique_id", "${deviceId}_$objectId")
+            config.put("availability_topic", "$prefix/availability")
+            config.put("payload_available", "online")
+            config.put("payload_not_available", "offline")
+            config.put("device", devInfo)
+            publishJson("homeassistant/$component/$deviceId/$objectId/config", config)
+        }
+
         // 1. Screen Power Switch
-        publishJson(
-            "homeassistant/switch/$deviceId/screen/config",
+        publishEntity(
+            "switch", "screen",
             JSONObject()
                 .put("name", "Screen")
-                .put("unique_id", "${deviceId}_screen")
                 .put("state_topic", "$prefix/screen/state")
                 .put("command_topic", "$prefix/screen/set")
                 .put("payload_on", "ON")
                 .put("payload_off", "OFF")
                 .put("icon", "mdi:monitor")
-                .put("device", devInfo)
         )
 
         // 2. Screen Brightness Light
-        publishJson(
-            "homeassistant/light/$deviceId/brightness/config",
+        publishEntity(
+            "light", "brightness",
             JSONObject()
                 .put("name", "Brightness")
-                .put("unique_id", "${deviceId}_brightness")
                 .put("state_topic", "$prefix/screen/state")
                 .put("command_topic", "$prefix/screen/set")
                 .put("brightness_state_topic", "$prefix/brightness/state")
                 .put("brightness_command_topic", "$prefix/brightness/set")
                 .put("brightness_scale", 100)
                 .put("icon", "mdi:brightness-6")
-                .put("device", devInfo)
         )
 
         // 3. Speaker Volume Slider
-        publishJson(
-            "homeassistant/number/$deviceId/volume/config",
+        publishEntity(
+            "number", "volume",
             JSONObject()
                 .put("name", "Volume")
-                .put("unique_id", "${deviceId}_volume")
                 .put("state_topic", "$prefix/volume/state")
                 .put("command_topic", "$prefix/volume/set")
                 .put("min", 0)
                 .put("max", 100)
                 .put("step", 1)
                 .put("icon", "mdi:volume-high")
-                .put("device", devInfo)
         )
 
         // 4. Battery Sensor
-        publishJson(
-            "homeassistant/sensor/$deviceId/battery/config",
+        publishEntity(
+            "sensor", "battery",
             JSONObject()
                 .put("name", "Battery")
-                .put("unique_id", "${deviceId}_battery")
                 .put("state_topic", "$prefix/battery/state")
                 .put("unit_of_measurement", "%")
                 .put("device_class", "battery")
                 .put("state_class", "measurement")
-                .put("device", devInfo)
         )
 
         // 5. Custom Overlay Message Text Entity
-        publishJson(
-            "homeassistant/text/$deviceId/message/config",
+        publishEntity(
+            "text", "message",
             JSONObject()
                 .put("name", "Banner Message")
-                .put("unique_id", "${deviceId}_message")
                 .put("state_topic", "$prefix/message/state")
                 .put("command_topic", "$prefix/message/set")
                 .put("icon", "mdi:message-badge")
-                .put("device", devInfo)
         )
 
-        // 6. Next / Previous Photo Buttons
-        publishJson(
-            "homeassistant/button/$deviceId/next/config",
+        // 6. Next / Previous Photo & Sync Albums Buttons
+        publishEntity(
+            "button", "next",
             JSONObject()
                 .put("name", "Next Photo")
-                .put("unique_id", "${deviceId}_next")
                 .put("command_topic", "$prefix/next/set")
                 .put("icon", "mdi:skip-next")
-                .put("device", devInfo)
         )
-        publishJson(
-            "homeassistant/button/$deviceId/prev/config",
+        publishEntity(
+            "button", "prev",
             JSONObject()
                 .put("name", "Previous Photo")
-                .put("unique_id", "${deviceId}_prev")
                 .put("command_topic", "$prefix/prev/set")
                 .put("icon", "mdi:skip-previous")
-                .put("device", devInfo)
+        )
+        publishEntity(
+            "button", "sync_albums",
+            JSONObject()
+                .put("name", "Sync Photo Albums")
+                .put("command_topic", "$prefix/albums/sync/set")
+                .put("icon", "mdi:image-sync")
         )
 
         // 7. Embedded Dashboard Switch
-        publishJson(
-            "homeassistant/switch/$deviceId/dashboard/config",
+        publishEntity(
+            "switch", "dashboard",
             JSONObject()
                 .put("name", "Home Assistant Dashboard")
-                .put("unique_id", "${deviceId}_dashboard")
                 .put("state_topic", "$prefix/dashboard/state")
                 .put("command_topic", "$prefix/dashboard/set")
                 .put("payload_on", "ON")
                 .put("payload_off", "OFF")
                 .put("icon", "mdi:view-dashboard")
-                .put("device", devInfo)
         )
 
-        // 8. Doorbell Chime Button
-        publishJson(
-            "homeassistant/button/$deviceId/doorbell/config",
+        // 8. Doorbell Chime & Alert Tone Buttons
+        publishEntity(
+            "button", "doorbell",
             JSONObject()
                 .put("name", "Doorbell Chime")
-                .put("unique_id", "${deviceId}_doorbell")
                 .put("command_topic", "$prefix/doorbell/set")
                 .put("icon", "mdi:bell-ring")
-                .put("device", devInfo)
         )
-
-        // 9. Alert Tone Button
-        publishJson(
-            "homeassistant/button/$deviceId/alert/config",
+        publishEntity(
+            "button", "alert",
             JSONObject()
                 .put("name", "Alert Tone")
-                .put("unique_id", "${deviceId}_alert")
                 .put("command_topic", "$prefix/alert/set")
                 .put("icon", "mdi:alert-circle-outline")
-                .put("device", devInfo)
         )
 
-        // 10. Ambient Light (Illuminance) Sensor
-        publishJson(
-            "homeassistant/sensor/$deviceId/illuminance/config",
+        // 9. Hardware & Presence Sensors
+        publishEntity(
+            "sensor", "illuminance",
             JSONObject()
                 .put("name", "Illuminance")
-                .put("unique_id", "${deviceId}_illuminance")
                 .put("state_topic", "$prefix/illuminance/state")
                 .put("unit_of_measurement", "lx")
                 .put("device_class", "illuminance")
                 .put("state_class", "measurement")
-                .put("device", devInfo)
         )
-
-        // 11. Sound Level Sensor
-        publishJson(
-            "homeassistant/sensor/$deviceId/sound/config",
+        publishEntity(
+            "sensor", "sound",
             JSONObject()
                 .put("name", "Sound Level")
-                .put("unique_id", "${deviceId}_sound")
                 .put("state_topic", "$prefix/sound/state")
                 .put("unit_of_measurement", "%")
                 .put("icon", "mdi:volume-source")
                 .put("state_class", "measurement")
-                .put("device", devInfo)
         )
-
-        // 12. Knock / Tap Gesture Sensor
-        publishJson(
-            "homeassistant/sensor/$deviceId/tap/config",
+        publishEntity(
+            "sensor", "tap",
             JSONObject()
                 .put("name", "Tap Gesture")
-                .put("unique_id", "${deviceId}_tap")
                 .put("state_topic", "$prefix/tap/state")
                 .put("icon", "mdi:gesture-tap")
-                .put("device", devInfo)
+        )
+
+        // 10. Slideshow Controls (Transition, Showcase Mode, Media Capsule Opacity)
+        publishEntity(
+            "select", "transition",
+            JSONObject()
+                .put("name", "Photo Transition")
+                .put("state_topic", "$prefix/transition/state")
+                .put("command_topic", "$prefix/transition/set")
+                .put("options", JSONArray(listOf("crossfade", "slide", "instant", "push")))
+                .put("icon", "mdi:transition")
+        )
+        publishEntity(
+            "select", "showcase",
+            JSONObject()
+                .put("name", "Photo Showcase")
+                .put("state_topic", "$prefix/showcase/state")
+                .put("command_topic", "$prefix/showcase/set")
+                .put("options", JSONArray(listOf("all", "recently_added", "recent_trip", "last_7_days", "last_30_days")))
+                .put("icon", "mdi:image-filter-frames")
+        )
+        publishEntity(
+            "number", "media_opacity",
+            JSONObject()
+                .put("name", "Media Capsule Opacity")
+                .put("state_topic", "$prefix/media/opacity/state")
+                .put("command_topic", "$prefix/media/opacity/set")
+                .put("min", 2)
+                .put("max", 100)
+                .put("step", 1)
+                .put("unit_of_measurement", "%")
+                .put("icon", "mdi:opacity")
+        )
+
+        // 11. Fleet App Version & OTA Check Button
+        publishEntity(
+            "sensor", "version",
+            JSONObject()
+                .put("name", "App Version")
+                .put("state_topic", "$prefix/version/state")
+                .put("icon", "mdi:tag-outline")
+        )
+        publishEntity(
+            "button", "check_update",
+            JSONObject()
+                .put("name", "Check for App Update")
+                .put("command_topic", "$prefix/update/set")
+                .put("icon", "mdi:cellphone-arrow-down")
+        )
+
+        // 12. Snapcast (Music Assistant) & Now Playing Controls
+        publishEntity(
+            "binary_sensor", "snapcast_installed",
+            JSONObject()
+                .put("name", "Snapcast Receiver")
+                .put("state_topic", "$prefix/snapcast/installed/state")
+                .put("payload_on", "ON")
+                .put("payload_off", "OFF")
+                .put("icon", "mdi:speaker-wireless")
+        )
+        publishEntity(
+            "button", "restart_snapcast",
+            JSONObject()
+                .put("name", "Restart Snapcast")
+                .put("command_topic", "$prefix/snapcast/restart/set")
+                .put("icon", "mdi:speaker-multiple")
+        )
+        publishEntity(
+            "sensor", "now_playing",
+            JSONObject()
+                .put("name", "Now Playing")
+                .put("state_topic", "$prefix/now_playing/state")
+                .put("json_attributes_topic", "$prefix/now_playing/attributes")
+                .put("icon", "mdi:music-note")
+        )
+        publishEntity(
+            "button", "media_play_pause",
+            JSONObject()
+                .put("name", "Media Play Pause")
+                .put("command_topic", "$prefix/media/play_pause/set")
+                .put("icon", "mdi:play-pause")
+        )
+        publishEntity(
+            "button", "media_next",
+            JSONObject()
+                .put("name", "Media Next Track")
+                .put("command_topic", "$prefix/media/next/set")
+                .put("icon", "mdi:skip-next-circle-outline")
+        )
+        publishEntity(
+            "button", "media_prev",
+            JSONObject()
+                .put("name", "Media Previous Track")
+                .put("command_topic", "$prefix/media/prev/set")
+                .put("icon", "mdi:skip-previous-circle-outline")
         )
     }
 
@@ -540,20 +672,16 @@ class MqttManager private constructor(context: Context) {
                 val turnOn = msg.equals("ON", ignoreCase = true) || msg == "1"
                 if (turnOn) {
                     ScreenControl.wake(appContext)
-                    appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_WAKE))
+                    appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_WAKE).setPackage(appContext.packageName))
                     publishState("$prefix/screen/state", "ON")
                 } else {
                     ScreenControl.sleep(appContext)
-                    appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_SLEEP))
+                    appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_SLEEP).setPackage(appContext.packageName))
                     publishState("$prefix/screen/state", "OFF")
                 }
             }
-            "$prefix/doorbell/set" -> {
-                TonePlayer.play("doorbell")
-            }
-            "$prefix/alert/set" -> {
-                TonePlayer.play("alert")
-            }
+            "$prefix/doorbell/set" -> TonePlayer.play("doorbell")
+            "$prefix/alert/set" -> TonePlayer.play("alert")
             "$prefix/brightness/set" -> {
                 val b = msg.toIntOrNull()?.coerceIn(0, 100) ?: 50
                 val rawVal = (b * 255 / 100).coerceIn(0, 255)
@@ -564,12 +692,7 @@ class MqttManager private constructor(context: Context) {
             }
             "$prefix/volume/set" -> {
                 val vol = msg.toIntOrNull()?.coerceIn(0, 100) ?: 50
-                val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (audio != null) {
-                    val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val target = (vol * maxVol / 100).coerceIn(0, maxVol)
-                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                }
+                MediaMonitor.setVolume(vol, appContext)
                 publishState("$prefix/volume/state", vol.toString())
             }
             "$prefix/message/set" -> {
@@ -590,30 +713,71 @@ class MqttManager private constructor(context: Context) {
                 }
             }
             "$prefix/next/set" -> {
-                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_NEXT_PHOTO))
+                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_NEXT_PHOTO).setPackage(appContext.packageName))
             }
             "$prefix/prev/set" -> {
-                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_PREV_PHOTO))
+                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_PREV_PHOTO).setPackage(appContext.packageName))
+            }
+            "$prefix/albums/sync/set" -> {
+                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_REFRESH_ALBUMS).setPackage(appContext.packageName))
             }
             "$prefix/transition/set" -> {
-                val t = msg.trim().lowercase(java.util.Locale.US)
+                val t = msg.lowercase(Locale.US)
                 prefs.edit().putString(ConfigReceiver.KEY_TRANSITION, t).apply()
-                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_SET_TRANSITION).putExtra(ConfigReceiver.KEY_TRANSITION, t))
+                appContext.sendBroadcast(
+                    Intent(ConfigReceiver.ACTION_SET_TRANSITION).setPackage(appContext.packageName).putExtra(ConfigReceiver.KEY_TRANSITION, t)
+                )
                 publishState("$prefix/transition/state", t)
+            }
+            "$prefix/showcase/set" -> {
+                val mode = msg.lowercase(Locale.US)
+                prefs.edit().putString(ConfigReceiver.KEY_SHOWCASE_MODE, mode).apply()
+                appContext.sendBroadcast(
+                    Intent(ConfigReceiver.ACTION_SET_SHOWCASE).setPackage(appContext.packageName).putExtra("mode", mode)
+                )
+                publishState("$prefix/showcase/state", mode)
             }
             "$prefix/media/opacity/set" -> {
                 val op = msg.toIntOrNull()?.coerceIn(2, 100) ?: ConfigReceiver.DEFAULT_NOW_PLAYING_OPACITY
                 prefs.edit().putInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, op).apply()
-                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS))
+                appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(appContext.packageName))
                 publishState("$prefix/media/opacity/state", op.toString())
             }
             "$prefix/dashboard/set" -> {
                 val show = msg.equals("ON", ignoreCase = true) || msg == "1"
                 appContext.sendBroadcast(
                     Intent(if (show) ConfigReceiver.ACTION_SHOW_DASHBOARD else ConfigReceiver.ACTION_SHOW_SLIDESHOW)
+                        .setPackage(appContext.packageName)
                 )
                 publishState("$prefix/dashboard/state", if (show) "ON" else "OFF")
             }
+            "$prefix/update/set" -> AutoUpdateWorker.triggerNow(appContext)
+            "$prefix/snapcast/restart/set" -> CompanionAppInstaller.startSnapcastIfEnabled(appContext, force = true)
+            "$prefix/media/set" -> MediaMonitor.updateFromExternalJson(msg, appContext)
+            "$prefix/media/play_pause/set" -> MediaMonitor.playPause(appContext)
+            "$prefix/media/next/set" -> MediaMonitor.next(appContext)
+            "$prefix/media/prev/set" -> MediaMonitor.prev(appContext)
+        }
+    }
+
+    private fun publishMediaState(prefix: String, state: MediaMonitor.State) {
+        val summary = if (state.isPlaying && state.title.isNotEmpty()) {
+            if (state.artist.isNotEmpty()) "${state.title} — ${state.artist}" else state.title
+        } else {
+            "Idle"
+        }
+        publishState("$prefix/now_playing/state", summary)
+        val attrs = JSONObject()
+            .put("isPlaying", state.isPlaying)
+            .put("title", state.title)
+            .put("artist", state.artist)
+            .put("album", state.album)
+            .put("source", state.source)
+            .put("deviceName", state.deviceName)
+            .put("volume", state.volume)
+        publishJson("$prefix/now_playing/attributes", attrs)
+        if (state.volume >= 0) {
+            publishState("$prefix/volume/state", state.volume.toString())
         }
     }
 
@@ -634,24 +798,26 @@ class MqttManager private constructor(context: Context) {
         } catch (_: Exception) {}
 
         // 3. Volume
-        try {
-            val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audio != null) {
-                val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                if (max > 0) {
-                    val pct = (cur * 100 / max).coerceIn(0, 100)
-                    publishState("$prefix/volume/state", pct.toString())
-                }
-            }
-        } catch (_: Exception) {}
+        publishState("$prefix/volume/state", MediaMonitor.getStreamVolumePercent(appContext).toString())
 
         // 4. Custom Message
         val msg = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: ""
         publishState("$prefix/message/state", msg)
 
-        // 5. Dashboard State
+        // 5. Dashboard, Transition, Showcase, & Media Opacity
         publishState("$prefix/dashboard/state", "OFF")
+        publishState(
+            "$prefix/transition/state",
+            prefs.getString(ConfigReceiver.KEY_TRANSITION, ConfigReceiver.DEFAULT_TRANSITION) ?: ConfigReceiver.DEFAULT_TRANSITION
+        )
+        publishState(
+            "$prefix/showcase/state",
+            prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE) ?: ConfigReceiver.DEFAULT_SHOWCASE_MODE
+        )
+        publishState(
+            "$prefix/media/opacity/state",
+            prefs.getInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, ConfigReceiver.DEFAULT_NOW_PLAYING_OPACITY).toString()
+        )
 
         // 6. Battery %
         try {
@@ -663,6 +829,14 @@ class MqttManager private constructor(context: Context) {
                 publishState("$prefix/battery/state", pct.toString())
             }
         } catch (_: Exception) {}
+
+        // 7. Installed Version, Snapcast, & Now Playing
+        publishState("$prefix/version/state", UpdateChecker.currentVersionName(appContext))
+        publishState(
+            "$prefix/snapcast/installed/state",
+            if (CompanionAppInstaller.isSnapcastInstalled(appContext)) "ON" else "OFF"
+        )
+        publishMediaState(prefix, MediaMonitor.currentState)
     }
 
     private fun publishJson(topic: String, json: JSONObject) {
@@ -701,10 +875,8 @@ class MqttManager private constructor(context: Context) {
         }
     }
 
-    private fun getPrefix(): String {
-        return prefs.getString(ConfigReceiver.KEY_MQTT_TOPIC_PREFIX, ConfigReceiver.DEFAULT_MQTT_TOPIC_PREFIX)
-            ?.takeIf { it.isNotBlank() } ?: "portal"
-    }
+    private fun getPrefix(): String =
+        getEffectiveTopicPrefix(appContext)
 
     private fun writeRemainingLength(out: OutputStream, length: Int) {
         var len = length

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 24/7 Background Cloud Relay Poller & Command Dispatcher.
  *
- * Ensures commands sent via message.html or the cloud relay (new family albums, announcement
+ * Ensures commands sent via remote.html or the cloud relay (new family albums, announcement
  * notes, OTA updates, rename commands, companion app installs) are continuously fetched,
  * decrypted, processed, and cached to disk even when the SlideshowComposeActivity is closed
  * (e.g. user is on Aloha launcher or another app is running).
@@ -135,7 +135,7 @@ object CloudRelayPoller {
             val targetId = if (parts.size >= 2) parts[1].trim() else "all"
             if (matchesDevice(context, targetId)) {
                 Log.i(TAG, "CloudRelayPoller: responding to status ping request")
-                AutoUpdateWorker.postHeartbeat(context)
+                AutoUpdateWorker.postHeartbeat(context, force = true)
             }
             return
         }
@@ -192,13 +192,21 @@ object CloudRelayPoller {
             return
         }
 
-        // 4. Remote Apple Music Install: #install:applemusic or #applemusic
-        if (trimmed.contains("#install:applemusic", ignoreCase = true) || trimmed.equals("#applemusic", ignoreCase = true) || trimmed.startsWith("#applemusic:", ignoreCase = true)) {
+        // 4. Remote Snapcast Install: #install:snapcast or #snapcast (alias #snapdroid)
+        if (trimmed.contains("#install:snapcast", ignoreCase = true) ||
+            trimmed.contains("#install:snapdroid", ignoreCase = true) ||
+            trimmed.equals("#snapcast", ignoreCase = true) ||
+            trimmed.startsWith("#snapcast:", ignoreCase = true) ||
+            trimmed.equals("#snapdroid", ignoreCase = true) ||
+            trimmed.startsWith("#snapdroid:", ignoreCase = true)
+        ) {
             val parts = trimmed.split(":")
-            val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("applemusic", true)) parts[1].trim() else "all"
+            val targetId = if (parts.size >= 3) parts[2].trim()
+            else if (parts.size == 2 && !parts[1].equals("snapcast", true) && !parts[1].equals("snapdroid", true)) parts[1].trim()
+            else "all"
             if (matchesDevice(context, targetId)) {
-                Log.i(TAG, "CloudRelayPoller: initiating background Apple Music install for target: $targetId")
-                CompanionAppInstaller.installAppleMusic(context)
+                Log.i(TAG, "CloudRelayPoller: initiating background Snapcast install for target: $targetId")
+                CompanionAppInstaller.installSnapcast(context)
                 context.sendBroadcast(
                     Intent(ConfigReceiver.ACTION_SET_MESSAGE)
                         .setPackage(context.packageName)

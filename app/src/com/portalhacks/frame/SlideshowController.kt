@@ -159,7 +159,7 @@ class SlideshowController(
     private lateinit var pauseRemoteQrIpText: TextView
     private lateinit var pauseRemoteQrPortalText: TextView
     private lateinit var spotifyShortcutButton: LinearLayout
-    private lateinit var appleMusicShortcutButton: LinearLayout
+    private lateinit var snapcastShortcutButton: LinearLayout
     private lateinit var musicShortcutsContainer: LinearLayout
     private lateinit var actionMenuExit: TextView
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
@@ -173,9 +173,10 @@ class SlideshowController(
         if (lastMediaState?.isPlaying != true && ::nowPlayingCard.isInitialized && nowPlayingCard.visibility == View.VISIBLE) {
             val src = lastMediaState?.source ?: ""
             hideNowPlaying()
-            if (src.contains("Sonos", ignoreCase = true)) {
+            val origin = MediaMonitor.classifySource(src, lastMediaState?.packageName ?: "")
+            if (origin == MediaMonitor.PlaybackOrigin.SONOS) {
                 SonosMonitor.clearActiveSpeaker()
-            } else {
+            } else if (origin == MediaMonitor.PlaybackOrigin.SPOTIFY) {
                 CompanionAppInstaller.killSpotify(context)
             }
             MediaMonitor.clear()
@@ -737,7 +738,7 @@ class SlideshowController(
         root.addView(buildTouchOverlay())
         initPlayButton()
         initSpotifyShortcut()
-        initAppleMusicShortcut()
+        initSnapcastShortcut()
         initMusicShortcutsContainer()
         initNowPlaying()
         initNowPlayingStage()
@@ -760,104 +761,68 @@ class SlideshowController(
         checkCustomMessage()
     }
 
+    private fun createMusicShortcutButton(
+        iconRes: Int,
+        labelText: String,
+        onClickAction: () -> Unit
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = Ui.roundRect(0x99121418.toInt(), Ui.dp(context, 23f)).apply {
+            setStroke(Ui.dp(context, 1.2f), 0x4DFFFFFF)
+        }
+        alpha = 0.90f
+        val padH = Ui.dp(context, 18f)
+        val padV = Ui.dp(context, 11f)
+        setPadding(padH, padV, padH, padV)
+        minimumHeight = Ui.dp(context, 46f)
+        elevation = Ui.dp(context, 6f).toFloat()
+        clipToOutline = true
+        isClickable = true
+        isFocusable = true
+        visibility = View.GONE
+
+        val icon = ImageView(context).apply {
+            setImageResource(iconRes)
+            val s = Ui.dp(context, 22f)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply {
+                rightMargin = Ui.dp(context, 8f)
+            }
+        }
+
+        val label = TextView(context).apply {
+            text = labelText
+            setTextColor(Color.WHITE)
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        }
+
+        addView(icon)
+        addView(label)
+
+        setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> v.alpha = 1.0f
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 0.90f
+            }
+            false
+        }
+        setOnClickListener { onClickAction() }
+    }
+
     private fun initSpotifyShortcut() {
-        spotifyShortcutButton = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = Ui.roundRect(0x99121418.toInt(), Ui.dp(context, 23f)).apply {
-                setStroke(Ui.dp(context, 1.2f), 0x4DFFFFFF)
-            }
-            alpha = 0.90f
-            val padH = Ui.dp(context, 18f)
-            val padV = Ui.dp(context, 11f)
-            setPadding(padH, padV, padH, padV)
-            minimumHeight = Ui.dp(context, 46f)
-            elevation = Ui.dp(context, 6f).toFloat()
-            clipToOutline = true
-            isClickable = true
-            isFocusable = true
-            visibility = View.GONE
-
-            val icon = ImageView(context).apply {
-                setImageResource(R.drawable.ic_spotify)
-                val s = Ui.dp(context, 22f)
-                layoutParams = LinearLayout.LayoutParams(s, s).apply {
-                    rightMargin = Ui.dp(context, 8f)
-                }
-            }
-
-            val label = TextView(context).apply {
-                text = "Spotify"
-                setTextColor(Color.WHITE)
-                typeface = Ui.bold(context)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            }
-
-            addView(icon)
-            addView(label)
-
-            setOnTouchListener { v, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> v.alpha = 1.0f
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 0.90f
-                }
-                false
-            }
-            setOnClickListener {
-                if (!CompanionAppInstaller.launchSpotify(context)) {
-                    MediaMonitor.launchApp(context)
-                }
+        spotifyShortcutButton = createMusicShortcutButton(R.drawable.ic_spotify, "Spotify") {
+            if (!CompanionAppInstaller.launchSpotify(context)) {
+                MediaMonitor.launchApp(context)
             }
         }
     }
 
-    private fun initAppleMusicShortcut() {
-        appleMusicShortcutButton = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = Ui.roundRect(0x99121418.toInt(), Ui.dp(context, 23f)).apply {
-                setStroke(Ui.dp(context, 1.2f), 0x4DFFFFFF)
-            }
-            alpha = 0.90f
-            val padH = Ui.dp(context, 18f)
-            val padV = Ui.dp(context, 11f)
-            setPadding(padH, padV, padH, padV)
-            minimumHeight = Ui.dp(context, 46f)
-            elevation = Ui.dp(context, 6f).toFloat()
-            clipToOutline = true
-            isClickable = true
-            isFocusable = true
-            visibility = View.GONE
-
-            val icon = ImageView(context).apply {
-                setImageResource(R.drawable.ic_apple_music)
-                val s = Ui.dp(context, 22f)
-                layoutParams = LinearLayout.LayoutParams(s, s).apply {
-                    rightMargin = Ui.dp(context, 8f)
-                }
-            }
-
-            val label = TextView(context).apply {
-                text = "Apple Music"
-                setTextColor(Color.WHITE)
-                typeface = Ui.bold(context)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            }
-
-            addView(icon)
-            addView(label)
-
-            setOnTouchListener { v, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> v.alpha = 1.0f
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 0.90f
-                }
-                false
-            }
-            setOnClickListener {
-                if (!CompanionAppInstaller.launchAppleMusic(context)) {
-                    MediaMonitor.launchApp(context)
-                }
+    private fun initSnapcastShortcut() {
+        snapcastShortcutButton = createMusicShortcutButton(R.drawable.ic_snapcast, "Snapcast") {
+            CompanionAppInstaller.startSnapcastIfEnabled(context)
+            if (!CompanionAppInstaller.launchSnapcast(context)) {
+                MediaMonitor.launchApp(context)
             }
         }
     }
@@ -878,13 +843,13 @@ class SlideshowController(
             }
             layoutParams = scLp
             addView(spotifyShortcutButton)
-            addView(appleMusicShortcutButton)
+            addView(snapcastShortcutButton)
         }
     }
 
     /**
      * Updates visibility of corner overlay shortcuts:
-     * - Bottom-right Spotify & Apple Music icons: visible when companion app is installed,
+     * - Bottom-right Spotify & Snapcast icons: visible when companion app is installed,
      *   shortcut preference is enabled, and slideshow is not in clock-only mode or actively showing playback.
      */
     fun updateOverlayShortcuts() {
@@ -909,23 +874,23 @@ class SlideshowController(
             }
         }
 
-        if (::appleMusicShortcutButton.isInitialized) {
-            val appleMusicInstalled = CompanionAppInstaller.isAppleMusicInstalled(context)
-            val appleMusicPrefEnabled = prefs.getBoolean(
-                ConfigReceiver.KEY_APPLE_MUSIC_SHORTCUT,
-                ConfigReceiver.DEFAULT_APPLE_MUSIC_SHORTCUT
+        if (::snapcastShortcutButton.isInitialized) {
+            val snapcastInstalled = CompanionAppInstaller.isSnapcastInstalled(context)
+            val snapcastPrefEnabled = prefs.getBoolean(
+                ConfigReceiver.KEY_SNAPCAST_SHORTCUT,
+                ConfigReceiver.DEFAULT_SNAPCAST_SHORTCUT
             )
-            val shouldShowAppleMusic = appleMusicInstalled && appleMusicPrefEnabled && !clockOnly && !isMediaActive
-            appleMusicShortcutButton.visibility = if (shouldShowAppleMusic) View.VISIBLE else View.GONE
-            if (shouldShowAppleMusic) {
-                appleMusicShortcutButton.alpha = 0.90f
+            val shouldShowSnapcast = snapcastInstalled && snapcastPrefEnabled && !clockOnly && !isMediaActive
+            snapcastShortcutButton.visibility = if (shouldShowSnapcast) View.VISIBLE else View.GONE
+            if (shouldShowSnapcast) {
+                snapcastShortcutButton.alpha = 0.90f
                 hasVisibleShortcut = true
             }
         }
 
-        if (::spotifyShortcutButton.isInitialized && ::appleMusicShortcutButton.isInitialized) {
+        if (::spotifyShortcutButton.isInitialized && ::snapcastShortcutButton.isInitialized) {
             val bothVisible = spotifyShortcutButton.visibility == View.VISIBLE &&
-                    appleMusicShortcutButton.visibility == View.VISIBLE
+                    snapcastShortcutButton.visibility == View.VISIBLE
             val spLp = (spotifyShortcutButton.layoutParams as? LinearLayout.LayoutParams)
                 ?: LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             spLp.marginEnd = if (bothVisible) Ui.dp(context, 10f) else 0
@@ -1167,7 +1132,7 @@ class SlideshowController(
             MediaMonitor.PlaybackOrigin.SONOS ->
                 if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) "Sonos App" else "Sonos Web"
             MediaMonitor.PlaybackOrigin.AIRPLAY -> null
-            MediaMonitor.PlaybackOrigin.APPLE_MUSIC -> "Open Apple Music"
+            MediaMonitor.PlaybackOrigin.SNAPCAST -> "Open Snapcast"
             MediaMonitor.PlaybackOrigin.SPOTIFY,
             MediaMonitor.PlaybackOrigin.OTHER -> "Open Spotify"
         }
@@ -3103,7 +3068,7 @@ class SlideshowController(
             val displayName = ConfigReceiver.getDeviceDisplayName(context)
             val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
             val hostParam = if (localIp != null) "&host=${localIp}:8080" else ""
-            val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/message.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
+            val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
 
             val qrBmp = generateQrBitmap(pairUrl, 320)
             if (qrBmp != null) {

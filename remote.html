@@ -746,7 +746,10 @@
         <div class="status-dot"></div>
         <div>
           <h1 class="header-title">Portal Frame</h1>
-          <p class="header-sub">Family Network: <span id="current-family" class="channel-name">kakkar</span></p>
+          <p class="header-sub">
+            Family Network: <span id="current-family" class="channel-name">kakkar</span>
+            <span id="available-version-badge" style="margin-left: 8px; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(10,132,255,0.16); border: 1px solid rgba(10,132,255,0.35); color: #64D2FF; font-size: 11px; font-weight: 600;">Latest: checking…</span>
+          </p>
         </div>
       </div>
       <button class="setup-btn tap-scale" onclick="switchTab('settings')">
@@ -1016,11 +1019,17 @@
       <div class="fleet-header">
         <div>
           <h2 style="font-size: 16px; font-weight: 700;">Family Fleet Management</h2>
-          <p style="font-size: 12px; color: #8E8E93;">Portals active across Dublin, Delhi, and family locations</p>
+          <p style="font-size: 12px; color: #8E8E93;">
+            Portals active across Dublin, Delhi, and family locations
+            <span id="fleet-available-version" style="color: #64D2FF; font-weight: 600;"></span>
+          </p>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button class="fleet-refresh-btn tap-scale" onclick="triggerFleetUpdate()" style="background: rgba(10,132,255,0.2); color: #0A84FF; font-weight: 700; border: 1px solid rgba(10,132,255,0.4);" title="Trigger atomic, deep-sleep resilient OTA update across all family Portals">
             🚀 Fleet Update All
+          </button>
+          <button class="fleet-refresh-btn tap-scale" onclick="pingFleetOnline()" style="background: rgba(255,255,255,0.08); color: #E5E5EA; font-weight: 600;" title="Broadcast #ping to wake and discover online Portals">
+            📡 Ping Online
           </button>
           <button class="fleet-refresh-btn tap-scale" onclick="sendEnableAllAlbums()" style="background: rgba(48,209,88,0.15); color: #30D158; font-weight: 600;" title="Remotely enable all albums across all Portals">
             🖼️ Enable All Albums
@@ -1194,8 +1203,8 @@
           Spotify (13MB)
         </a>
         <span> · </span>
-        <a href="https://github.com/Tech33/Portal-Frame/releases/latest/download/applemusic.apk" target="_blank" style="color: #FA243C; font-weight: 600; text-decoration: underline;">
-          Apple Music (136MB)
+        <a href="https://github.com/Tech33/Portal-Frame/releases/latest/download/snapcast.apk" target="_blank" style="color: #FF6B35; font-weight: 600; text-decoration: underline;">
+          Snapcast (8.3MB)
         </a>
         <span> to your phone, then tap Choose File below.</span>
       </div>
@@ -1632,7 +1641,7 @@
     async function shareToWhatsApp() {
       const channel = currentActiveChannel;
       const key = await getAesKey(channel);
-      const shareUrl = `https://raw.githack.com/Tech33/Portal-Frame/main/message.html?channel=${encodeURIComponent(channel)}&key=${encodeURIComponent(key)}`;
+      const shareUrl = `https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=${encodeURIComponent(channel)}&key=${encodeURIComponent(key)}`;
       const shareText = `🖼️ Join our Family Portal Frame! Tap this link to send photos, celebrations, and greetings to our Portals:\n${shareUrl}`;
 
       if (navigator.share) {
@@ -1723,6 +1732,69 @@
       if (lbl) lbl.innerHTML = `<span>🌐</span> Fleet (${fleetDevices.length})`;
     }
 
+    // --- Available Release & Version Helpers ---
+    let latestAvailableVersion = '';
+
+    function normalizeVersion(ver) {
+      return String(ver || '').trim().replace(/^v/i, '');
+    }
+
+    function compareVersions(a, b) {
+      const pa = normalizeVersion(a).split('.').map(n => parseInt(n, 10) || 0);
+      const pb = normalizeVersion(b).split('.').map(n => parseInt(n, 10) || 0);
+      const len = Math.max(pa.length, pb.length);
+      for (let i = 0; i < len; i++) {
+        const da = pa[i] || 0;
+        const db = pb[i] || 0;
+        if (da !== db) return da < db ? -1 : 1;
+      }
+      return 0;
+    }
+
+    function renderPortalVersionBadge(installedRaw) {
+      const installed = normalizeVersion(installedRaw);
+      const latest = normalizeVersion(latestAvailableVersion);
+      if (!installed) {
+        return `<span class="badge-pill" style="background:rgba(255,255,255,0.06); color:#8E8E93;">📦 Installed: awaiting beacon…</span>`;
+      }
+      if (latest && compareVersions(installed, latest) < 0) {
+        return `<span class="badge-pill" style="background:rgba(255,159,10,0.18); color:#FF9F0A;">📦 Installed: v${installed} · v${latest} available</span>`;
+      }
+      return `<span class="badge-pill" style="background:rgba(48,209,88,0.16); color:#30D158;">📦 Installed: v${installed}${latest ? ' ✓ Latest' : ''}</span>`;
+    }
+
+    async function fetchLatestAvailableVersion() {
+      let versionName = '';
+      try {
+        const resp = await fetch('https://raw.githubusercontent.com/Tech33/Portal-Frame/main/version.json', { cache: 'no-store' });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && data.versionName) versionName = normalizeVersion(data.versionName);
+        }
+      } catch (_) {}
+
+      if (!versionName) {
+        try {
+          const resp = await fetch('https://api.github.com/repos/Tech33/Portal-Frame/releases/latest', { cache: 'no-store' });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.tag_name) versionName = normalizeVersion(data.tag_name);
+          }
+        } catch (_) {}
+      }
+
+      const topBadge = document.getElementById('available-version-badge');
+      const fleetNote = document.getElementById('fleet-available-version');
+      if (versionName) {
+        latestAvailableVersion = versionName;
+        if (topBadge) topBadge.innerText = `Latest Available: v${versionName}`;
+        if (fleetNote) fleetNote.innerText = ` · Latest Available: v${versionName}`;
+        renderFleet();
+      } else {
+        if (topBadge) topBadge.innerText = 'Latest: unavailable';
+      }
+    }
+
     // --- Family Fleet Management ---
     function renderFleet() {
       updateFleetTabLabel();
@@ -1733,8 +1805,9 @@
         let updateBadge = '';
         let progressBar = '';
         if (d.updateStatus) {
-          if (['waking', 'downloading', 'verifying', 'installing'].includes(d.updateStatus)) {
-            updateBadge = `<span class="badge-pill badge-updating">⚡ ${d.updateMessage || d.updateStatus}</span>`;
+          if (['pending', 'waking', 'downloading', 'verifying', 'installing'].includes(d.updateStatus)) {
+            const icon = d.updateStatus === 'pending' ? '⏳' : '⚡';
+            updateBadge = `<span class="badge-pill badge-updating">${icon} ${d.updateMessage || d.updateStatus}</span>`;
             progressBar = `
               <div class="update-progress-container">
                 <div class="update-progress-bar" style="width: ${d.updateProgress || 10}%"></div>
@@ -1750,6 +1823,7 @@
         const batteryText = (d.battery !== undefined && d.battery >= 0)
           ? `<span>🔋 ${d.battery}%${d.charging ? ' ⚡' : ''}</span>`
           : '';
+        const versionBadge = renderPortalVersionBadge(d.installedVersion || d.updateVersion);
 
         return `
         <div class="portal-card">
@@ -1769,6 +1843,7 @@
           </div>
           <div class="portal-card-meta">
             <span class="badge-pill badge-online">🟢 Online</span>
+            ${versionBadge}
             <span>📍 ${d.city || 'Family'}${d.country ? ', ' + d.country : ''}</span>
             <span class="badge-pill ${d.presence === 'occupied' ? 'badge-presence' : 'badge-vacant'}">
               ${d.presence === 'occupied' ? '👤 Occupied' : '🌙 Room Empty (Clock)'}
@@ -1777,7 +1852,6 @@
               ${d.host ? '🌐 ' + d.host : '⚪ LAN IP not set'}
             </span>
             <span style="color:#636366;">ID: ${d.shortId || d.id}</span>
-            ${d.updateVersion ? `<span class="badge-pill" style="background:rgba(255,255,255,0.08); color:#E5E5EA;">v${d.updateVersion}</span>` : ''}
             ${batteryText}
             ${updateBadge}
           </div>
@@ -1792,9 +1866,13 @@
             <button class="portal-act-btn tap-scale" style="border-color:#1DB954; color:#1DB954; font-weight:600;" onclick="installSpotifyDirectly('${d.id}')" title="1-Tap background download and auto-install of Spotify on Portal">
               ⚡ Spotify
             </button>
-            <button class="portal-act-btn tap-scale" style="border-color:#FA243C; color:#FA243C; font-weight:600;" onclick="installAppleMusicDirectly('${d.id}')" title="1-Tap background download and auto-install of Apple Music on Portal">
-              🍎 Apple Music
-            </button>
+            ${d.snapcastInstalled && d.host
+              ? `<button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="startSnapcastDirectly('${d.id}')" title="Start/reconnect background Snapcast receiver on Portal">
+                  ▶️ Snapcast
+                </button>`
+              : `<button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="installSnapcastDirectly('${d.id}')" title="1-Tap background download and auto-install of Snapcast (Music Assistant) on Portal">
+                  🔊 Snapcast
+                </button>`}
             <button class="portal-act-btn tap-scale" style="border-color:#30D158; color:#30D158; font-weight:600;" onclick="triggerPortalApkUpload('${d.id}')" title="Wirelessly upload and install Spotify, SmartTube or any APK">
               📤 Upload APK
             </button>
@@ -1824,21 +1902,21 @@
       }
     }
 
-    async function installSpotifyDirectly(deviceId) {
+    async function installCompanionAppDirectly(deviceId, appSlug, label, icon) {
       const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
       const targetName = d ? d.name : 'Portal';
       const targetId = d ? (d.shortId || d.id) : 'all';
 
-      showToast(`⚡ Sending Spotify install command to ${targetName}...`, 'info');
+      showToast(`${icon} Sending ${label} install command to ${targetName}...`, 'info');
 
       let sent = false;
       // 1. Direct local HTTP if host is configured
       if (d && d.host) {
         try {
-          const resp = await fetch(`http://${d.host}/api/apps/spotify/install`, { method: 'POST', mode: 'cors' });
+          const resp = await fetch(`http://${d.host}/api/apps/${appSlug}/install`, { method: 'POST', mode: 'cors' });
           if (resp.ok) {
             sent = true;
-            showToast(`✓ Spotify download & install started on ${targetName}!`, 'success');
+            showToast(`✓ ${label} download & install started on ${targetName}!`, 'success');
           }
         } catch (_) {
           // May be blocked by browser HTTPS Mixed Content or cross-network
@@ -1847,63 +1925,37 @@
 
       // 2. Family Cloud Broadcast (works over HTTPS, zero mixed content, works globally)
       try {
-        const cmd = `#install:spotify:${targetId}`;
-        const aesKey = await getAesKey(currentActiveChannel);
-        const hex = await encryptData(cmd, aesKey);
-        if (hex) {
-          const resp = await fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/cs79vqdm/${encodeURIComponent(currentActiveChannel)}/${hex}`, {
-            method: 'POST',
-            headers: { 'Content-Length': '0' }
-          });
-          if (resp.ok) {
-            sent = true;
-            showToast(`✓ Spotify install command broadcast to ${targetName}! Check Portal screen in ~10s.`, 'success');
-          }
-        }
+        await broadcastChannelCommand(`#install:${appSlug}:${targetId}`);
+        sent = true;
+        showToast(`✓ ${label} install command broadcast to ${targetName}! Check Portal screen in ~10s.`, 'success');
       } catch (e) {
         if (!sent) showToast('Failed to send install command: ' + e.message, 'error');
       }
     }
 
-    async function installAppleMusicDirectly(deviceId) {
+    function installSpotifyDirectly(deviceId) {
+      return installCompanionAppDirectly(deviceId, 'spotify', 'Spotify', '⚡');
+    }
+
+    function installSnapcastDirectly(deviceId) {
+      return installCompanionAppDirectly(deviceId, 'snapcast', 'Snapcast', '🔊');
+    }
+
+    async function startSnapcastDirectly(deviceId) {
       const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
       const targetName = d ? d.name : 'Portal';
-      const targetId = d ? (d.shortId || d.id) : 'all';
-
-      showToast(`🍎 Sending Apple Music install command to ${targetName}...`, 'info');
-
-      let sent = false;
-      // 1. Direct local HTTP if host is configured
-      if (d && d.host) {
-        try {
-          const resp = await fetch(`http://${d.host}/api/apps/applemusic/install`, { method: 'POST', mode: 'cors' });
-          if (resp.ok) {
-            sent = true;
-            showToast(`✓ Apple Music download & install started on ${targetName}!`, 'success');
-          }
-        } catch (_) {
-          // May be blocked by browser HTTPS Mixed Content or cross-network
-        }
+      if (!d || !d.host) {
+        return installSnapcastDirectly(deviceId);
       }
-
-      // 2. Family Cloud Broadcast (works over HTTPS, zero mixed content, works globally)
+      showToast(`▶️ Starting Snapcast service on ${targetName}...`, 'info');
       try {
-        const cmd = `#install:applemusic:${targetId}`;
-        const aesKey = await getAesKey(currentActiveChannel);
-        const hex = await encryptData(cmd, aesKey);
-        if (hex) {
-          const resp = await fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/cs79vqdm/${encodeURIComponent(currentActiveChannel)}/${hex}`, {
-            method: 'POST',
-            headers: { 'Content-Length': '0' }
-          });
-          if (resp.ok) {
-            sent = true;
-            showToast(`✓ Apple Music install command broadcast to ${targetName}! Check Portal screen in ~15s.`, 'success');
-          }
+        const resp = await fetch(`http://${d.host}/api/apps/snapcast/start`, { method: 'POST', mode: 'cors' });
+        if (resp.ok) {
+          showToast(`✓ Snapcast service triggered on ${targetName}!`, 'success');
+          return;
         }
-      } catch (e) {
-        if (!sent) showToast('Failed to send install command: ' + e.message, 'error');
-      }
+      } catch (_) {}
+      showToast(`Could not reach ${targetName} on LAN for direct start`, 'error');
     }
 
     function triggerPortalApkUpload(deviceId) {
@@ -1993,7 +2045,12 @@
               if (data.country) d.country = data.country;
               if (data.deviceId) d.shortId = data.deviceId;
               if (data.presence) d.presence = data.presence;
+              if (data.version) {
+                d.installedVersion = data.version;
+                d.updateVersion = data.version;
+              }
               d.spotifyInstalled = !!data.spotifyInstalled;
+              d.snapcastInstalled = !!data.snapcastInstalled;
               if (data.media && data.media.isPlaying) {
                 updateMediaBar(data.media, d.name);
               }
@@ -2007,18 +2064,102 @@
 
     // --- Live Fleet Update Telemetry & Controls ---
     let fleetUpdatePollTimer = null;
+    let fleetUpdateTriggeredAt = 0;
+
+    const TELEMETRY_CODE_TO_STATE = {
+      I: 'idle',
+      W: 'waking',
+      U: 'up_to_date',
+      D: 'downloading',
+      V: 'verifying',
+      N: 'installing',
+      S: 'success',
+      E: 'error'
+    };
+
+    function parseTelemetryPayload(dec) {
+      if (!dec) return null;
+      const trimmed = dec.trim();
+      if (trimmed.startsWith('T|')) {
+        const parts = trimmed.split('|');
+        if (parts.length < 10) return null;
+        const state = TELEMETRY_CODE_TO_STATE[parts[5]];
+        if (!state) return null;
+        const progress = Math.max(0, Math.min(100, parseInt(parts[6], 10) || 0));
+        const batRaw = parts[7] || '?';
+        const charging = batRaw.endsWith('+');
+        const battery = batRaw === '?' ? -1 : parseInt(batRaw.replace(/[+-]$/, ''), 10);
+        const secTs = parseInt(parts[8], 10) || 0;
+        return {
+          shortId: parts[1] || '',
+          name: parts[2] || '',
+          city: parts[3] || '',
+          version: parts[4] || '',
+          state,
+          progress,
+          battery: Number.isNaN(battery) ? -1 : battery,
+          charging,
+          timestamp: secTs * 1000,
+          message: parts.slice(9).join('|')
+        };
+      }
+      if (trimmed.startsWith('{')) {
+        try {
+          const obj = JSON.parse(trimmed);
+          return (obj && obj.state) ? obj : null;
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    }
+
+    async function broadcastChannelCommand(cmd) {
+      const aesKey = await getAesKey(currentActiveChannel);
+      const hex = await encryptData(cmd, aesKey);
+      if (!hex) return;
+      await fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/cs79vqdm/${encodeURIComponent(currentActiveChannel)}/${hex}`, {
+        method: 'POST',
+        headers: { 'Content-Length': '0' }
+      });
+    }
 
     function dismissUpdateMonitor() {
       const mon = document.getElementById('fleet-update-monitor');
       if (mon) mon.style.display = 'none';
     }
 
-    async function triggerFleetUpdate() {
-      if (!confirm('Broadcast resilient OTA update to all family Portals in Dublin, Delhi, and remote locations?')) return;
-      showToast('🚀 Broadcasting update command to all Portals...', 'info');
+    async function pingFleetOnline() {
+      showToast('📡 Pinging all Portals for live status...', 'info');
+      fleetUpdateTriggeredAt = 0;
 
       const mon = document.getElementById('fleet-update-monitor');
       if (mon) mon.style.display = 'block';
+
+      try {
+        await broadcastChannelCommand('#ping');
+      } catch (e) {
+        console.error('Fleet ping broadcast error:', e);
+      }
+
+      startFleetUpdatePolling();
+    }
+
+    async function triggerFleetUpdate() {
+      if (!confirm('Broadcast resilient OTA update to all family Portals in Dublin, Delhi, and remote locations?')) return;
+      showToast('🚀 Broadcasting update command to all Portals...', 'info');
+      fleetUpdateTriggeredAt = Date.now();
+
+      for (const d of fleetDevices) {
+        d.updateStatus = 'pending';
+        d.updateProgress = 5;
+        d.updateMessage = 'Wake signal sent… waiting for Portal';
+      }
+
+      const mon = document.getElementById('fleet-update-monitor');
+      if (mon) mon.style.display = 'block';
+      renderFleetUpdateMonitor();
+      renderFleet();
 
       // 1. Direct local HTTP trigger if host reachable
       for (const d of fleetDevices) {
@@ -2031,14 +2172,7 @@
 
       // 2. Broadcast via AES-encrypted family channel to wake deep sleep devices
       try {
-        const aesKey = await getAesKey(currentActiveChannel);
-        const hex = await encryptData('#update:all', aesKey);
-        if (hex) {
-          await fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/cs79vqdm/${encodeURIComponent(currentActiveChannel)}/${hex}`, {
-            method: 'POST',
-            headers: { 'Content-Length': '0' }
-          });
-        }
+        await broadcastChannelCommand('#update:all');
       } catch (e) {
         console.error('Fleet update broadcast error:', e);
       }
@@ -2053,9 +2187,18 @@
 
       if (!confirm(`Trigger resilient OTA update on ${targetName}?`)) return;
       showToast(`🚀 Sending update command to ${targetName}...`, 'info');
+      fleetUpdateTriggeredAt = Date.now();
+
+      if (d) {
+        d.updateStatus = 'pending';
+        d.updateProgress = 5;
+        d.updateMessage = 'Wake signal sent… waiting for Portal';
+      }
 
       const mon = document.getElementById('fleet-update-monitor');
       if (mon) mon.style.display = 'block';
+      renderFleetUpdateMonitor();
+      renderFleet();
 
       // 1. Direct local HTTP trigger if available
       if (d && d.host) {
@@ -2066,14 +2209,7 @@
 
       // 2. Broadcast targeted update command via AES cloud relay
       try {
-        const aesKey = await getAesKey(currentActiveChannel);
-        const hex = await encryptData(`#update:${targetId}`, aesKey);
-        if (hex) {
-          await fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/cs79vqdm/${encodeURIComponent(currentActiveChannel)}/${hex}`, {
-            method: 'POST',
-            headers: { 'Content-Length': '0' }
-          });
-        }
+        await broadcastChannelCommand(`#update:${targetId}`);
       } catch (e) {
         console.error('Device update broadcast error:', e);
       }
@@ -2094,46 +2230,121 @@
       }
     }
 
+    async function fetchDecodedTelemetry(aesKey, fullKey) {
+      try {
+        const resp = await fetch(`https://keyvalue.immanuel.co/api/KeyVal/GetValue/cs79vqdm/${encodeURIComponent(fullKey)}`, {
+          cache: 'no-store'
+        });
+        if (!resp.ok) return null;
+        let raw = await resp.text();
+        if (!raw || raw === 'null') return null;
+        raw = raw.trim().replace(/^"/, '').replace(/"$/, '');
+        const dec = await decryptData(raw, aesKey);
+        return parseTelemetryPayload(dec);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function bindOrDiscoverDevice(statusObj) {
+      if (!statusObj || !statusObj.shortId) return null;
+      const sid = statusObj.shortId.toLowerCase();
+      let matched = fleetDevices.find(x => (x.shortId || '').toLowerCase() === sid || (x.id || '').toLowerCase() === sid);
+      if (!matched) {
+        const cleanCity = (statusObj.city || '').toLowerCase().replace(/[^a-z0-9]/g, '-');
+        const cleanName = (statusObj.name || '').toLowerCase().replace(/[^a-z0-9]/g, '-');
+        matched = fleetDevices.find(x => {
+          if (x.shortId) return false;
+          const dc = (x.city || '').toLowerCase().replace(/[^a-z0-9]/g, '-');
+          const dn = (x.name || '').toLowerCase().replace(/[^a-z0-9]/g, '-');
+          return (cleanCity && dc === cleanCity) || (cleanName && dn === cleanName);
+        });
+      }
+      if (matched) {
+        if (!matched.shortId) {
+          matched.shortId = statusObj.shortId;
+          saveFleet();
+        }
+        return matched;
+      }
+      const newDev = {
+        id: statusObj.shortId,
+        shortId: statusObj.shortId,
+        name: statusObj.name || `Portal ${statusObj.shortId}`,
+        city: statusObj.city || '',
+        online: true
+      };
+      fleetDevices.push(newDev);
+      saveFleet();
+      return newDev;
+    }
+
+    function applyTelemetryToDevice(d, statusObj) {
+      if (!d || !statusObj || !statusObj.state) return false;
+      const ts = Number(statusObj.timestamp) || 0;
+      // Ignore telemetry recorded before this update trigger (5s margin for second-level timestamps)
+      if (fleetUpdateTriggeredAt > 0 && ts > 0 && ts < fleetUpdateTriggeredAt - 5000) {
+        return false;
+      }
+      // Keep an active/pending OTA card from reverting to an idle heartbeat
+      if (fleetUpdateTriggeredAt > 0 && statusObj.state === 'idle' && d.updateStatus && d.updateStatus !== 'idle') {
+        return false;
+      }
+      if (d.lastTelemetryMs && ts > 0 && ts < d.lastTelemetryMs) {
+        return false;
+      }
+      if (statusObj.shortId && !d.shortId) {
+        d.shortId = statusObj.shortId;
+      }
+      if (statusObj.version) {
+        if (d.installedVersion !== statusObj.version) {
+          d.installedVersion = statusObj.version;
+          d.updateVersion = statusObj.version;
+          saveFleet();
+        } else {
+          d.updateVersion = statusObj.version;
+        }
+      }
+      if (statusObj.battery !== undefined && statusObj.battery >= 0) d.battery = statusObj.battery;
+      if (statusObj.charging !== undefined) d.charging = statusObj.charging;
+      d.updateStatus = statusObj.state;
+      d.updateProgress = statusObj.progress;
+      d.updateMessage = statusObj.message || statusObj.state;
+      if (ts > 0) d.lastTelemetryMs = ts;
+      return true;
+    }
+
     async function pollFleetUpdateTelemetry() {
       const aesKey = await getAesKey(currentActiveChannel);
 
-      for (const d of fleetDevices) {
-        const keysToTry = [
-          (d.shortId || '').toLowerCase(),
-          (d.id || '').toLowerCase(),
-          (d.city || '').toLowerCase(),
-          (d.name || '').toLowerCase().replace(/[^a-z0-9]/g, '-')
-        ].filter(Boolean);
-
-        for (const keyId of keysToTry) {
-          try {
-            const fullKey = `${currentActiveChannel}_status_${keyId}`;
-            const resp = await fetch(`https://keyvalue.immanuel.co/api/KeyVal/GetValue/cs79vqdm/${encodeURIComponent(fullKey)}`, {
-              cache: 'no-store'
-            });
-            if (resp.ok) {
-              let raw = await resp.text();
-              if (raw && raw !== 'null') {
-                raw = raw.trim().replace(/^"/, '').replace(/"$/, '');
-                const dec = await decryptData(raw, aesKey);
-                if (dec) {
-                  const statusObj = JSON.parse(dec);
-                  if (statusObj && statusObj.state) {
-                    d.updateStatus = statusObj.state;
-                    d.updateProgress = statusObj.progress;
-                    d.updateMessage = statusObj.message;
-                    if (statusObj.version) d.updateVersion = statusObj.version;
-                    if (statusObj.battery !== undefined) d.battery = statusObj.battery;
-                    if (statusObj.charging !== undefined) d.charging = statusObj.charging;
-                    d.lastTelemetryMs = statusObj.timestamp;
-                    break;
-                  }
-                }
-              }
-            }
-          } catch (_) {}
-        }
+      // Check shared discovery beacon first so unbound or newly added Portals bind their unique shortId
+      const beaconObj = await fetchDecodedTelemetry(aesKey, `${currentActiveChannel}_last_beacon`);
+      if (beaconObj) {
+        const bDev = bindOrDiscoverDevice(beaconObj);
+        if (bDev) applyTelemetryToDevice(bDev, beaconObj);
       }
+
+      const snapshot = [...fleetDevices];
+      await Promise.all(snapshot.map(async d => {
+        const keysToTry = d.shortId
+          ? [d.shortId.toLowerCase(), (d.id || '').toLowerCase()]
+          : [
+              (d.id || '').toLowerCase(),
+              (d.city || '').toLowerCase().replace(/[^a-z0-9]/g, '-'),
+              (d.name || '').toLowerCase().replace(/[^a-z0-9]/g, '-')
+            ];
+        const uniqueKeys = [...new Set(keysToTry.filter(Boolean))];
+
+        for (const keyId of uniqueKeys) {
+          const statusObj = await fetchDecodedTelemetry(aesKey, `${currentActiveChannel}_status_${keyId}`);
+          if (statusObj) {
+            const target = bindOrDiscoverDevice(statusObj) || d;
+            if (applyTelemetryToDevice(target, statusObj)) {
+              break;
+            }
+          }
+        }
+      }));
 
       renderFleetUpdateMonitor();
       renderFleet();
@@ -2142,19 +2353,29 @@
     function renderFleetUpdateMonitor() {
       const container = document.getElementById('fleet-update-list');
       if (!container) return;
-      const activeItems = fleetDevices.filter(d => d.updateStatus || d.updateMessage);
+      const activeItems = fleetDevices.filter(d => {
+        if (fleetUpdateTriggeredAt > 0) {
+          return d.updateStatus && d.updateStatus !== 'idle';
+        }
+        return d.updateStatus || d.updateMessage;
+      });
       if (activeItems.length === 0) {
         container.innerHTML = `<div style="font-size: 12px; color: #8E8E93; padding: 4px 0;">Broadcasting wake signals to all Portals… waiting for first telemetry ping.</div>`;
         return;
       }
       container.innerHTML = activeItems.map(d => {
-        const pct = d.updateProgress || (d.updateStatus === 'success' || d.updateStatus === 'up_to_date' ? 100 : 15);
-        const color = (d.updateStatus === 'error') ? '#FF453A' : (d.updateStatus === 'success' || d.updateStatus === 'up_to_date') ? '#30D158' : '#0A84FF';
+        const pct = d.updateProgress || (['success', 'up_to_date', 'idle'].includes(d.updateStatus) ? 100 : (d.updateStatus === 'pending' ? 5 : 15));
+        const color = (d.updateStatus === 'error')
+          ? '#FF453A'
+          : (['success', 'up_to_date', 'idle'].includes(d.updateStatus)) ? '#30D158' : '#0A84FF';
+        const statusText = d.updateStatus === 'idle'
+          ? `🟢 Online${d.updateVersion ? ' • v' + d.updateVersion.replace(/^v/, '') : ''}`
+          : (d.updateMessage || d.updateStatus);
         return `
           <div style="background: rgba(255,255,255,0.04); border-radius: 10px; padding: 8px 10px;">
             <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; margin-bottom: 4px;">
               <span>🖼️ ${d.name} (${d.shortId || d.id})</span>
-              <span style="color: ${color}; font-size: 12px;">${d.updateMessage || d.updateStatus}</span>
+              <span style="color: ${color}; font-size: 12px;">${statusText}</span>
             </div>
             <div class="update-progress-container" style="margin-top: 3px;">
               <div class="update-progress-bar" style="width: ${pct}%; background: ${color};"></div>
@@ -2459,7 +2680,9 @@
       }, 5000);
     }
 
-    // Run initial fleet check if on Portal
+    // Fetch available release version & initial Portal telemetry on load
+    fetchLatestAvailableVersion();
+    pollFleetUpdateTelemetry();
     if (window.location.port === '8080') {
       refreshFleet();
     }

@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -19,18 +18,157 @@ import java.util.concurrent.Executors
 
 object AutoUpdateWorker {
     private const val TAG = "AutoUpdateWorker"
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private const val KEY_PENDING_OTA_FROM_CODE = "pending_ota_from_code"
+    // keyvalue.immanuel.co rejects URL path values > ~200 chars with HTTP 400.
+    // CryptoUtils.encrypt outputs 16-byte IV + PKCS5 ciphertext in hex, so
+    // <= 79 UTF-8 plaintext bytes guarantees <= 192 hex chars (<= 96 bytes).
+    internal const val MAX_TELEMETRY_PLAINTEXT_BYTES = 79
+
+    private val STATE_TO_CODE = mapOf(
+        "idle" to "I",
+        "waking" to "W",
+        "up_to_date" to "U",
+        "downloading" to "D",
+        "verifying" to "V",
+        "installing" to "N",
+        "success" to "S",
+        "error" to "E"
+    )
+    private val CODE_TO_STATE = STATE_TO_CODE.entries.associate { (k, v) -> v to k }
+
+    internal data class CompactTelemetry(
+        val shortId: String,
+        val name: String,
+        val city: String,
+        val version: String,
+        val state: String,
+        val progress: Int,
+        val battery: Int,
+        val charging: Boolean,
+        val timestampMs: Long,
+        val message: String
+    )
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val telemetryExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "update-telemetry").apply { priority = Thread.MIN_PRIORITY }
     }
     @Volatile private var isUpdating = false
     @Volatile private var lastTelemetryMs = 0L
 
+    private fun sanitizeField(value: String): String =
+        value.replace('|', '/').replace('\n', ' ').replace('\r', ' ').trim()
+
+    private fun truncateUtf8(value: String, maxBytes: Int): String {
+        if (maxBytes <= 0 || value.isEmpty()) return ""
+        if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+        val sb = StringBuilder()
+        var usedBytes = 0
+        var i = 0
+        while (i < value.length) {
+            val cp = value.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val piece = value.substring(i, i + charCount)
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8).size
+            if (usedBytes + pieceBytes > maxBytes) break
+            sb.append(piece)
+            usedBytes += pieceBytes
+            i += charCount
+        }
+        return sb.toString().trimEnd()
+    }
+
+    internal fun encodeCompactTelemetry(
+        shortId: String,
+        name: String,
+        city: String,
+        version: String,
+        state: String,
+        progress: Int,
+        battery: Int,
+        charging: Boolean,
+        timestampMs: Long,
+        message: String
+    ): String {
+        val sid = truncateUtf8(sanitizeField(shortId), 16)
+        var cleanName = sanitizeField(name)
+        var cleanCity = sanitizeField(city)
+        val cleanVer = truncateUtf8(sanitizeField(version), 12)
+        val stateCode = STATE_TO_CODE[state] ?: "I"
+        val pct = progress.coerceIn(0, 100)
+        val batCharge = if (battery < 0) "?" else "${battery.coerceIn(0, 100)}${if (charging) "+" else "-"}"
+        val secTs = (timestampMs / 1000L).coerceAtLeast(0L)
+        var detail = sanitizeField(message)
+
+        fun build(n: String, c: String, d: String): String =
+            "T|$sid|$n|$c|$cleanVer|$stateCode|$pct|$batCharge|$secTs|$d"
+
+        val full = build(cleanName, cleanCity, detail)
+        if (full.toByteArray(Charsets.UTF_8).size <= MAX_TELEMETRY_PLAINTEXT_BYTES) return full
+
+        // Trim detail first so identity fields remain intact whenever possible
+        val withoutDetail = build(cleanName, cleanCity, "")
+        val baseBytes = withoutDetail.toByteArray(Charsets.UTF_8).size
+        if (baseBytes <= MAX_TELEMETRY_PLAINTEXT_BYTES) {
+            detail = truncateUtf8(detail, MAX_TELEMETRY_PLAINTEXT_BYTES - baseBytes)
+            return build(cleanName, cleanCity, detail)
+        }
+
+        // Still over budget: cap city and name proportionally, then allocate any leftover to detail
+        cleanCity = truncateUtf8(cleanCity, 12)
+        cleanName = truncateUtf8(cleanName, 16)
+        val cappedBase = build(cleanName, cleanCity, "").toByteArray(Charsets.UTF_8).size
+        if (cappedBase > MAX_TELEMETRY_PLAINTEXT_BYTES) {
+            val fixedBytes = build("", "", "").toByteArray(Charsets.UTF_8).size
+            val rem = (MAX_TELEMETRY_PLAINTEXT_BYTES - fixedBytes).coerceAtLeast(0)
+            cleanCity = truncateUtf8(cleanCity, rem / 3)
+            val afterCityBytes = build("", cleanCity, "").toByteArray(Charsets.UTF_8).size
+            cleanName = truncateUtf8(cleanName, (MAX_TELEMETRY_PLAINTEXT_BYTES - afterCityBytes).coerceAtLeast(0))
+        }
+        val finalBaseBytes = build(cleanName, cleanCity, "").toByteArray(Charsets.UTF_8).size
+        detail = truncateUtf8(detail, (MAX_TELEMETRY_PLAINTEXT_BYTES - finalBaseBytes).coerceAtLeast(0))
+        return build(cleanName, cleanCity, detail)
+    }
+
+    internal fun parseCompactTelemetry(raw: String): CompactTelemetry? {
+        val parts = raw.split('|')
+        if (parts.size < 10 || parts[0] != "T") return null
+        val state = CODE_TO_STATE[parts[5]] ?: return null
+        val pct = parts[6].toIntOrNull()?.coerceIn(0, 100) ?: 0
+        val batField = parts[7]
+        val charging = batField.endsWith("+")
+        val battery = if (batField == "?") {
+            -1
+        } else {
+            batField.trimEnd('+', '-').toIntOrNull() ?: -1
+        }
+        val secTs = parts[8].toLongOrNull() ?: 0L
+        return CompactTelemetry(
+            shortId = parts[1],
+            name = parts[2],
+            city = parts[3],
+            version = parts[4],
+            state = state,
+            progress = pct,
+            battery = battery,
+            charging = charging,
+            timestampMs = secTs * 1000L,
+            message = parts.subList(9, parts.size).joinToString("|")
+        )
+    }
+
     /**
      * Posts encrypted real-time status and telemetry back to the cloud relay key-value store.
-     * message.html polls these keys to display live fleet update progress across all Portals.
+     * remote.html polls these keys to display live fleet update progress across all Portals.
      */
     fun postUpdateStatus(context: Context, state: String, message: String, progress: Int) {
+        lastTelemetryMs = System.currentTimeMillis()
+        if (state == "success") {
+            context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_PENDING_OTA_FROM_CODE)
+                .apply()
+        }
         telemetryExecutor.execute {
             try {
                 val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
@@ -45,7 +183,6 @@ object AutoUpdateWorker {
                 val nickname = prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, "")?.trim() ?: ""
                 val city = prefs.getString(ConfigReceiver.KEY_DEVICE_CITY, "")?.trim() ?: ""
                 val curVer = UpdateChecker.currentVersionName(context)
-                val curCode = UpdateChecker.currentVersionCode(context)
 
                 // Read battery and charging state
                 var batteryPct = -1
@@ -60,34 +197,38 @@ object AutoUpdateWorker {
                     isCharging = bStatus == BatteryManager.BATTERY_STATUS_CHARGING || bStatus == BatteryManager.BATTERY_STATUS_FULL
                 } catch (_: Exception) {}
 
-                val payload = JSONObject()
-                    .put("id", shortId)
-                    .put("shortId", shortId)
-                    .put("name", name)
-                    .put("nickname", nickname)
-                    .put("city", city)
-                    .put("version", curVer)
-                    .put("build", curCode)
-                    .put("state", state)
-                    .put("progress", progress.coerceIn(0, 100))
-                    .put("message", message)
-                    .put("battery", batteryPct)
-                    .put("charging", isCharging)
-                    .put("timestamp", System.currentTimeMillis())
+                val compact = encodeCompactTelemetry(
+                    shortId = shortId,
+                    name = name,
+                    city = city,
+                    version = curVer,
+                    state = state,
+                    progress = progress,
+                    battery = batteryPct,
+                    charging = isCharging,
+                    timestampMs = System.currentTimeMillis(),
+                    message = message
+                )
 
                 val aesKey = CryptoUtils.deriveAesKey(channel)
-                val encHex = CryptoUtils.encrypt(payload.toString(), aesKey)
+                val encHex = CryptoUtils.encrypt(compact, aesKey)
                 if (encHex.isEmpty()) return@execute
 
                 val targetKeys = mutableListOf<String>()
                 targetKeys.add("${channel}_status_${shortId.lowercase(Locale.US)}")
                 if (nickname.isNotEmpty()) {
-                    val cleanNick = nickname.lowercase(Locale.US).replace(" ", "-")
-                    targetKeys.add("${channel}_status_$cleanNick")
+                    val cleanNick = nickname.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "-")
+                    if (cleanNick.isNotEmpty()) {
+                        targetKeys.add("${channel}_status_$cleanNick")
+                    }
                 }
                 if (city.isNotEmpty()) {
-                    targetKeys.add("${channel}_status_${city.lowercase(Locale.US)}")
+                    val cleanCity = city.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "-")
+                    if (cleanCity.isNotEmpty()) {
+                        targetKeys.add("${channel}_status_$cleanCity")
+                    }
                 }
+                targetKeys.add("${channel}_last_beacon")
 
                 for (k in targetKeys.distinct()) {
                     try {
@@ -98,7 +239,10 @@ object AutoUpdateWorker {
                         conn.connectTimeout = 4000
                         conn.readTimeout = 4000
                         conn.setRequestProperty("Content-Length", "0")
-                        conn.responseCode
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            Log.w(TAG, "Telemetry POST to $k returned HTTP $code (encLen=${encHex.length})")
+                        }
                         conn.disconnect()
                     } catch (e: Exception) {
                         Log.d(TAG, "Failed posting status to $k: ${e.message}")
@@ -111,14 +255,29 @@ object AutoUpdateWorker {
     }
 
     /**
-     * Send periodic idle heartbeat so message.html knows Portal is online and its installed version.
+     * Send periodic idle heartbeat so remote.html knows Portal is online and its installed version.
      */
-    fun postHeartbeat(context: Context) {
+    fun postHeartbeat(context: Context, force: Boolean = false) {
+        if (isUpdating) return
         val now = System.currentTimeMillis()
-        if (now - lastTelemetryMs < 45_000L) return
+        if (!force && now - lastTelemetryMs < 45_000L) return
         lastTelemetryMs = now
         val ver = UpdateChecker.currentVersionName(context)
-        postUpdateStatus(context, "idle", "Online • v$ver", 100)
+        postUpdateStatus(context, "idle", "v$ver", 100)
+    }
+
+    /**
+     * Fallback OTA completion beacon in case MY_PACKAGE_REPLACED wasn't delivered on reboot.
+     */
+    fun reportSuccessIfUpgraded(context: Context) {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val pendingFromCode = prefs.getLong(KEY_PENDING_OTA_FROM_CODE, -1L)
+        if (pendingFromCode <= 0L) return
+        val curCode = UpdateChecker.currentVersionCode(context)
+        if (curCode > pendingFromCode) {
+            val ver = UpdateChecker.currentVersionName(context)
+            postUpdateStatus(context, "success", "Updated to v$ver", 100)
+        }
     }
 
     /**
@@ -206,6 +365,10 @@ object AutoUpdateWorker {
 
                         val installMsg = "Staging zero-touch installation of v${manifest.versionName}…"
                         onStatus?.invoke(installMsg)
+                        appContext.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putLong(KEY_PENDING_OTA_FROM_CODE, UpdateChecker.currentVersionCode(appContext))
+                            .apply()
                         postUpdateStatus(appContext, "installing", installMsg, 90)
                         installSilentlyOrPrompt(appContext, result.file)
                     }
@@ -233,38 +396,6 @@ object AutoUpdateWorker {
     }
 
     private fun installSilentlyOrPrompt(context: Context, apk: File) {
-        // 1. Try root silent install if available
-        try {
-            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm install -r ${apk.absolutePath}"))
-            val exit = p.waitFor()
-            if (exit == 0) {
-                Log.i(TAG, "silent root pm install succeeded")
-                return
-            }
-        } catch (_: Exception) {}
-
-        // 2. Try direct shell pm install (works if UID has package manager permissions)
-        try {
-            val p = Runtime.getRuntime().exec(arrayOf("pm", "install", "-r", "-d", apk.absolutePath))
-            val exit = p.waitFor()
-            if (exit == 0) {
-                Log.i(TAG, "silent shell pm install succeeded")
-                return
-            }
-        } catch (_: Exception) {}
-
-        // 3. Ensure accessibility service is enabled before launching package installer
-        if (!ScreenControl.isAccessibilityEnabled(context)) {
-            Log.i(TAG, "Enabling PortalAccessibilityService for unattended update")
-            ScreenControl.enableAccessibility(context)
-        }
-
-        // 4. Arm accessibility service for zero-touch auto-click
-        PortalAccessibilityService.armAutoInstall()
-
-        // 5. Launch package installer
-        mainHandler.post {
-            UpdateInstaller.promptInstall(context, apk)
-        }
+        UpdateInstaller.installSilentlyOrPrompt(context, apk)
     }
 }

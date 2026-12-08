@@ -284,6 +284,44 @@ internal object UpdateInstaller {
         return true
     }
 
+    /**
+     * Attempts silent root/shell installation first, falling back to zero-touch
+     * accessibility-assisted package installation on the main thread.
+     *
+     * @return true if silent `pm install` succeeded immediately; false if UI prompt fallback was dispatched.
+     */
+    fun installSilentlyOrPrompt(
+        context: Context,
+        apk: File,
+        onPromptResult: ((Boolean) -> Unit)? = null
+    ): Boolean {
+        val cmds = listOf(
+            arrayOf("su", "-c", "pm install -r ${apk.absolutePath}"),
+            arrayOf("pm", "install", "-r", "-d", apk.absolutePath)
+        )
+        for (cmd in cmds) {
+            try {
+                val p = Runtime.getRuntime().exec(cmd)
+                if (p.waitFor() == 0) {
+                    Log.i(TAG, "silent install succeeded via ${cmd.first()}")
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (!ScreenControl.isAccessibilityEnabled(context)) {
+            Log.i(TAG, "Enabling PortalAccessibilityService for unattended install")
+            ScreenControl.enableAccessibility(context)
+        }
+        PortalAccessibilityService.armAutoInstall()
+
+        Handler(Looper.getMainLooper()).post {
+            val launched = promptInstall(context, apk)
+            onPromptResult?.invoke(launched)
+        }
+        return false
+    }
+
     private fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(8192)
