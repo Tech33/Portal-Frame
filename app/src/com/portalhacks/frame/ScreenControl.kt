@@ -17,11 +17,24 @@ object ScreenControl {
     @Volatile
     var isAsleep: Boolean = false
 
+    @Volatile
+    var lastSleepAtMs: Long = 0L
+
+    fun markAsleep(elapsedNowMs: Long = android.os.SystemClock.elapsedRealtime()) {
+        isAsleep = true
+        lastSleepAtMs = elapsedNowMs
+    }
+
+    fun markAwake() {
+        isAsleep = false
+        lastSleepAtMs = 0L
+    }
+
     /**
      * Wakes the display hardware using a PowerManager WakeLock.
      */
     fun wake(context: Context) {
-        isAsleep = false
+        markAwake()
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             @Suppress("DEPRECATION")
@@ -57,7 +70,7 @@ object ScreenControl {
      * via [PortalAccessibilityService].
      */
     fun sleep(context: Context): Boolean {
-        isAsleep = true
+        markAsleep()
         val svc = PortalAccessibilityService.instance
         return if (svc != null) {
             val res = svc.lockScreen()

@@ -160,4 +160,28 @@ class CloudRelayPollerTest {
         // #diwali and #family should NOT match the showcase regex
         assertTrue(hashMatch == null)
     }
+
+    @Test
+    fun testParseCompanionInstallCommandSupportsSpotifySonosAndCustomUrl() {
+        val spotify = CloudRelayPoller.parseCompanionInstallCommand("#install:spotify:abc123")
+        assertEquals(CloudRelayPoller.CompanionInstallRequest("spotify", "abc123", null), spotify)
+
+        val sonosDefault = CloudRelayPoller.parseCompanionInstallCommand("#install:sonos")
+        assertEquals(CloudRelayPoller.CompanionInstallRequest("sonos", "all", null), sonosDefault)
+
+        val sonosCustom = CloudRelayPoller.parseCompanionInstallCommand("#install:sonos:livingroom|https://example.com/sonos-v16.apk")
+        assertEquals(
+            CloudRelayPoller.CompanionInstallRequest("sonos", "livingroom", "https://example.com/sonos-v16.apk"),
+            sonosCustom
+        )
+
+        val customApk = CloudRelayPoller.parseCompanionInstallCommand("#install:apk:abc123|https://example.com/custom.apk")
+        assertEquals(
+            CloudRelayPoller.CompanionInstallRequest("apk", "abc123", "https://example.com/custom.apk"),
+            customApk
+        )
+
+        assertTrue(CloudRelayPoller.parseCompanionInstallCommand("#install:apk:abc123") == null)
+        assertTrue(CloudRelayPoller.parseCompanionInstallCommand("Happy Birthday!") == null)
+    }
 }

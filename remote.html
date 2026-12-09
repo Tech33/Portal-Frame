@@ -5,121 +5,160 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Portal Frame - Mobile Helper</title>
   <style>
+    :root {
+      --bg-canvas: #000000;
+      --bg-shell: #111114;
+      --bg-grouped: #1C1C1E;
+      --bg-elevated: #2C2C2E;
+      --bg-fill: rgba(118, 118, 128, 0.22);
+      --border-hairline: rgba(255, 255, 255, 0.085);
+      --border-subtle: rgba(255, 255, 255, 0.05);
+      --text-primary: #FFFFFF;
+      --text-secondary: rgba(235, 235, 245, 0.65);
+      --text-tertiary: rgba(235, 235, 245, 0.42);
+      --tint-blue: #0A84FF;
+      --tint-green: #30D158;
+      --tint-orange: #FF9F0A;
+      --tint-red: #FF453A;
+    }
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
     }
     body {
-      background-color: #0A0A0C;
-      color: #FFFFFF;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 50% 0%, rgba(10, 132, 255, 0.12), transparent 55%), var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
       -webkit-tap-highlight-color: transparent;
       min-height: 100vh;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
-      padding: 16px;
+      padding: 20px 14px 40px;
+    }
+    .tap-scale {
+      transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease, background 0.18s ease;
     }
     .tap-scale:active {
-      transform: scale(0.97);
+      transform: scale(0.975);
+      opacity: 0.88;
     }
     .card {
       width: 100%;
-      max-width: 440px;
-      background: rgba(28, 28, 30, 0.96);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 30px;
-      padding: 24px;
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
+      max-width: 520px;
+      background: rgba(20, 20, 23, 0.86);
+      backdrop-filter: saturate(180%) blur(28px);
+      -webkit-backdrop-filter: saturate(180%) blur(28px);
+      border: 1px solid var(--border-hairline);
+      border-radius: 28px;
+      padding: 22px 20px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
       position: relative;
     }
     .header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      padding-bottom: 14px;
+      gap: 12px;
+      padding-bottom: 16px;
       margin-bottom: 16px;
+      border-bottom: 1px solid var(--border-subtle);
     }
     .header-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
+      min-width: 0;
     }
     .status-dot {
-      width: 10px;
-      height: 10px;
+      width: 9px;
+      height: 9px;
       border-radius: 50%;
-      background-color: #30D158;
-      box-shadow: 0 0 10px #30D158;
+      background-color: var(--tint-green);
+      box-shadow: 0 0 8px rgba(48, 209, 88, 0.65);
+      flex-shrink: 0;
     }
     .header-title {
-      font-size: 18px;
+      font-size: 20px;
       font-weight: 700;
-      letter-spacing: -0.3px;
-      color: #FFFFFF;
+      letter-spacing: -0.4px;
+      line-height: 1.15;
+      color: var(--text-primary);
     }
     .header-sub {
-      font-size: 12px;
-      color: #8E8E93;
-    }
-    .channel-name {
-      color: #0A84FF;
-      font-weight: 600;
-    }
-    .setup-btn {
-      font-size: 12px;
-      padding: 6px 12px;
-      border-radius: 20px;
-      background: rgba(255, 255, 255, 0.1);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #E5E5EA;
-      font-weight: 600;
-      cursor: pointer;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-top: 2px;
       display: flex;
       align-items: center;
-      gap: 4px;
-      transition: background 0.2s;
+      gap: 6px;
+      flex-wrap: wrap;
     }
-    .setup-btn:hover {
-      background: rgba(255, 255, 255, 0.16);
+    .channel-name {
+      color: var(--text-primary);
+      font-weight: 600;
     }
+    .version-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(118, 118, 128, 0.18);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    /* Apple UISegmentedControl */
     .tabs-nav {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 4px;
-      background: rgba(0, 0, 0, 0.35);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      padding: 4px;
-      border-radius: 16px;
+      gap: 3px;
+      background: var(--bg-fill);
+      padding: 3px;
+      border-radius: 12px;
       margin-bottom: 18px;
     }
     .tab-btn {
-      padding: 8px 2px;
-      font-size: 11.5px;
+      padding: 7px 6px;
+      font-size: 13px;
       font-weight: 600;
-      border-radius: 12px;
+      letter-spacing: -0.1px;
+      border-radius: 9.5px;
       border: none;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
-      transition: all 0.2s;
+      gap: 5px;
+      transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
     }
+    .tab-btn.active {
+      background: #3A3A3C;
+      color: #FFFFFF;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+    }
+    .tab-btn.inactive {
+      background: transparent;
+      color: var(--text-secondary);
+    }
+    .tab-btn.inactive:hover {
+      color: #FFFFFF;
+    }
+    /* Now Playing Capsule */
     .media-bar {
-      background: rgba(30, 30, 36, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-hairline);
       border-radius: 16px;
-      padding: 10px 14px;
+      padding: 10px 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 14px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+      margin-bottom: 16px;
     }
     .media-bar-left {
       display: flex;
@@ -128,35 +167,34 @@
       min-width: 0;
     }
     .media-bar-icon {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: #007AFF;
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: rgba(10, 132, 255, 0.18);
+      color: var(--tint-blue);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 18px;
+      font-size: 16px;
       flex-shrink: 0;
     }
-    .media-bar-info {
-      min-width: 0;
-    }
+    .media-bar-info { min-width: 0; }
     .media-bar-title {
       font-size: 13px;
-      font-weight: 700;
-      color: #FFFFFF;
+      font-weight: 600;
+      color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 170px;
+      max-width: 210px;
     }
     .media-bar-sub {
-      font-size: 11px;
-      color: #8E8E93;
+      font-size: 11.5px;
+      color: var(--text-secondary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 170px;
+      max-width: 210px;
     }
     .media-bar-controls {
       display: flex;
@@ -165,209 +203,107 @@
       flex-shrink: 0;
     }
     .media-ctrl-btn {
-      width: 32px;
-      height: 32px;
+      width: 30px;
+      height: 30px;
       border-radius: 50%;
-      background: rgba(255, 255, 255, 0.1);
+      background: var(--bg-fill);
       border: none;
       color: #FFFFFF;
-      font-size: 13px;
+      font-size: 12px;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: background 0.15s;
     }
-    .media-ctrl-btn:hover {
-      background: rgba(255, 255, 255, 0.2);
-    }
-    .delivery-receipts {
-      background: rgba(0, 0, 0, 0.4);
-      border: 1px solid rgba(48, 209, 88, 0.3);
-      border-radius: 16px;
-      padding: 12px;
-      margin-top: 12px;
-    }
-    .delivery-receipts-title {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      font-weight: 700;
-      color: #30D158;
-      margin-bottom: 8px;
-    }
-    .receipts-badge {
-      background: rgba(48, 209, 88, 0.2);
-      padding: 2px 8px;
-      border-radius: 10px;
-      font-size: 11px;
-    }
-    .receipts-list {
+    .media-ctrl-btn:hover { background: rgba(118, 118, 128, 0.36); }
+
+    .tab-pane {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 14px;
     }
-    .receipt-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: #E5E5EA;
-      background: rgba(255, 255, 255, 0.05);
-      padding: 6px 10px;
-      border-radius: 8px;
-    }
-    .receipt-item.received {
-      border-left: 3px solid #30D158;
-    }
-    .fleet-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-    .fleet-refresh-btn {
-      padding: 6px 12px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.1);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #E5E5EA;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .fleet-grid {
+    .hidden { display: none !important; }
+
+    /* Grouped Section Card */
+    .section-card {
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    .portal-card {
-      background: #1C1C1E;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 18px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      transition: transform 0.15s, border-color 0.15s;
+    .section-card.neutral, .section-card.emerald {
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-subtle);
     }
-    .portal-card:hover {
-      border-color: rgba(255, 255, 255, 0.25);
-    }
-    .portal-card-top {
+    .section-header {
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
-    .portal-card-name {
+    .section-title {
       font-size: 15px;
-      font-weight: 700;
-      color: #FFFFFF;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--text-primary);
       display: flex;
       align-items: center;
       gap: 6px;
     }
-    .portal-card-meta {
-      font-size: 12px;
-      color: #8E8E93;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .badge-pill {
-      padding: 3px 8px;
-      border-radius: 8px;
-      font-size: 11px;
-      font-weight: 600;
-    }
-    .badge-online { background: rgba(48, 209, 88, 0.2); color: #30D158; }
-    .badge-presence { background: rgba(10, 132, 255, 0.2); color: #0A84FF; }
-    .badge-vacant { background: rgba(255, 159, 10, 0.2); color: #FF9F0A; }
-    .badge-updating { background: rgba(10, 132, 255, 0.25); color: #0A84FF; border: 1px solid rgba(10, 132, 255, 0.4); animation: pulseGlow 1.6s infinite ease-in-out; }
-    .badge-updated { background: rgba(48, 209, 88, 0.25); color: #30D158; border: 1px solid rgba(48, 209, 88, 0.4); }
-    .badge-failed { background: rgba(255, 69, 58, 0.25); color: #FF453A; border: 1px solid rgba(255, 69, 58, 0.4); }
-    .update-progress-container {
-      width: 100%;
-      height: 6px;
-      background: rgba(255, 255, 255, 0.1);
-      border-radius: 3px;
-      overflow: hidden;
-      margin-top: 6px;
-      position: relative;
-    }
-    .update-progress-bar {
-      height: 100%;
-      background: linear-gradient(90deg, #0A84FF, #30D158);
-      border-radius: 3px;
-      transition: width 0.4s ease;
-    }
-    @keyframes pulseGlow {
-      0% { opacity: 0.6; }
-      50% { opacity: 1; }
-      100% { opacity: 0.6; }
-    }
-    .portal-card-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 4px;
-    }
-    .portal-act-btn {
-      flex: 1;
-      padding: 8px 6px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #E5E5EA;
+    .section-title.emerald, .section-title.neutral { color: var(--text-primary); }
+    .badge-sub {
       font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      text-align: center;
-      transition: background 0.15s;
+      color: var(--text-tertiary);
     }
-    .portal-act-btn:hover {
-      background: rgba(255, 255, 255, 0.15);
+    .section-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
     }
-    .tab-btn.active {
-      background: #007AFF;
-      color: #FFFFFF;
-      box-shadow: 0 2px 8px rgba(0, 122, 255, 0.3);
-    }
-    .tab-btn.inactive {
-      background: transparent;
-      color: #8E8E93;
-    }
-    .tab-btn.inactive:hover {
-      color: #FFFFFF;
-    }
-    .tab-pane {
+    .field-header-row {
       display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .hidden {
-      display: none !important;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
     }
     .field-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: #8E8E93;
-      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.1px;
+      color: var(--text-secondary);
       display: block;
     }
+    .inline-links {
+      display: flex;
+      gap: 12px;
+    }
+    .inline-action-link {
+      background: none;
+      border: none;
+      color: var(--tint-blue);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 0;
+    }
+    .inline-action-link.muted { color: var(--text-secondary); }
+    .inline-action-link:hover { opacity: 0.8; }
+
+    /* Presets & Filter Pills */
     .preset-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
     }
     .preset-btn {
-      padding: 12px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #FFFFFF;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
       font-size: 13px;
       font-weight: 500;
       text-align: left;
@@ -375,34 +311,26 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      transition: all 0.15s;
     }
-    .preset-btn:hover {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: rgba(255, 255, 255, 0.18);
-    }
-    .preset-emoji {
-      font-size: 18px;
-    }
+    .preset-btn:hover { background: #363639; }
+    .preset-emoji { font-size: 16px; }
+
     .input-text {
       width: 100%;
-      height: 50px;
-      padding: 12px 14px;
-      background: #121216;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 14px;
+      min-height: 46px;
+      padding: 11px 14px;
+      background: #141416;
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
       color: #FFFFFF;
       font-size: 15px;
       font-family: inherit;
       outline: none;
-      transition: border-color 0.2s;
+      transition: border-color 0.18s;
     }
-    .input-text:focus {
-      border-color: #0A84FF;
-    }
-    .input-text::placeholder {
-      color: #636366;
-    }
+    .input-text:focus { border-color: var(--tint-blue); }
+    .input-text::placeholder { color: var(--text-tertiary); }
+
     .pill-actions {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -410,265 +338,147 @@
       margin-top: 8px;
     }
     .pill-btn {
-      padding: 12px;
+      padding: 10px 12px;
       border-radius: 12px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #E5E5EA;
-      font-size: 14px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: background 0.2s;
     }
-    .pill-btn:hover {
-      background: rgba(255, 255, 255, 0.14);
-    }
-    .btn-send {
+    .pill-btn:hover { background: #363639; }
+
+    .btn-send, .btn-play-showcase {
       width: 100%;
-      height: 54px;
-      background: linear-gradient(135deg, #007AFF, #5856D6);
+      height: 48px;
+      background: var(--tint-blue);
       border: none;
-      border-radius: 16px;
+      border-radius: 13px;
       color: #FFFFFF;
-      font-size: 16px;
-      font-weight: 700;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      box-shadow: 0 6px 18px rgba(0, 122, 255, 0.25);
-      transition: all 0.15s;
+      gap: 7px;
     }
-    .btn-send:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
+    .btn-send:hover, .btn-play-showcase:hover { background: #0077ED; }
+    .btn-send:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-send-album {
+      width: 100%;
+      height: 46px;
+      background: var(--tint-green);
+      border: none;
+      border-radius: 13px;
+      color: #000000;
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
     }
     .btn-clear-frame {
       background: transparent;
       border: none;
-      color: #FF453A;
-      font-size: 12px;
-      font-weight: 600;
+      color: var(--tint-red);
+      font-size: 13px;
+      font-weight: 500;
       cursor: pointer;
-      padding: 8px;
+      padding: 4px 8px;
       text-align: center;
       width: 100%;
-      transition: opacity 0.2s;
     }
-    .btn-clear-frame:hover {
-      opacity: 0.8;
-    }
-    /* Note Filter Chips */
+
+    /* Compact Filter Chips */
     .note-filter-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
+      display: flex;
+      flex-wrap: wrap;
       gap: 6px;
     }
     .note-filter-chip {
-      padding: 9px 10px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.04);
-      color: #A1A1A6;
+      padding: 7px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
       font-size: 12px;
       font-weight: 500;
-      text-align: left;
       cursor: pointer;
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 6px;
-      transition: all 0.15s;
-    }
-    .note-filter-chip:hover {
-      background: rgba(255, 255, 255, 0.08);
+      gap: 5px;
     }
     .note-filter-chip.active {
       background: rgba(10, 132, 255, 0.22);
-      border-color: #0A84FF;
+      border-color: rgba(10, 132, 255, 0.65);
       color: #FFFFFF;
       font-weight: 600;
     }
-    .note-filter-icon {
-      font-size: 14px;
-    }
-    /* Section card styles */
-    .section-card {
-      background: rgba(10, 132, 255, 0.06);
-      border: 1px solid rgba(10, 132, 255, 0.18);
-      border-radius: 18px;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .section-card.neutral {
-      background: rgba(0, 0, 0, 0.3);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .section-card.emerald {
-      background: rgba(48, 209, 88, 0.06);
-      border: 1px solid rgba(48, 209, 88, 0.18);
-    }
-    .section-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .section-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: #0A84FF;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .section-title.emerald {
-      color: #30D158;
-    }
-    .section-title.neutral {
-      color: #E5E5EA;
-    }
-    .badge-sub {
-      font-size: 11px;
-      color: #8E8E93;
-    }
-    .section-desc {
-      font-size: 12px;
-      color: #A1A1A6;
-      line-height: 1.4;
-    }
+    .note-filter-icon { font-size: 12px; }
+
+    /* Showcase Tiles */
     .showcase-chips {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
     }
     .showcase-chip {
-      padding: 10px;
+      padding: 10px 12px;
       border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.04);
-      color: #A1A1A6;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
       text-align: left;
       cursor: pointer;
       display: flex;
       flex-direction: column;
       gap: 2px;
-      transition: all 0.15s;
     }
     .showcase-chip.active {
-      background: rgba(10, 132, 255, 0.22);
-      border-color: #0A84FF;
+      background: rgba(10, 132, 255, 0.2);
+      border-color: rgba(10, 132, 255, 0.7);
       color: #FFFFFF;
     }
-    .showcase-chip-title {
-      font-size: 12px;
-      font-weight: 700;
-    }
-    .showcase-chip-desc {
-      font-size: 10px;
-      opacity: 0.75;
-    }
+    .showcase-chip-title { font-size: 12.5px; font-weight: 600; }
+    .showcase-chip-desc { font-size: 11px; opacity: 0.7; }
+
     .picker-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
-      padding-top: 4px;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: 6px;
     }
     .select-input {
       width: 100%;
-      height: 42px;
-      background: #121216;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 12px;
+      height: 40px;
+      background: #141416;
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
       color: #FFFFFF;
       font-size: 13px;
       padding: 0 10px;
       outline: none;
     }
-    .btn-play-showcase {
-      width: 100%;
-      height: 48px;
-      background: #0A84FF;
-      border: none;
-      border-radius: 14px;
-      color: #FFFFFF;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      box-shadow: 0 4px 12px rgba(10, 132, 255, 0.25);
-      transition: background 0.15s;
-    }
-    .btn-play-showcase:hover {
-      background: #0071E3;
-    }
-    .btn-send-album {
-      width: 100%;
-      height: 48px;
-      background: #30D158;
-      border: none;
-      border-radius: 14px;
-      color: #000000;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      box-shadow: 0 4px 12px rgba(48, 209, 88, 0.25);
-      transition: opacity 0.15s;
-    }
-    .btn-whatsapp {
-      width: 100%;
-      height: 48px;
-      background: #25D366;
-      border: none;
-      border-radius: 14px;
-      color: #000000;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      box-shadow: 0 4px 12px rgba(37, 211, 102, 0.25);
-    }
-    .btn-update-ota {
-      width: 100%;
-      height: 46px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 12px;
-      color: #E5E5EA;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-    .btn-update-ota:hover {
-      background: rgba(255, 255, 255, 0.14);
-    }
     .radio-box {
-      background: rgba(0, 0, 0, 0.3);
-      border: 1px solid rgba(255, 255, 255, 0.06);
+      background: #141416;
+      border: 1px solid var(--border-subtle);
       border-radius: 12px;
       padding: 10px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      font-size: 12px;
-      color: #E5E5EA;
+      font-size: 12.5px;
+      color: var(--text-secondary);
     }
     .radio-label {
       display: flex;
@@ -676,50 +486,300 @@
       gap: 8px;
       cursor: pointer;
     }
+
+    /* Delivery Receipts */
+    .delivery-receipts {
+      background: rgba(48, 209, 88, 0.08);
+      border: 1px solid rgba(48, 209, 88, 0.22);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .delivery-receipts-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--tint-green);
+      margin-bottom: 6px;
+    }
+    .receipts-badge {
+      background: rgba(48, 209, 88, 0.16);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+    }
+    .receipts-list { display: flex; flex-direction: column; gap: 6px; }
+    .receipt-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: #E5E5EA;
+      padding: 6px 10px;
+      border-radius: 10px;
+    }
+
+    /* Fleet Header & Overflow Menu */
+    .fleet-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      position: relative;
+    }
+    .fleet-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .fleet-primary-pill {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: rgba(10, 132, 255, 0.18);
+      border: 1px solid rgba(10, 132, 255, 0.35);
+      color: var(--tint-blue);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .fleet-icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+      font-size: 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .fleet-more-menu {
+      position: absolute;
+      top: 42px;
+      right: 0;
+      width: 215px;
+      background: #2C2C2E;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 6px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .fleet-more-menu.open { display: flex; }
+    .fleet-menu-item {
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 9px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .fleet-menu-item:hover { background: rgba(255, 255, 255, 0.08); }
+    .fleet-menu-item.danger { color: var(--tint-red); }
+    .fleet-menu-sep { height: 1px; background: var(--border-subtle); margin: 3px 6px; }
+
+    /* Apple Home Style Portal Cards */
+    .fleet-grid { display: flex; flex-direction: column; gap: 12px; }
+    .portal-card {
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .portal-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .portal-card-name {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.25px;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .portal-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--tint-green);
+      flex-shrink: 0;
+    }
+    .portal-card-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      line-height: 1.4;
+    }
+    .portal-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge-pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .badge-online { background: rgba(48, 209, 88, 0.16); color: var(--tint-green); }
+    .badge-presence { background: rgba(10, 132, 255, 0.14); color: #64D2FF; }
+    .badge-vacant { background: rgba(255, 159, 10, 0.16); color: var(--tint-orange); }
+    .badge-updating { background: rgba(10, 132, 255, 0.2); color: #64D2FF; border: 1px solid rgba(10, 132, 255, 0.35); animation: pulseGlow 1.6s infinite ease-in-out; }
+    .badge-updated { background: rgba(48, 209, 88, 0.18); color: var(--tint-green); }
+    .badge-failed { background: rgba(255, 69, 58, 0.18); color: var(--tint-red); }
+    .update-progress-container {
+      width: 100%;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .update-progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #0A84FF, #30D158);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+    @keyframes pulseGlow {
+      0% { opacity: 0.65; }
+      50% { opacity: 1; }
+      100% { opacity: 0.65; }
+    }
+    .portal-actions-primary {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .portal-actions-apps {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .portal-act-btn {
+      padding: 9px 6px;
+      border-radius: 11px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .portal-act-btn:hover { background: #363639; }
+    .portal-app-chip {
+      padding: 7px 4px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .portal-app-chip:hover { background: rgba(255, 255, 255, 0.09); color: #FFFFFF; }
+    .portal-app-chip.installed {
+      color: var(--tint-green);
+      background: rgba(48, 209, 88, 0.1);
+      border-color: rgba(48, 209, 88, 0.25);
+    }
+
+    .btn-whatsapp {
+      width: 100%;
+      height: 46px;
+      background: #25D366;
+      border: none;
+      border-radius: 13px;
+      color: #000000;
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-update-ota {
+      width: 100%;
+      height: 44px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-update-ota:hover { background: #363639; }
+
     .status-toast {
       position: fixed;
-      top: 20px;
+      top: 18px;
       left: 50%;
       transform: translateX(-50%);
-      max-width: 90%;
+      max-width: 92%;
       width: 440px;
-      padding: 14px 18px;
+      padding: 13px 18px;
       border-radius: 16px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       text-align: center;
       line-height: 1.4;
       z-index: 99999;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
       display: none;
-      transition: all 0.25s ease;
     }
-    .status-toast.success {
-      display: block;
-      background: rgba(48, 209, 88, 0.15);
-      color: #30D158;
-      border: 1px solid rgba(48, 209, 88, 0.25);
-    }
-    .status-toast.error {
-      display: block;
-      background: rgba(255, 69, 58, 0.15);
-      color: #FF453A;
-      border: 1px solid rgba(255, 69, 58, 0.25);
-    }
-    .status-toast.info {
-      display: block;
-      background: rgba(10, 132, 255, 0.15);
-      color: #0A84FF;
-      border: 1px solid rgba(10, 132, 255, 0.25);
-    }
-    /* Conflict modal */
+    .status-toast.success { display: block; background: rgba(30, 50, 36, 0.92); color: #30D158; border: 1px solid rgba(48, 209, 88, 0.35); }
+    .status-toast.error { display: block; background: rgba(54, 24, 24, 0.92); color: #FF453A; border: 1px solid rgba(255, 69, 58, 0.35); }
+    .status-toast.info { display: block; background: rgba(24, 38, 58, 0.92); color: #64D2FF; border: 1px solid rgba(10, 132, 255, 0.35); }
+
     .modal-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.8);
-      backdrop-filter: blur(10px);
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       z-index: 999;
       display: none;
       align-items: center;
@@ -728,12 +788,12 @@
     }
     .modal-card {
       background: #1C1C1E;
-      border: 1px solid #3A3A3C;
-      border-radius: 24px;
-      padding: 24px;
-      max-width: 380px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 22px;
+      padding: 22px;
+      max-width: 390px;
       width: 100%;
-      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.9);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
     }
   </style>
 </head>
@@ -747,14 +807,11 @@
         <div>
           <h1 class="header-title">Portal Frame</h1>
           <p class="header-sub">
-            Family Network: <span id="current-family" class="channel-name">kakkar</span>
-            <span id="available-version-badge" style="margin-left: 8px; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(10,132,255,0.16); border: 1px solid rgba(10,132,255,0.35); color: #64D2FF; font-size: 11px; font-weight: 600;">Latest: checking…</span>
+            Family Network · <span id="current-family" class="channel-name">kakkar</span>
           </p>
         </div>
       </div>
-      <button class="setup-btn tap-scale" onclick="switchTab('settings')">
-        ⚙️ Setup
-      </button>
+      <span id="available-version-badge" class="version-chip">Latest: checking…</span>
     </div>
 
     <!-- Ambient Now Playing Bar (Visible when any Portal streams audio) -->
@@ -767,107 +824,96 @@
         </div>
       </div>
       <div class="media-bar-controls">
-        <button class="media-ctrl-btn tap-scale" onclick="controlMedia('prev')">⏮️</button>
-        <button id="media-play-btn" class="media-ctrl-btn tap-scale" onclick="controlMedia('play_pause')">⏸️</button>
-        <button class="media-ctrl-btn tap-scale" onclick="controlMedia('next')">⏭️</button>
+        <button class="media-ctrl-btn tap-scale" onclick="controlMedia('prev')" aria-label="Previous">⏮</button>
+        <button id="media-play-btn" class="media-ctrl-btn tap-scale" onclick="controlMedia('play_pause')" aria-label="Play or Pause">⏸</button>
+        <button class="media-ctrl-btn tap-scale" onclick="controlMedia('next')" aria-label="Next">⏭</button>
       </div>
     </div>
 
-    <!-- Segmented Navigation Tabs -->
+    <!-- Segmented Navigation Control -->
     <div class="tabs-nav">
       <button id="tab-btn-message" class="tab-btn active tap-scale" onclick="switchTab('message')">
-        <span>💌</span> Note
+        <span>Note</span>
       </button>
       <button id="tab-btn-photos" class="tab-btn inactive tap-scale" onclick="switchTab('photos')">
-        <span>📸</span> Photos
+        <span>Photos</span>
       </button>
       <button id="tab-btn-fleet" class="tab-btn inactive tap-scale" onclick="switchTab('fleet')">
-        <span id="tab-btn-fleet-label"><span>🌐</span> Fleet</span>
+        <span id="tab-btn-fleet-label">Fleet</span>
       </button>
       <button id="tab-btn-settings" class="tab-btn inactive tap-scale" onclick="switchTab('settings')">
-        <span>⚙️</span> Tools
+        <span>Tools</span>
       </button>
     </div>
 
     <!-- ================= TAB 1: GREETING & MESSAGE ================= -->
     <div id="tab-message" class="tab-pane">
-      <div>
-        <label class="field-label">1-Tap Greeting (Tap to choose)</label>
-        <div class="preset-grid">
-          <button class="preset-btn tap-scale" onclick="setGreeting('🎂 Happy Birthday! 🎉')">
-            <span class="preset-emoji">🎂</span>
-            <span>Birthday!</span>
-          </button>
-          <button class="preset-btn tap-scale" onclick="setGreeting('❤️ Love you so much! ✨')">
-            <span class="preset-emoji">❤️</span>
-            <span>Love you!</span>
-          </button>
-          <button class="preset-btn tap-scale" onclick="setGreeting('☀️ Good Morning! Have a great day ☕')">
-            <span class="preset-emoji">☀️</span>
-            <span>Good Morning!</span>
-          </button>
-          <button class="preset-btn tap-scale" onclick="setGreeting('🏡 Welcome Home! ✨')">
-            <span class="preset-emoji">🏡</span>
-            <span>Welcome Home!</span>
-          </button>
+      <div class="section-card">
+        <div>
+          <span class="field-label" style="margin-bottom: 8px;">Quick Greetings</span>
+          <div class="preset-grid">
+            <button class="preset-btn tap-scale" onclick="setGreeting('🎂 Happy Birthday! 🎉')">
+              <span class="preset-emoji">🎂</span><span>Birthday</span>
+            </button>
+            <button class="preset-btn tap-scale" onclick="setGreeting('❤️ Love you so much! ✨')">
+              <span class="preset-emoji">❤️</span><span>Love you</span>
+            </button>
+            <button class="preset-btn tap-scale" onclick="setGreeting('☀️ Good Morning! Have a great day ☕')">
+              <span class="preset-emoji">☀️</span><span>Good Morning</span>
+            </button>
+            <button class="preset-btn tap-scale" onclick="setGreeting('🏡 Welcome Home! ✨')">
+              <span class="preset-emoji">🏡</span><span>Welcome Home</span>
+            </button>
+          </div>
         </div>
+
+        <div>
+          <div class="field-header-row">
+            <label class="field-label" for="msg-input">Your Note</label>
+            <div class="inline-links">
+              <button type="button" class="inline-action-link" onclick="pasteClipboard()">Paste</button>
+              <button type="button" class="inline-action-link muted" onclick="clearText()">Clear</button>
+            </div>
+          </div>
+          <input type="text" id="msg-input" placeholder="Write a message for the frame…" class="input-text" maxlength="200">
+        </div>
+
+        <div>
+          <div class="field-header-row">
+            <label class="field-label">Photo Filter With Note</label>
+            <span class="badge-sub">Optional</span>
+          </div>
+          <div class="note-filter-grid">
+            <button id="filter-chip-keep" class="note-filter-chip active tap-scale" onclick="selectNoteFilter('keep')">
+              <span class="note-filter-icon">🔒</span><span>Keep Current</span>
+            </button>
+            <button id="filter-chip-recently_added" class="note-filter-chip tap-scale" onclick="selectNoteFilter('recently_added')">
+              <span class="note-filter-icon">🆕</span><span>Recently Added</span>
+            </button>
+            <button id="filter-chip-last_7_days" class="note-filter-chip tap-scale" onclick="selectNoteFilter('last_7_days')">
+              <span class="note-filter-icon">⚡</span><span>7 Days</span>
+            </button>
+            <button id="filter-chip-last_30_days" class="note-filter-chip tap-scale" onclick="selectNoteFilter('last_30_days')">
+              <span class="note-filter-icon">⏳</span><span>30 Days</span>
+            </button>
+            <button id="filter-chip-all" class="note-filter-chip tap-scale" onclick="selectNoteFilter('all')">
+              <span class="note-filter-icon">🔄</span><span>All Photos</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="send-msg-btn" class="btn-send tap-scale" onclick="sendGreeting()">
+          Show Note on Frame
+        </button>
+        <button class="btn-clear-frame tap-scale" onclick="removeAnnouncement()">
+          Remove active banner from Frame
+        </button>
       </div>
-
-      <div>
-        <label class="field-label">Your Note</label>
-        <input type="text" id="msg-input" placeholder="Type a note or pick one above..." class="input-text" maxlength="200">
-        
-        <div class="pill-actions">
-          <button class="pill-btn tap-scale" onclick="pasteClipboard()">
-            <span>📋</span> Paste
-          </button>
-          <button class="pill-btn tap-scale" onclick="clearText()">
-            <span>✕</span> Clear
-          </button>
-        </div>
-      </div>
-
-      <div>
-        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
-          <label class="field-label" style="margin-bottom: 0;">Frame Photo Filter With Note</label>
-          <span style="font-size: 11px; color: #8E8E93;">Note banner + filter coexist</span>
-        </div>
-        <div class="note-filter-grid">
-          <button id="filter-chip-keep" class="note-filter-chip active tap-scale" onclick="selectNoteFilter('keep')">
-            <span class="note-filter-icon">🔒</span>
-            <span>Keep Current Filter</span>
-          </button>
-          <button id="filter-chip-recently_added" class="note-filter-chip tap-scale" onclick="selectNoteFilter('recently_added')">
-            <span class="note-filter-icon">🆕</span>
-            <span>Recently Added</span>
-          </button>
-          <button id="filter-chip-last_7_days" class="note-filter-chip tap-scale" onclick="selectNoteFilter('last_7_days')">
-            <span class="note-filter-icon">⚡</span>
-            <span>Last 7 Days</span>
-          </button>
-          <button id="filter-chip-last_30_days" class="note-filter-chip tap-scale" onclick="selectNoteFilter('last_30_days')">
-            <span class="note-filter-icon">⏳</span>
-            <span>Last 30 Days</span>
-          </button>
-          <button id="filter-chip-all" class="note-filter-chip tap-scale" onclick="selectNoteFilter('all')">
-            <span class="note-filter-icon">🔄</span>
-            <span>All Photos</span>
-          </button>
-        </div>
-      </div>
-
-      <button id="send-msg-btn" class="btn-send tap-scale" onclick="sendGreeting()">
-        <span>📢</span> Show Greeting on Frame
-      </button>
-
-      <button class="btn-clear-frame tap-scale" onclick="removeAnnouncement()">
-        ✕ Remove active banner from Frame
-      </button>
 
       <!-- Live Delivery Confirmation Box -->
       <div id="delivery-receipts" class="delivery-receipts hidden">
         <div class="delivery-receipts-title">
-          <span>📡 Broadcast Relay Status</span>
+          <span>📡 Relay Broadcast</span>
           <span id="receipts-count" class="receipts-badge">Sent</span>
         </div>
         <div id="receipts-list" class="receipts-list"></div>
@@ -879,14 +925,9 @@
       <!-- Section A: Showcase Photos on Frame -->
       <div class="section-card">
         <div class="section-header">
-          <div class="section-title">
-            <span>📍</span> Choose Photos to Play
-          </div>
-          <span class="badge-sub">No note required</span>
+          <div class="section-title">Play Memories</div>
+          <span class="badge-sub">Updates active playlist</span>
         </div>
-        <p class="section-desc">
-          Pick which memories play on your frame. Tap any preset below and press <b>Play on Frame</b>:
-        </p>
 
         <!-- 1-Tap Showcase Chips -->
         <div class="showcase-chips">
@@ -900,31 +941,31 @@
           </button>
           <button id="chip-specific_date" class="showcase-chip tap-scale" onclick="selectShowcase('specific_date')">
             <span class="showcase-chip-title">📅 Specific Date</span>
-            <span class="showcase-chip-desc">Target day / trip</span>
+            <span class="showcase-chip-desc">Pick a day</span>
           </button>
           <button id="chip-month_year" class="showcase-chip tap-scale" onclick="selectShowcase('month_year')">
             <span class="showcase-chip-title">🗓️ Pick a Month</span>
-            <span class="showcase-chip-desc">e.g. Sep 2024</span>
+            <span class="showcase-chip-desc">Filter by month</span>
           </button>
           <button id="chip-last_7_days" class="showcase-chip tap-scale" onclick="selectShowcase('last_7_days')">
             <span class="showcase-chip-title">⚡ Last 7 Days</span>
-            <span class="showcase-chip-desc">This week's photos</span>
+            <span class="showcase-chip-desc">This week</span>
           </button>
           <button id="chip-last_30_days" class="showcase-chip tap-scale" onclick="selectShowcase('last_30_days')">
             <span class="showcase-chip-title">⏳ Last 30 Days</span>
-            <span class="showcase-chip-desc">This month's photos</span>
+            <span class="showcase-chip-desc">This month</span>
           </button>
-          <button id="chip-all" class="showcase-chip tap-scale" onclick="selectShowcase('all')">
+          <button id="chip-all" class="showcase-chip tap-scale" style="grid-column: span 2;" onclick="selectShowcase('all')">
             <span class="showcase-chip-title">🔄 All Photos</span>
-            <span class="showcase-chip-desc">Full shuffled album</span>
+            <span class="showcase-chip-desc">Full shuffled collection</span>
           </button>
         </div>
 
         <!-- Specific Date Selector -->
         <div id="date-picker-container" class="picker-row hidden">
-          <div style="flex: 1;">
+          <div style="grid-column: span 2;">
             <label class="field-label" style="margin-bottom: 4px;">Target Date</label>
-            <input type="date" id="sc-specific-date" class="select-input" style="width: 100%; box-sizing: border-box; padding: 9px 12px; color: var(--text-color); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px;">
+            <input type="date" id="sc-specific-date" class="select-input">
           </div>
         </div>
 
@@ -961,55 +1002,44 @@
         </div>
 
         <button id="showcase-btn" class="btn-play-showcase tap-scale" onclick="triggerShowcaseUpdate()">
-          <span>▶️</span> Play Selected Photos on Frame
+          Play Selected Photos
         </button>
       </div>
 
-      <!-- Section B: Share New Album Link -->
-      <div class="section-card neutral">
-        <div class="section-title neutral">
-          <span>📁</span> Add a New Photo Album
+      <!-- Section B: Shared Albums -->
+      <div class="section-card">
+        <div class="section-header">
+          <div class="section-title">Shared Albums</div>
+          <div class="inline-links">
+            <button type="button" class="inline-action-link" onclick="pasteAlbum()">Paste</button>
+            <button type="button" class="inline-action-link muted" onclick="document.getElementById('album-input').value = ''">Clear</button>
+          </div>
         </div>
-        <p class="section-desc">
-          Paste Google Photos shared link(s) to display photos across all remote Portals:
-        </p>
 
-        <textarea id="album-input" rows="3" placeholder="https://photos.app.goo.gl/...&#10;💡 Tip: Paste 2 or 3 links on separate lines to exceed 300 photos (e.g. 900+ photos)!" class="input-text" style="resize: vertical; min-height: 78px; font-family: -apple-system, sans-serif; font-size: 13px; padding: 12px; line-height: 1.4;"></textarea>
-        
-        <div class="pill-actions">
-          <button class="pill-btn tap-scale" onclick="pasteAlbum()">
-            <span>📋</span> Paste Link
-          </button>
-          <button class="pill-btn tap-scale" onclick="document.getElementById('album-input').value = ''">
-            <span>✕</span> Clear
-          </button>
-        </div>
+        <textarea id="album-input" rows="2" placeholder="Paste Google Photos shared link(s), one per line…" class="input-text" style="resize: vertical; min-height: 68px; font-size: 13.5px; line-height: 1.4;"></textarea>
 
         <div class="radio-box">
           <label class="radio-label">
             <input type="radio" name="album-mode" value="replace" checked style="accent-color: #0A84FF;">
-            <span>Overwrite (plays new album, disables previous without deleting)</span>
+            <span>Play new album (keeps existing disabled)</span>
           </label>
           <label class="radio-label">
             <input type="radio" name="album-mode" value="add" style="accent-color: #0A84FF;">
-            <span>Append (adds to existing albums)</span>
+            <span>Add alongside existing albums</span>
           </label>
         </div>
 
         <button id="album-btn" class="btn-send-album tap-scale" onclick="sendAlbum()">
-          <span>🖼️</span> Send Album to Frame
+          Send Album to Frame
         </button>
 
-        <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 8px;">
-          <button id="sync-albums-btn" class="pill-btn tap-scale" style="width: 100%; height: 42px; background: rgba(10, 132, 255, 0.14); border-color: rgba(10, 132, 255, 0.35); color: #4DA6FF;" onclick="sendRefreshAlbums()">
-            <span>⚡</span> Sync Newly Uploaded Photos Now
+        <div class="pill-actions" style="margin-top: 2px;">
+          <button id="sync-albums-btn" class="pill-btn tap-scale" style="font-size: 12.5px;" onclick="sendRefreshAlbums()">
+            ⚡ Sync Photos
           </button>
-          <button id="enable-all-btn" class="pill-btn tap-scale" style="width: 100%; height: 42px; background: rgba(48, 209, 88, 0.14); border-color: rgba(48, 209, 88, 0.3); color: #30D158;" onclick="sendEnableAllAlbums()">
-            <span>🔄</span> Remotely Enable All Albums on Frame
+          <button id="enable-all-btn" class="pill-btn tap-scale" style="font-size: 12.5px;" onclick="sendEnableAllAlbums()">
+            🔄 Enable All
           </button>
-          <p class="section-desc" style="margin-top: 2px; font-size: 11px;">
-            Added new photos to Google Photos or re-enabling paused albums? Sync immediately without waiting.
-          </p>
         </div>
       </div>
     </div>
@@ -1018,109 +1048,89 @@
     <div id="tab-fleet" class="tab-pane hidden">
       <div class="fleet-header">
         <div>
-          <h2 style="font-size: 16px; font-weight: 700;">Family Fleet Management</h2>
-          <p style="font-size: 12px; color: #8E8E93;">
-            Portals active across Dublin, Delhi, and family locations
-            <span id="fleet-available-version" style="color: #64D2FF; font-weight: 600;"></span>
+          <h2 style="font-size: 17px; font-weight: 700; letter-spacing: -0.3px;">Family Portals</h2>
+          <p style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+            Manage devices &amp; software updates<span id="fleet-available-version" style="color: #64D2FF; font-weight: 600;"></span>
           </p>
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="fleet-refresh-btn tap-scale" onclick="triggerFleetUpdate()" style="background: rgba(10,132,255,0.2); color: #0A84FF; font-weight: 700; border: 1px solid rgba(10,132,255,0.4);" title="Trigger atomic, deep-sleep resilient OTA update across all family Portals">
-            🚀 Fleet Update All
+        <div class="fleet-toolbar">
+          <button class="fleet-primary-pill tap-scale" onclick="triggerFleetUpdate()" title="Trigger OTA update across all family Portals">
+            Update All
           </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="pingFleetOnline()" style="background: rgba(255,255,255,0.08); color: #E5E5EA; font-weight: 600;" title="Broadcast #ping to wake and discover online Portals">
-            📡 Ping Online
-          </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="sendEnableAllAlbums()" style="background: rgba(48,209,88,0.15); color: #30D158; font-weight: 600;" title="Remotely enable all albums across all Portals">
-            🖼️ Enable All Albums
-          </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="autoFindLocalPortals()" style="background: rgba(48,209,88,0.15); color: #30D158; font-weight: 600;" title="Scan local Wi-Fi for Portals on port 8080">
-            🔍 Auto-Find
-          </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="openAddPortalModal()" style="background: rgba(10,132,255,0.15); color: #0A84FF; font-weight: 600;">
-            ➕ Add Portal
-          </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="resetFleetDefaults()" style="background: rgba(255,255,255,0.08); color: #8E8E93;">
-            Reset Roster
-          </button>
-          <button class="fleet-refresh-btn tap-scale" onclick="refreshFleet()">
-            ↻ Refresh
-          </button>
+          <button class="fleet-icon-btn tap-scale" onclick="refreshFleet()" title="Refresh status">↻</button>
+          <button class="fleet-icon-btn tap-scale" onclick="toggleFleetMoreMenu(event)" title="More fleet actions">⋯</button>
+        </div>
+        <div id="fleet-more-menu" class="fleet-more-menu">
+          <button class="fleet-menu-item" onclick="closeFleetMoreMenu(); pingFleetOnline()">📡 Ping Portals Online</button>
+          <button class="fleet-menu-item" onclick="closeFleetMoreMenu(); autoFindLocalPortals()">🔍 Scan LAN for Portals</button>
+          <button class="fleet-menu-item" onclick="closeFleetMoreMenu(); openAddPortalModal()">➕ Add Family Portal</button>
+          <button class="fleet-menu-item" onclick="closeFleetMoreMenu(); sendEnableAllAlbums()">🖼️ Enable All Albums</button>
+          <div class="fleet-menu-sep"></div>
+          <button class="fleet-menu-item danger" onclick="closeFleetMoreMenu(); resetFleetDefaults()">↺ Reset Roster</button>
         </div>
       </div>
 
       <!-- Live Fleet Update Monitor -->
-      <div id="fleet-update-monitor" class="section-card" style="display: none; margin-bottom: 14px; background: rgba(10,132,255,0.06); border: 1px solid rgba(10,132,255,0.3); border-radius: 16px; padding: 14px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+      <div id="fleet-update-monitor" class="section-card" style="display: none; background: rgba(10, 132, 255, 0.08); border-color: rgba(10, 132, 255, 0.25);">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
           <div style="display: flex; align-items: center; gap: 8px;">
             <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #0A84FF; animation: pulseGlow 1.5s infinite;"></span>
-            <span style="font-weight: 700; font-size: 13.5px; color: #FFF;">Live Fleet Update Telemetry</span>
+            <span style="font-weight: 600; font-size: 13.5px; color: #FFF;">Live Update Telemetry</span>
           </div>
-          <button class="tap-scale" onclick="dismissUpdateMonitor()" style="background: none; border: none; color: #8E8E93; font-size: 13px; cursor: pointer;">✕ Hide</button>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="cancel-wake-btn" class="tap-scale" onclick="cancelFleetUpdate()" style="background: rgba(255,69,58,0.16); border: 1px solid rgba(255,69,58,0.4); color: #FF453A; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;">Cancel Wake</button>
+            <button class="inline-action-link muted" onclick="dismissUpdateMonitor()">Hide</button>
+          </div>
         </div>
-        <div id="fleet-update-list" style="display: flex; flex-direction: column; gap: 8px;">
-          <!-- Dynamically populated update progress rows -->
-        </div>
+        <div id="fleet-update-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
       </div>
 
       <!-- Portal Fleet Cards Container -->
-      <div id="fleet-container" class="fleet-grid">
-        <!-- Dynamically rendered -->
-      </div>
+      <div id="fleet-container" class="fleet-grid"></div>
 
-      <div class="section-card neutral" style="margin-top: 14px;">
-        <label class="field-label">Add Portal LAN IP or Endpoint (Optional)</label>
+      <div class="section-card">
+        <label class="field-label">Quick LAN Pairing</label>
         <div style="display: flex; gap: 8px;">
-          <input type="text" id="add-ip-input" class="input-text" style="height: 44px; flex: 1;" placeholder="e.g. 192.168.1.50:8080">
-          <button class="pill-btn tap-scale" style="background: #0A84FF; color: #FFF; width: 80px;" onclick="addCustomPortalIp()">
+          <input type="text" id="add-ip-input" class="input-text" style="min-height: 42px; flex: 1; font-size: 14px;" placeholder="192.168.1.50:8080">
+          <button class="pill-btn tap-scale" style="background: var(--tint-blue); color: #FFF; width: 76px; border: none;" onclick="addCustomPortalIp()">
             Add
           </button>
         </div>
-        <p class="section-desc" style="margin-top: 4px;">
-          Direct LAN endpoint for instant controls without routing through cloud relay.
-        </p>
       </div>
     </div>
 
     <!-- ================= TAB 4: TOOLS & SETUP ================= -->
     <div id="tab-settings" class="tab-pane hidden">
-      <!-- WhatsApp Family Share -->
-      <div class="section-card emerald">
-        <div class="section-title emerald">
-          <span>📲</span> Family WhatsApp Invite
-        </div>
+      <div class="section-card">
+        <div class="section-title">Family Invite</div>
         <p class="section-desc">
-          Send a 1-tap link to grandparents or relatives so they can send greetings directly without entering passwords or pairing codes.
+          Share a 1-tap link so relatives can send notes and memories without pairing codes.
         </p>
         <button class="btn-whatsapp tap-scale" onclick="shareToWhatsApp()">
-          <span>💬</span> Share Link on WhatsApp
+          <span>💬</span> Share via WhatsApp
         </button>
       </div>
 
-      <!-- Family Network Channel -->
-      <div class="section-card neutral">
-        <label class="field-label">Family Network Name</label>
+      <div class="section-card">
+        <div class="section-title">Family Network</div>
         <div style="display: flex; gap: 8px;">
           <input type="text" id="family-input" value="kakkar" class="input-text" style="flex: 1;">
-          <button class="pill-btn tap-scale" style="background: #5856D6; color: #FFF; width: 90px;" onclick="switchFamily()">
+          <button class="pill-btn tap-scale" style="background: var(--tint-blue); color: #FFF; width: 88px; border: none;" onclick="switchFamily()">
             Switch
           </button>
         </div>
-        <p class="section-desc" style="margin-top: 4px;">
-          All frames in your family listen to this channel. Switching will remotely command your frames to join the new network.
+        <p class="section-desc">
+          All frames in your family listen to this encrypted channel name.
         </p>
       </div>
 
-      <!-- Silent Update Trigger -->
-      <div class="section-card neutral">
-        <div class="section-title neutral">
-          <span>⚡</span> Silent Software Update
-        </div>
+      <div class="section-card">
+        <div class="section-title">Software Update</div>
         <p class="section-desc">
-          Commands all family Portals worldwide to check GitHub for updates and silently install in the background.
+          Check GitHub for the latest Portal Frame build and install silently in the background.
         </p>
         <button id="update-btn" class="btn-update-ota tap-scale" onclick="triggerSilentUpdate()">
-          Check & Update All Portals
+          Check &amp; Update All Portals
         </button>
       </div>
     </div>
@@ -1202,9 +1212,30 @@
         <a href="https://github.com/Tech33/Portal-Frame/releases/latest/download/spotify.apk" target="_blank" style="color: #1DB954; font-weight: 600; text-decoration: underline;">
           Spotify (13MB)
         </a>
-        <span> to your phone, then tap Choose File below.</span>
+        <span> or select your Sonos / custom <code>.apk</code> file below.</span>
       </div>
       <button type="button" class="pill-btn" style="width: 100%;" onclick="dismissUploadModal()">Close</button>
+    </div>
+  </div>
+  <!-- Install Sonos APK Modal -->
+  <div id="sonos-install-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card">
+      <h3 style="color: #E87722; font-size: 17px; margin-bottom: 8px; font-weight: 700;">🔊 Install Sonos App on Portal</h3>
+      <p id="sonos-target-name" style="font-size: 13px; color: #A1A1A6; margin-bottom: 12px;"></p>
+      <label class="field-label" style="font-size: 11px;">Direct Sonos APK URL (Optional)</label>
+      <input type="url" id="sonos-apk-url-input" class="input-text" placeholder="https://.../sonos.apk (blank = GitHub release sonos.apk)" style="margin-bottom: 10px; font-size: 13px;">
+      <p style="font-size: 11.5px; color: #8E8E93; line-height: 1.4; margin-bottom: 14px;">
+        💡 Tip: Remote URL install uses Cloud Relay (works worldwide on v1.6.54+). If you already downloaded a Sonos <code>.apk</code> file, use <b>Upload Local .apk</b> — it works on all builds.
+      </p>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button type="button" class="btn-play-showcase" style="width: 100%; margin-top: 0; font-size: 13px; background: linear-gradient(135deg, #E87722, #C95B10);" onclick="confirmSonosRemoteInstall()">
+          ⚡ Install via URL / Cloud Relay
+        </button>
+        <button type="button" class="pill-btn" style="width: 100%; border: 1px solid rgba(48,209,88,0.45); color: #30D158; font-weight: 600;" onclick="triggerSonosApkUpload()">
+          📤 Upload Local Sonos .apk File (LAN)
+        </button>
+        <button type="button" class="pill-btn" style="width: 100%;" onclick="dismissSonosInstallModal()">Cancel</button>
+      </div>
     </div>
   </div>
   <input type="file" id="portal-apk-file-picker" accept=".apk" style="display:none;">
@@ -1725,8 +1756,26 @@
 
     function updateFleetTabLabel() {
       const lbl = document.getElementById('tab-btn-fleet-label');
-      if (lbl) lbl.innerHTML = `<span>🌐</span> Fleet (${fleetDevices.length})`;
+      if (lbl) lbl.textContent = `Fleet (${fleetDevices.length})`;
     }
+
+    function toggleFleetMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const menu = document.getElementById('fleet-more-menu');
+      if (menu) menu.classList.toggle('open');
+    }
+
+    function closeFleetMoreMenu() {
+      const menu = document.getElementById('fleet-more-menu');
+      if (menu) menu.classList.remove('open');
+    }
+
+    document.addEventListener('click', (ev) => {
+      const menu = document.getElementById('fleet-more-menu');
+      if (menu && menu.classList.contains('open') && !menu.contains(ev.target)) {
+        menu.classList.remove('open');
+      }
+    });
 
     // --- Available Release & Version Helpers ---
     let latestAvailableVersion = '';
@@ -1803,7 +1852,8 @@
         if (d.updateStatus) {
           if (['pending', 'waking', 'downloading', 'verifying', 'installing'].includes(d.updateStatus)) {
             const icon = d.updateStatus === 'pending' ? '⏳' : '⚡';
-            updateBadge = `<span class="badge-pill badge-updating">${icon} ${d.updateMessage || d.updateStatus}</span>`;
+            updateBadge = `<span class="badge-pill badge-updating">${icon} ${d.updateMessage || d.updateStatus}</span>` +
+              `<button class="tap-scale" onclick="cancelFleetUpdate('${d.id}')" style="background: rgba(255,69,58,0.16); border: 1px solid rgba(255,69,58,0.4); color: #FF453A; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; cursor: pointer;" title="Cancel pending Wake / OTA state for this Portal">✕ Cancel</button>`;
             progressBar = `
               <div class="update-progress-container">
                 <div class="update-progress-bar" style="width: ${d.updateProgress || 10}%"></div>
@@ -1817,62 +1867,66 @@
         }
 
         const batteryText = (d.battery !== undefined && d.battery >= 0)
-          ? `<span>🔋 ${d.battery}%${d.charging ? ' ⚡' : ''}</span>`
+          ? ` · 🔋 ${d.battery}%${d.charging ? '⚡' : ''}`
           : '';
+        const installedNorm = normalizeVersion(d.installedVersion || d.updateVersion);
+        const latestNorm = normalizeVersion(latestAvailableVersion);
         const versionBadge = renderPortalVersionBadge(d.installedVersion || d.updateVersion);
+        const presenceLabel = d.presence === 'occupied' ? 'Occupied' : 'Room Empty';
+        const ipBtnText = d.host ? d.host : 'Set LAN IP';
 
         return `
         <div class="portal-card">
           <div class="portal-card-top">
             <div class="portal-card-name">
-              <span>🖼️</span>
-              <span>${d.name}</span>
+              <span class="portal-dot"></span>
+              <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${d.name}</span>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <button class="tap-scale" style="background:none; border:none; color:#0A84FF; font-size:14px; font-weight:600; cursor:pointer;" onclick="openRenameModal('${d.id}')">
-                ✏️ Rename
-              </button>
-              <button class="tap-scale" style="background:none; border:none; color:#FF453A; font-size:13px; cursor:pointer; opacity:0.75;" onclick="removePortalDevice('${d.id}')" title="Remove from list">
-                ✕
-              </button>
+            <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
+              <button class="inline-action-link" onclick="openRenameModal('${d.id}')">Rename</button>
+              <button class="inline-action-link muted" style="color: #FF453A;" onclick="removePortalDevice('${d.id}')" title="Remove from list">✕</button>
             </div>
           </div>
-          <div class="portal-card-meta">
-            <span class="badge-pill badge-online">🟢 Online</span>
+
+          <div class="portal-card-sub">
+            <span>${d.city || 'Family'}${d.country ? ', ' + d.country : ''}</span>
+            <span>·</span>
+            <span>${presenceLabel}${batteryText}</span>
+            <span>·</span>
+            <button type="button" class="inline-action-link" style="font-size:12px;" onclick="setPortalIp('${d.id}')">${ipBtnText}</button>
+            <span style="color: var(--text-tertiary);">(${d.shortId || d.id})</span>
+          </div>
+
+          <div class="portal-meta-row">
             ${versionBadge}
-            <span>📍 ${d.city || 'Family'}${d.country ? ', ' + d.country : ''}</span>
-            <span class="badge-pill ${d.presence === 'occupied' ? 'badge-presence' : 'badge-vacant'}">
-              ${d.presence === 'occupied' ? '👤 Occupied' : '🌙 Room Empty (Clock)'}
-            </span>
-            <span class="badge-pill" style="${d.host ? 'background:rgba(48,209,88,0.15); color:#30D158;' : 'background:rgba(255,255,255,0.08); color:#8E8E93;'}">
-              ${d.host ? '🌐 ' + d.host : '⚪ LAN IP not set'}
-            </span>
-            <span style="color:#636366;">ID: ${d.shortId || d.id}</span>
-            ${batteryText}
             ${updateBadge}
           </div>
           ${progressBar}
-          <div class="portal-card-actions">
+
+          <div class="portal-actions-primary">
             <button class="portal-act-btn tap-scale" onclick="sendTargetedNote('${d.name}')">
-              💌 Send Note
+              Note
             </button>
-            <button class="portal-act-btn tap-scale" style="border-color:#0A84FF; color:#0A84FF; font-weight:600;" onclick="triggerDeviceUpdate('${d.id}')" title="Trigger atomic, resilient OTA update on this Portal">
-              ⚡ Update
-            </button>
-            <button class="portal-act-btn tap-scale" style="border-color:#1DB954; color:#1DB954; font-weight:600;" onclick="installSpotifyDirectly('${d.id}')" title="1-Tap background download and auto-install of Spotify on Portal">
-              ⚡ Spotify
-            </button>
-            <button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="reconnectSendspinDirectly('${d.id}')" title="${d.sendspinConnected ? 'Connected to Music Assistant' + (d.sendspinServer ? ' (' + d.sendspinServer + ')' : '') + ' — tap to reconnect' : 'Reconnect built-in Sendspin (Music Assistant) receiver on Portal'}">
-              ${d.sendspinConnected ? '🔊 Sendspin ●' : '🔊 Sendspin'}
-            </button>
-            <button class="portal-act-btn tap-scale" style="border-color:#30D158; color:#30D158; font-weight:600;" onclick="triggerPortalApkUpload('${d.id}')" title="Wirelessly upload and install Spotify, SmartTube or any APK">
-              📤 Upload APK
-            </button>
-            <button class="portal-act-btn tap-scale" onclick="setPortalIp('${d.id}')" title="Configure Local IP for APK sideloading and direct controls">
-              ${d.host ? '⚙️ Edit IP' : '⚙️ Set IP'}
+            <button class="portal-act-btn tap-scale" style="color: var(--tint-blue);" onclick="triggerDeviceUpdate('${d.id}')" title="Update this Portal">
+              Update
             </button>
             <button class="portal-act-btn tap-scale" onclick="togglePortalMode('${d.id}')">
-              ⏰ Clock
+              Clock Mode
+            </button>
+          </div>
+
+          <div class="portal-actions-apps">
+            <button class="portal-app-chip tap-scale ${d.spotifyInstalled ? 'installed' : ''}" onclick="installSpotifyDirectly('${d.id}')" title="Install Spotify on Portal">
+              ${d.spotifyInstalled ? 'Spotify ✓' : 'Spotify'}
+            </button>
+            <button class="portal-app-chip tap-scale ${d.sonosInstalled ? 'installed' : ''}" onclick="installSonosDirectly('${d.id}')" title="Install Sonos APK on Portal">
+              ${d.sonosInstalled ? 'Sonos ✓' : 'Sonos'}
+            </button>
+            <button class="portal-app-chip tap-scale ${d.sendspinConnected ? 'installed' : ''}" onclick="reconnectSendspinDirectly('${d.id}')" title="${d.sendspinConnected ? 'Connected to Music Assistant' + (d.sendspinServer ? ' (' + d.sendspinServer + ')' : '') + ' — tap to reconnect' : 'Reconnect Sendspin receiver'}">
+              ${d.sendspinConnected ? 'Sendspin ●' : 'Sendspin'}
+            </button>
+            <button class="portal-app-chip tap-scale" onclick="triggerPortalApkUpload('${d.id}')" title="Upload custom .apk file over LAN">
+              Upload APK
             </button>
           </div>
         </div>
@@ -1894,10 +1948,13 @@
       }
     }
 
-    async function installCompanionAppDirectly(deviceId, appSlug, label, icon) {
+    let sonosTargetDeviceId = null;
+
+    async function installCompanionAppDirectly(deviceId, appSlug, label, icon, customUrl = '') {
       const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
       const targetName = d ? d.name : 'Portal';
       const targetId = d ? (d.shortId || d.id) : 'all';
+      const cleanUrl = String(customUrl || '').trim();
 
       showToast(`${icon} Sending ${label} install command to ${targetName}...`, 'info');
 
@@ -1905,7 +1962,8 @@
       // 1. Direct local HTTP if host is configured
       if (d && d.host) {
         try {
-          const resp = await fetch(`http://${d.host}/api/apps/${appSlug}/install`, { method: 'POST', mode: 'cors' });
+          const qs = cleanUrl ? `?url=${encodeURIComponent(cleanUrl)}` : '';
+          const resp = await fetch(`http://${d.host}/api/apps/${appSlug}/install${qs}`, { method: 'POST', mode: 'cors' });
           if (resp.ok) {
             sent = true;
             showToast(`✓ ${label} download & install started on ${targetName}!`, 'success');
@@ -1917,7 +1975,8 @@
 
       // 2. Family Cloud Broadcast (works over HTTPS, zero mixed content, works globally)
       try {
-        await broadcastChannelCommand(`#install:${appSlug}:${targetId}`);
+        const suffix = cleanUrl ? `|${cleanUrl}` : '';
+        await broadcastChannelCommand(`#install:${appSlug}:${targetId}${suffix}`);
         sent = true;
         showToast(`✓ ${label} install command broadcast to ${targetName}! Check Portal screen in ~10s.`, 'success');
       } catch (e) {
@@ -1927,6 +1986,38 @@
 
     function installSpotifyDirectly(deviceId) {
       return installCompanionAppDirectly(deviceId, 'spotify', 'Spotify', '⚡');
+    }
+
+    function installSonosDirectly(deviceId) {
+      const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
+      sonosTargetDeviceId = deviceId;
+      const targetName = d ? d.name : 'Portal';
+      document.getElementById('sonos-target-name').innerText =
+        `Target: ${targetName}${d && d.sonosInstalled ? ' (Sonos currently installed)' : ''}`;
+      const input = document.getElementById('sonos-apk-url-input');
+      if (input) input.value = localStorage.getItem('portal_last_sonos_url') || '';
+      document.getElementById('sonos-install-modal').style.display = 'flex';
+    }
+
+    function dismissSonosInstallModal() {
+      document.getElementById('sonos-install-modal').style.display = 'none';
+      sonosTargetDeviceId = null;
+    }
+
+    function confirmSonosRemoteInstall() {
+      const targetId = sonosTargetDeviceId;
+      const url = (document.getElementById('sonos-apk-url-input')?.value || '').trim();
+      if (url) {
+        try { localStorage.setItem('portal_last_sonos_url', url); } catch (_) {}
+      }
+      dismissSonosInstallModal();
+      return installCompanionAppDirectly(targetId, 'sonos', 'Sonos', '🔊', url);
+    }
+
+    function triggerSonosApkUpload() {
+      const targetId = sonosTargetDeviceId;
+      dismissSonosInstallModal();
+      if (targetId) triggerPortalApkUpload(targetId);
     }
 
     async function reconnectSendspinDirectly(deviceId) {
@@ -2045,6 +2136,7 @@
                 d.updateVersion = data.version;
               }
               d.spotifyInstalled = !!data.spotifyInstalled;
+              d.sonosInstalled = !!data.sonosInstalled;
               d.sendspinConnected = !!data.sendspinConnected;
               d.sendspinServer = data.sendspinServer || '';
               if (data.media && data.media.isPlaying) {
@@ -2147,10 +2239,12 @@
       fleetUpdateTriggeredAt = Date.now();
 
       for (const d of fleetDevices) {
+        d.updateCancelledAt = 0;
         d.updateStatus = 'pending';
         d.updateProgress = 5;
         d.updateMessage = 'Wake signal sent… waiting for Portal';
       }
+      saveFleet();
 
       const mon = document.getElementById('fleet-update-monitor');
       if (mon) mon.style.display = 'block';
@@ -2186,9 +2280,11 @@
       fleetUpdateTriggeredAt = Date.now();
 
       if (d) {
+        d.updateCancelledAt = 0;
         d.updateStatus = 'pending';
         d.updateProgress = 5;
         d.updateMessage = 'Wake signal sent… waiting for Portal';
+        saveFleet();
       }
 
       const mon = document.getElementById('fleet-update-monitor');
@@ -2211,6 +2307,47 @@
       }
 
       startFleetUpdatePolling();
+    }
+
+    async function cancelFleetUpdate(deviceId = null) {
+      const activeStates = ['pending', 'waking', 'downloading', 'verifying', 'installing'];
+      const now = Date.now();
+      const targets = deviceId
+        ? fleetDevices.filter(x => x.id === deviceId || x.shortId === deviceId)
+        : fleetDevices.filter(d => activeStates.includes(d.updateStatus));
+
+      const clearList = targets.length > 0 ? targets : fleetDevices;
+      for (const d of clearList) {
+        d.updateCancelledAt = now;
+        if (activeStates.includes(d.updateStatus) || !deviceId) {
+          d.updateStatus = '';
+          d.updateMessage = '';
+          d.updateProgress = 0;
+        }
+        d.lastTelemetryMs = now;
+      }
+
+      const anyStillUpdating = fleetDevices.some(d => activeStates.includes(d.updateStatus));
+      if (!anyStillUpdating) {
+        fleetUpdateTriggeredAt = 0;
+        if (!deviceId) dismissUpdateMonitor();
+      }
+
+      saveFleet();
+      renderFleetUpdateMonitor();
+      renderFleet();
+
+      try {
+        // Overwrite any retained #update command in Cloud Relay with a harmless ping
+        await broadcastChannelCommand('#ping');
+      } catch (_) {}
+
+      showToast(
+        deviceId
+          ? `⏹ Cancelled pending Wake / update signal`
+          : '⏹ Cancelled all pending Wake signals & cleared stuck status',
+        'info'
+      );
     }
 
     function startFleetUpdatePolling() {
@@ -2282,8 +2419,18 @@
       if (fleetUpdateTriggeredAt > 0 && ts > 0 && ts < fleetUpdateTriggeredAt - 5000) {
         return false;
       }
-      // Keep an active/pending OTA card from reverting to an idle heartbeat
-      if (fleetUpdateTriggeredAt > 0 && statusObj.state === 'idle' && d.updateStatus && d.updateStatus !== 'idle') {
+      // Ignore stale/cancelled pending or waking states older than cancellation or 10 minutes
+      const isInFlightState = ['pending', 'waking', 'downloading', 'verifying', 'installing'].includes(statusObj.state);
+      if (isInFlightState) {
+        if (d.updateCancelledAt && (ts <= 0 || ts <= d.updateCancelledAt)) {
+          return false;
+        }
+        if (fleetUpdateTriggeredAt === 0 && ts > 0 && (Date.now() - ts) > 600000) {
+          return false;
+        }
+      }
+      // Keep an active/pending OTA card from reverting to an idle heartbeat only while an OTA push is active
+      if (fleetUpdateTriggeredAt > 0 && statusObj.state === 'idle' && ['pending', 'waking', 'downloading', 'verifying', 'installing'].includes(d.updateStatus)) {
         return false;
       }
       if (d.lastTelemetryMs && ts > 0 && ts < d.lastTelemetryMs) {
@@ -2367,11 +2514,16 @@
         const statusText = d.updateStatus === 'idle'
           ? `🟢 Online${d.updateVersion ? ' • v' + d.updateVersion.replace(/^v/, '') : ''}`
           : (d.updateMessage || d.updateStatus);
+        const cancelBtn = ['pending', 'waking', 'downloading', 'verifying', 'installing'].includes(d.updateStatus)
+          ? `<button class="tap-scale" onclick="cancelFleetUpdate('${d.id}')" style="margin-left:8px; background: rgba(255,69,58,0.16); border: 1px solid rgba(255,69,58,0.4); color: #FF453A; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; cursor: pointer;">✕ Cancel</button>`
+          : '';
         return `
           <div style="background: rgba(255,255,255,0.04); border-radius: 10px; padding: 8px 10px;">
-            <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; margin-bottom: 4px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; margin-bottom: 4px;">
               <span>🖼️ ${d.name} (${d.shortId || d.id})</span>
-              <span style="color: ${color}; font-size: 12px;">${statusText}</span>
+              <span style="display: inline-flex; align-items: center;">
+                <span style="color: ${color}; font-size: 12px;">${statusText}</span>${cancelBtn}
+              </span>
             </div>
             <div class="update-progress-container" style="margin-top: 3px;">
               <div class="update-progress-bar" style="width: ${pct}%; background: ${color};"></div>

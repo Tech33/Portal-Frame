@@ -389,6 +389,14 @@ class AlbumServer(
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
+                // Remote Sonos APK Installation
+                (method == "POST" || method == "GET") && rawPath == "/api/apps/sonos/install" -> {
+                    val url = parseQueryParam(queryString, "url")
+                    CompanionAppInstaller.installSonos(context, url)
+                    val resp = JSONObject().put("status", "ok").put("message", "Sonos installation initiated in background")
+                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                }
+
                 // Remote Sendspin (Music Assistant) Reconnect
                 (method == "POST" || method == "GET") && (rawPath == "/api/sendspin/restart" || rawPath == "/api/sendspin/reconnect") -> {
                     SendspinManager.restart(context)
@@ -401,6 +409,8 @@ class AlbumServer(
                     val resp = JSONObject()
                         .put("spotifyInstalled", CompanionAppInstaller.isSpotifyInstalled(context))
                         .put("spotifyPackage", CompanionAppInstaller.getInstalledSpotifyPackage(context) ?: "")
+                        .put("sonosInstalled", CompanionAppInstaller.isSonosInstalled(context))
+                        .put("sonosPackage", CompanionAppInstaller.getInstalledSonosPackage(context) ?: "")
                         .put("sendspinConnected", SendspinManager.isConnected)
                         .put("sendspinServer", SendspinManager.connectedServerName)
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))

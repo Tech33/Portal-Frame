@@ -423,7 +423,7 @@ object MediaMonitor {
                 }
                 val webIntent = android.content.Intent(
                     android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://play.sonos.com")
+                    android.net.Uri.parse(ConfigReceiver.SONOS_WEB_URL)
                 ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
                 context.startActivity(webIntent)
                 return

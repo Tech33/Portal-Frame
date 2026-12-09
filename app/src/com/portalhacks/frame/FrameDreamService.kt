@@ -20,16 +20,25 @@ class FrameDreamService : DreamService() {
     override fun onDreamingStarted() {
         super.onDreamingStarted()
         val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-        if ((pm != null && !pm.isInteractive) || ScreenControl.isAsleep) {
-            Log.i(TAG, "Screen is non-interactive or asleep; refusing to launch slideshow from dream")
+        val isInteractive = pm?.isInteractive != false
+        val elapsedSinceSleep = if (ScreenControl.lastSleepAtMs > 0L) {
+            android.os.SystemClock.elapsedRealtime() - ScreenControl.lastSleepAtMs
+        } else {
+            Long.MAX_VALUE
+        }
+        if (!shouldLaunchFromDream(isInteractive, ScreenControl.isAsleep, elapsedSinceSleep)) {
+            Log.i(TAG, "Screen is non-interactive or sleeping; refusing to launch slideshow from dream")
             finish()
             return
         }
+        // Screen is interactive; clear any stale sleep flag so dream always hands off cleanly
+        ScreenControl.markAwake()
         try {
             val i = Intent(this, SlideshowComposeActivity::class.java)
             i.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
                     or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                     or Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
             startActivity(i)
@@ -40,7 +49,18 @@ class FrameDreamService : DreamService() {
         finish() // hand off to the Activity
     }
 
-    private companion object {
+    internal companion object {
         private const val TAG = "PortalFrame"
+        internal const val DREAM_SLEEP_GRACE_MS = 4_000L
+
+        internal fun shouldLaunchFromDream(
+            isInteractive: Boolean,
+            isAsleep: Boolean,
+            elapsedSinceSleepMs: Long,
+        ): Boolean {
+            if (!isInteractive) return false
+            if (isAsleep && elapsedSinceSleepMs in 0L..DREAM_SLEEP_GRACE_MS) return false
+            return true
+        }
     }
 }

@@ -27,15 +27,32 @@ object CompanionAppInstaller {
         "com.spotify.lite"
     )
 
+    val SONOS_PACKAGES = listOf(
+        "com.sonos.acr2",
+        "com.sonos.acr"
+    )
+
     const val OFFICIAL_SPOTIFY_RELEASE_URL =
         "https://github.com/Tech33/Portal-Frame/releases/latest/download/spotify.apk"
+
+    const val OFFICIAL_SONOS_RELEASE_URL =
+        "https://github.com/Tech33/Portal-Frame/releases/latest/download/sonos.apk"
 
     fun isSpotifyInstalled(context: Context): Boolean =
         getInstalledSpotifyPackage(context) != null
 
-    fun getInstalledSpotifyPackage(context: Context): String? {
+    fun getInstalledSpotifyPackage(context: Context): String? =
+        findInstalledPackage(context, SPOTIFY_PACKAGES)
+
+    fun isSonosInstalled(context: Context): Boolean =
+        getInstalledSonosPackage(context) != null
+
+    fun getInstalledSonosPackage(context: Context): String? =
+        findInstalledPackage(context, SONOS_PACKAGES)
+
+    private fun findInstalledPackage(context: Context, candidates: List<String>): String? {
         val pm = context.packageManager
-        for (pkg in SPOTIFY_PACKAGES) {
+        for (pkg in candidates) {
             try {
                 pm.getPackageInfo(pkg, 0)
                 return pkg
@@ -145,29 +162,80 @@ object CompanionAppInstaller {
         fallbackUrl: String? = null,
         onStatus: (String) -> Unit = {}
     ) {
-        val appContext = context.applicationContext
-        val mainHandler = Handler(Looper.getMainLooper())
         val candidateUrls = if (!fallbackUrl.isNullOrBlank()) {
-            listOf(fallbackUrl)
+            listOf(fallbackUrl.trim())
         } else {
             listOf(
                 OFFICIAL_SPOTIFY_RELEASE_URL,
                 "https://raw.githubusercontent.com/Tech33/Portal-Frame/main/spotify.apk"
             )
         }
+        downloadAndInstallApk(
+            context = context,
+            appName = "Spotify",
+            cacheFileName = "spotify_installer.apk",
+            candidateUrls = candidateUrls,
+            onStatus = onStatus,
+        )
+    }
 
+    fun installSonos(
+        context: Context,
+        fallbackUrl: String? = null,
+        onStatus: (String) -> Unit = {}
+    ) {
+        val candidateUrls = if (!fallbackUrl.isNullOrBlank()) {
+            listOf(fallbackUrl.trim())
+        } else {
+            listOf(
+                OFFICIAL_SONOS_RELEASE_URL,
+                "https://raw.githubusercontent.com/Tech33/Portal-Frame/main/sonos.apk"
+            )
+        }
+        downloadAndInstallApk(
+            context = context,
+            appName = "Sonos",
+            cacheFileName = "sonos_installer.apk",
+            candidateUrls = candidateUrls,
+            onStatus = onStatus,
+        )
+    }
+
+    fun installFromUrl(
+        context: Context,
+        apkUrl: String,
+        onStatus: (String) -> Unit = {}
+    ) {
+        downloadAndInstallApk(
+            context = context,
+            appName = "App",
+            cacheFileName = "custom_app.apk",
+            candidateUrls = listOf(apkUrl.trim()),
+            onStatus = onStatus,
+        )
+    }
+
+    private fun downloadAndInstallApk(
+        context: Context,
+        appName: String,
+        cacheFileName: String,
+        candidateUrls: List<String>,
+        onStatus: (String) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        val mainHandler = Handler(Looper.getMainLooper())
         mainHandler.post { onStatus("Connecting to download server…") }
 
-        thread(name = "Spotify-Downloader") {
+        thread(name = "$appName-Downloader") {
             var lastError: Exception? = null
             var success = false
 
             for (targetUrl in candidateUrls) {
                 try {
-                    val destFile = File(appContext.cacheDir, "spotify_installer.apk")
+                    val destFile = File(appContext.cacheDir, cacheFileName)
                     if (destFile.exists()) destFile.delete()
 
-                    mainHandler.post { onStatus("Downloading Spotify for Meta Portal…") }
+                    mainHandler.post { onStatus("Downloading $appName APK…") }
 
                     val conn = openConnectionWithRedirects(targetUrl)
                     if (conn.responseCode !in 200..299) {
@@ -191,7 +259,7 @@ object CompanionAppInstaller {
                                 val now = System.currentTimeMillis()
                                 if (now - lastReport > 500L && totalBytes > 0) {
                                     val pct = (downloadedBytes * 100 / totalBytes).toInt()
-                                    mainHandler.post { onStatus("Downloading Spotify ($pct%)…") }
+                                    mainHandler.post { onStatus("Downloading $appName ($pct%)…") }
                                     lastReport = now
                                 }
                             }
@@ -203,69 +271,28 @@ object CompanionAppInstaller {
                         throw Exception("Downloaded file too small (${destFile.length()} bytes)")
                     }
 
-                    mainHandler.post { onStatus("Installing Spotify automatically…") }
+                    mainHandler.post { onStatus("Installing $appName automatically…") }
 
                     val silentOk = UpdateInstaller.installSilentlyOrPrompt(appContext, destFile) { launched ->
                         onStatus(
-                            if (launched) "Installing Spotify in background…"
+                            if (launched) "Installing $appName in background…"
                             else "Permission needed: Allow installing unknown apps."
                         )
                     }
                     if (silentOk) {
-                        mainHandler.post { onStatus("✓ Spotify installed") }
+                        mainHandler.post { onStatus("✓ $appName installed") }
                     }
                     success = true
                     break
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed downloading Spotify from $targetUrl: ${e.message}")
+                    Log.w(TAG, "Failed downloading $appName from $targetUrl: ${e.message}")
                     lastError = e
                 }
             }
 
             if (!success) {
-                Log.e(TAG, "All Spotify download URLs failed", lastError)
-                mainHandler.post { onStatus("Installation failed: ${lastError?.message ?: "network error"}") }
-            }
-        }
-    }
-
-    fun installFromUrl(
-        context: Context,
-        apkUrl: String,
-        onStatus: (String) -> Unit = {}
-    ) {
-        val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.post { onStatus("Downloading custom APK…") }
-
-        thread(name = "Custom-APK-Downloader") {
-            try {
-                val destFile = File(context.cacheDir, "custom_app.apk")
-                if (destFile.exists()) destFile.delete()
-
-                val conn = openConnectionWithRedirects(apkUrl)
-                if (conn.responseCode !in 200..299) {
-                    val code = conn.responseCode
-                    conn.disconnect()
-                    throw Exception("HTTP $code")
-                }
-
-                conn.inputStream.use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-
-                mainHandler.post { onStatus("Installing app automatically…") }
-
-                val silentOk = UpdateInstaller.installSilentlyOrPrompt(context, destFile) { launched ->
-                    onStatus(if (launched) "Installing app in background…" else "Installation prompt opened.")
-                }
-                if (silentOk) {
-                    mainHandler.post { onStatus("✓ App installed") }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed installing from URL: $apkUrl", e)
-                mainHandler.post { onStatus("Install failed: ${e.message}") }
+                Log.e(TAG, "All $appName download URLs failed", lastError)
+                mainHandler.post { onStatus("$appName install failed: ${lastError?.message ?: "network error"}") }
             }
         }
     }

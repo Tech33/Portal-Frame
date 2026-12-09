@@ -175,13 +175,15 @@ object CloudRelayPoller {
             return
         }
 
-        // 3. Remote Spotify Install: #install:spotify or #spotify
-        if (trimmed.contains("#install:spotify", ignoreCase = true) || trimmed.equals("#spotify", ignoreCase = true) || trimmed.startsWith("#spotify:", ignoreCase = true)) {
-            val parts = trimmed.split(":")
-            val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("spotify", true)) parts[1].trim() else "all"
-            if (matchesDevice(context, targetId)) {
-                Log.i(TAG, "CloudRelayPoller: initiating background Spotify install for target: $targetId")
-                CompanionAppInstaller.installSpotify(context)
+        // 3. Remote Companion App Install: #install:spotify, #install:sonos[:targetId][|url], #install:apk:targetId|url
+        parseCompanionInstallCommand(trimmed)?.let { req ->
+            if (matchesDevice(context, req.targetId)) {
+                Log.i(TAG, "CloudRelayPoller: initiating background ${req.appSlug} install for target: ${req.targetId}")
+                when (req.appSlug) {
+                    "spotify" -> CompanionAppInstaller.installSpotify(context, req.customUrl)
+                    "sonos" -> CompanionAppInstaller.installSonos(context, req.customUrl)
+                    else -> req.customUrl?.let { CompanionAppInstaller.installFromUrl(context, it) }
+                }
                 context.sendBroadcast(
                     Intent(ConfigReceiver.ACTION_SET_MESSAGE)
                         .setPackage(context.packageName)
@@ -370,6 +372,40 @@ object CloudRelayPoller {
                 .putExtra("message", trimmed)
                 .putExtra("from_poller", true)
         )
+    }
+
+    data class CompanionInstallRequest(
+        val appSlug: String,
+        val targetId: String,
+        val customUrl: String?,
+    )
+
+    internal fun parseCompanionInstallCommand(rawMsg: String): CompanionInstallRequest? {
+        val trimmed = rawMsg.trim()
+        val pipeIdx = trimmed.indexOf('|')
+        val head = if (pipeIdx >= 0) trimmed.substring(0, pipeIdx).trim() else trimmed
+        val customUrl = if (pipeIdx >= 0) trimmed.substring(pipeIdx + 1).trim().takeIf { it.isNotEmpty() } else null
+        val lower = head.lowercase(Locale.US)
+
+        if (lower.startsWith("#install:")) {
+            val parts = head.split(":")
+            val slug = parts.getOrNull(1)?.trim()?.lowercase(Locale.US) ?: return null
+            if (slug !in setOf("spotify", "sonos", "apk", "url")) return null
+            val target = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() } ?: "all"
+            if ((slug == "apk" || slug == "url") && customUrl == null) return null
+            return CompanionInstallRequest(appSlug = slug, targetId = target, customUrl = customUrl)
+        }
+        if (lower == "#spotify" || lower.startsWith("#spotify:")) {
+            val parts = head.split(":")
+            val target = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: "all"
+            return CompanionInstallRequest(appSlug = "spotify", targetId = target, customUrl = customUrl)
+        }
+        if (lower == "#sonos" || lower.startsWith("#sonos:")) {
+            val parts = head.split(":")
+            val target = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: "all"
+            return CompanionInstallRequest(appSlug = "sonos", targetId = target, customUrl = customUrl)
+        }
+        return null
     }
 
     fun matchesDevice(context: Context, targetId: String): Boolean {

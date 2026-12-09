@@ -196,6 +196,51 @@ object SendspinManager {
      * Parses a user-supplied Sendspin server address into a WebSocket URL
      * (`ws://host:port/sendspin`), returning null when blank (triggers mDNS auto-discovery).
      */
+    internal fun activeServerHost(): String? {
+        val raw = lastServerWsUrl ?: activeTargetUrl ?: appCtx
+            ?.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            ?.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST)
+        return extractHostFromEndpoint(raw)
+    }
+
+    internal fun extractHostFromEndpoint(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val noScheme = trimmed.replace(Regex("^(ws|wss|http|https)://", RegexOption.IGNORE_CASE), "").trim()
+        val hostPort = noScheme.substringBefore('/').trim()
+        if (hostPort.isEmpty()) return null
+        return if (hostPort.startsWith("[")) {
+            val end = hostPort.indexOf(']')
+            if (end > 1) hostPort.substring(1, end) else null
+        } else {
+            hostPort.substringBefore(':').trim().ifEmpty { null }
+        }
+    }
+
+    /**
+     * Resolves the URL opened by the Music Assistant shortcut pill / "Library / Flow" action.
+     * Priority:
+     * 1. Explicit Music Assistant or HA `homeii-music-flow` dashboard URL (`KEY_MA_URL`)
+     * 2. Auto-discovered or configured Sendspin host on Music Assistant port 8095
+     * 3. Configured Home Assistant host on port 8095
+     */
+    internal fun resolveMusicAssistantWebUrl(
+        explicitMaUrl: String?,
+        sendspinHostOrUrl: String?,
+        haUrl: String?,
+        defaultPort: Int = 8095,
+    ): String? {
+        val explicit = explicitMaUrl?.trim().orEmpty()
+        if (explicit.isNotEmpty()) {
+            return if (explicit.startsWith("http://", ignoreCase = true) ||
+                explicit.startsWith("https://", ignoreCase = true)
+            ) explicit else "http://$explicit"
+        }
+        val host = extractHostFromEndpoint(sendspinHostOrUrl) ?: extractHostFromEndpoint(haUrl) ?: return null
+        val formattedHost = if (host.contains(':')) "[$host]" else host
+        return "http://$formattedHost:$defaultPort"
+    }
+
     internal fun resolveSendspinWsUrl(raw: String?, defaultPort: Int = DEFAULT_SENDSPIN_PORT): String? {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return null

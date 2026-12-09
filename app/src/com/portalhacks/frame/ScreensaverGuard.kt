@@ -92,10 +92,21 @@ class ScreensaverGuardService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var observer: ContentObserver? = null
+    private var screenStateReceiver: android.content.BroadcastReceiver? = null
 
     private val checkRunnable = object : Runnable {
         override fun run() {
             val ctx = this@ScreensaverGuardService
+            if (ScreenControl.isInteractive(ctx) && ScreenControl.isAsleep) {
+                val elapsed = if (ScreenControl.lastSleepAtMs > 0L) {
+                    android.os.SystemClock.elapsedRealtime() - ScreenControl.lastSleepAtMs
+                } else {
+                    Long.MAX_VALUE
+                }
+                if (elapsed > FrameDreamService.DREAM_SLEEP_GRACE_MS) {
+                    ScreenControl.markAwake()
+                }
+            }
             val prefs = ctx.getSharedPreferences("portalframe", Context.MODE_PRIVATE)
             val haMode = prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE)
             if (!haMode && !Screensaver.isOurs(ctx)) {
@@ -159,6 +170,28 @@ class ScreensaverGuardService : Service() {
             Screensaver.claim(this)
         }
 
+        // Keep ScreenControl.isAsleep accurate even while SlideshowComposeActivity is closed,
+        // so FrameDreamService never refuses launcher/button starts after waking on Home.
+        if (ScreenControl.isInteractive(this)) {
+            ScreenControl.markAwake()
+        }
+        val screenReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> ScreenControl.markAwake()
+                    Intent.ACTION_SCREEN_OFF -> ScreenControl.markAsleep()
+                }
+            }
+        }
+        try {
+            registerReceiver(screenReceiver, android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            })
+            screenStateReceiver = screenReceiver
+        } catch (_: Exception) {}
+
         // Auto-enable accessibility & media notification services if WRITE_SECURE_SETTINGS is present
         ScreenControl.enableAccessibility(this)
         ScreenControl.enableNotificationListener(this)
@@ -184,6 +217,10 @@ class ScreensaverGuardService : Service() {
 
     override fun onDestroy() {
         observer?.let { contentResolver.unregisterContentObserver(it) }
+        screenStateReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) {}
+            screenStateReceiver = null
+        }
         handler.removeCallbacks(checkRunnable)
         handler.removeCallbacks(cloudPollRunnable)
         super.onDestroy()

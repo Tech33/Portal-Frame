@@ -1755,6 +1755,78 @@ class SettingsActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.height(10.dp))
                 Divider()
+                var showMaUrlDialog by remember { mutableStateOf(false) }
+                var maUrlSaved by remember {
+                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL) ?: "")
+                }
+                ToggleRow(
+                    label = "Music Assistant Shortcut Button",
+                    key = ConfigReceiver.KEY_MA_SHORTCUT,
+                    def = ConfigReceiver.DEFAULT_MA_SHORTCUT,
+                    iconRes = R.drawable.ic_music,
+                    iconBg = Color(0xFFFF6B35),
+                )
+                Divider()
+                ToggleRow(
+                    label = "Sonos Shortcut Button",
+                    key = ConfigReceiver.KEY_SONOS_SHORTCUT,
+                    def = ConfigReceiver.DEFAULT_SONOS_SHORTCUT,
+                    subtitle = "Quick-launch pill to open Sonos Web App (play.sonos.com).",
+                    iconRes = R.drawable.ic_sonos,
+                    iconBg = Color(0xFFE87722),
+                )
+                SummaryRow(
+                    label = "Music Assistant / HOMEii Flow URL",
+                    value = if (maUrlSaved.isBlank()) "Auto (:8095)" else "Custom",
+                    subtitle = maUrlSaved.ifBlank { "Auto-opens Music Assistant Web UI, or set your HA homeii-music-flow view URL." },
+                    iconRes = R.drawable.ic_ambient,
+                    iconBg = Color(0xFFFF6B35),
+                    onClick = { showMaUrlDialog = true },
+                )
+                if (showMaUrlDialog) {
+                    var draftMaUrl by remember(maUrlSaved) { mutableStateOf(maUrlSaved) }
+                    AlertDialog(
+                        onDismissRequest = { showMaUrlDialog = false },
+                        title = {
+                            Text("Music Assistant / Flow URL", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        },
+                        text = {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Leave blank to auto-open Music Assistant (:8095), or enter your Home Assistant HOMEii Music Flow view URL (e.g. http://homeassistant.local:8123/lovelace/music-flow?kiosk):",
+                                    color = PortalColors.TextMuted,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = draftMaUrl,
+                                    onValueChange = { draftMaUrl = it },
+                                    placeholder = { Text("http://homeassistant.local:8123/lovelace/music-flow?kiosk", color = Color.Gray, fontSize = 13.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val clean = draftMaUrl.trim()
+                                prefs.edit().putString(ConfigReceiver.KEY_MA_URL, clean).apply()
+                                maUrlSaved = clean
+                                showMaUrlDialog = false
+                            }) {
+                                Text("Save", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showMaUrlDialog = false }) {
+                                Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
+                            }
+                        },
+                        containerColor = PortalColors.Surface,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                }
+                Divider()
                 if (isSpotifyInstalled) {
                     ToggleRow(
                         label = "Spotify Shortcut Button",

@@ -163,6 +163,18 @@ class ConfigReceiver : BroadcastReceiver() {
                 ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
             }
         }
+        if (intent.hasExtra(KEY_MA_URL) || intent.hasExtra("ma_url")) {
+            val url = (intent.getStringExtra(KEY_MA_URL) ?: intent.getStringExtra("ma_url"))?.trim() ?: ""
+            ed.putString(KEY_MA_URL, url)
+            Log.i("PortalFrame", "ma_url set to: $url")
+            any = true
+        }
+        if (intent.hasExtra(KEY_SENDSPIN_HOST) || intent.hasExtra("sendspin_server_host")) {
+            val host = (intent.getStringExtra(KEY_SENDSPIN_HOST) ?: intent.getStringExtra("sendspin_server_host"))?.trim() ?: ""
+            ed.putString(KEY_SENDSPIN_HOST, host)
+            Log.i("PortalFrame", "sendspin_server_host set to: $host")
+            any = true
+        }
         if (any) {
             ed.apply()
         }
@@ -262,12 +274,17 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_HA_IDLE_TIMEOUT_SEC = "ha_idle_timeout_sec"
         const val KEY_HA_BUTTON = "ha_button"
         const val KEY_SPOTIFY_SHORTCUT = "spotify_shortcut_button"
+        const val KEY_MA_SHORTCUT = "ma_shortcut_button"
+        const val KEY_SONOS_SHORTCUT = "sonos_shortcut_button"
+        const val KEY_MA_URL = "ma_url"
         const val KEY_SENDSPIN_ENABLED = "sendspin_enabled"
         const val KEY_SENDSPIN_HOST = "sendspin_server_host"
 
         // Broadcast Intent Actions
         const val ACTION_ENABLE_ALL_ALBUMS = "com.portalhacks.frame.ENABLE_ALL_ALBUMS"
         const val ACTION_SHOW_DASHBOARD = "com.portalhacks.frame.SHOW_DASHBOARD"
+        const val ACTION_SHOW_MUSIC_ASSISTANT = "com.portalhacks.frame.SHOW_MUSIC_ASSISTANT"
+        const val ACTION_SHOW_SONOS = "com.portalhacks.frame.SHOW_SONOS"
         const val ACTION_SHOW_SLIDESHOW = "com.portalhacks.frame.SHOW_SLIDESHOW"
         const val ACTION_NEXT_PHOTO = "com.portalhacks.frame.NEXT_PHOTO"
         const val ACTION_PREV_PHOTO = "com.portalhacks.frame.PREV_PHOTO"
@@ -345,6 +362,10 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_HA_IDLE_TIMEOUT_SEC = 60
         const val DEFAULT_HA_BUTTON = true
         const val DEFAULT_SPOTIFY_SHORTCUT = true
+        const val DEFAULT_MA_SHORTCUT = true
+        const val DEFAULT_SONOS_SHORTCUT = true
+        const val SONOS_WEB_URL = "https://play.sonos.com/en-us/web-app"
+        const val DEFAULT_MA_URL = ""
         const val DEFAULT_SENDSPIN_ENABLED = true
         const val DEFAULT_SENDSPIN_HOST = ""
 
@@ -377,6 +398,8 @@ class ConfigReceiver : BroadcastReceiver() {
             arrayOf("ha_embedded", KEY_HA_EMBEDDED),
             arrayOf("ha_button", KEY_HA_BUTTON),
             arrayOf("spotify_shortcut_button", KEY_SPOTIFY_SHORTCUT),
+            arrayOf("ma_shortcut_button", KEY_MA_SHORTCUT),
+            arrayOf("sonos_shortcut_button", KEY_SONOS_SHORTCUT),
             arrayOf("sendspin_enabled", KEY_SENDSPIN_ENABLED),
             arrayOf("presence_enabled", KEY_PRESENCE_ENABLED),
             arrayOf("airplay_enabled", KEY_AIRPLAY_ENABLED),

@@ -102,6 +102,8 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private var haWebView: WebView? = null
     private var haContainer: FrameLayout? = null
+    private var activeOverlayUrl: String = ""
+    private var activeOverlayTitle: String = "Home Assistant"
     private val haIdleHandler = Handler(Looper.getMainLooper())
     private val haIdleRunnable = Runnable { hideHomeAssistant() }
 
@@ -109,6 +111,8 @@ class SlideshowComposeActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ConfigReceiver.ACTION_SHOW_DASHBOARD -> showHomeAssistant()
+                ConfigReceiver.ACTION_SHOW_MUSIC_ASSISTANT -> showMusicAssistant()
+                ConfigReceiver.ACTION_SHOW_SONOS -> showSonosWeb()
                 ConfigReceiver.ACTION_SHOW_SLIDESHOW -> hideHomeAssistant()
                 ConfigReceiver.ACTION_NEXT_PHOTO -> {
                     if (!isClockModeActive()) controller.next()
@@ -189,15 +193,28 @@ class SlideshowComposeActivity : ComponentActivity() {
             return
         }
 
-        // 0.2 Remote Spotify Install Command: #install:spotify or #spotify
-        if (trimmed.contains("#install:spotify", ignoreCase = true) || trimmed.equals("#spotify", ignoreCase = true) || trimmed.startsWith("#spotify:", ignoreCase = true)) {
-            val parts = trimmed.split(":")
-            val targetId = if (parts.size >= 3) parts[2].trim() else if (parts.size == 2 && !parts[1].equals("spotify", true)) parts[1].trim() else "all"
-            if (CloudRelayPoller.matchesDevice(this, targetId)) {
-                controller.showTemporaryBanner("⬇️ Downloading & installing Spotify in background…")
+        // 0.2 Remote Companion App Install Command: #install:spotify, #install:sonos, #install:apk|url
+        CloudRelayPoller.parseCompanionInstallCommand(trimmed)?.let { req ->
+            if (CloudRelayPoller.matchesDevice(this, req.targetId)) {
+                val label = when (req.appSlug) {
+                    "spotify" -> "Spotify"
+                    "sonos" -> "Sonos"
+                    else -> "App"
+                }
+                controller.showTemporaryBanner("⬇️ Downloading & installing $label in background…")
                 if (!fromPoller) {
-                    CompanionAppInstaller.installSpotify(this) { status ->
-                        controller.showTemporaryBanner(status)
+                    when (req.appSlug) {
+                        "spotify" -> CompanionAppInstaller.installSpotify(this, req.customUrl) { status ->
+                            controller.showTemporaryBanner(status)
+                        }
+                        "sonos" -> CompanionAppInstaller.installSonos(this, req.customUrl) { status ->
+                            controller.showTemporaryBanner(status)
+                        }
+                        else -> req.customUrl?.let { url ->
+                            CompanionAppInstaller.installFromUrl(this, url) { status ->
+                                controller.showTemporaryBanner(status)
+                            }
+                        }
                     }
                 }
                 return
@@ -360,7 +377,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     private fun sleepScreen(lockHardware: Boolean = false) {
         if (isScreenAsleep) return
         isScreenAsleep = true
-        ScreenControl.isAsleep = true
+        ScreenControl.markAsleep()
         sleepCover?.show()
         window.clearFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -377,7 +394,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private fun wakeScreen() {
         isScreenAsleep = false
-        ScreenControl.isAsleep = false
+        ScreenControl.markAwake()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -397,7 +414,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         if (!isClockModeActive()) {
             if (!controller.running) {
                 controller.start()
-            } else {
+            } else if (!controller.isOverlayPauseActive()) {
                 controller.next()
             }
         } else {
@@ -511,6 +528,12 @@ class SlideshowComposeActivity : ComponentActivity() {
             setOnOpenHomeAssistant {
                 showHomeAssistant()
             }
+            onLaunchMusicAssistant = {
+                showMusicAssistant()
+            }
+            onLaunchSonos = {
+                showSonosWeb()
+            }
         }
         root.addView(slideshowContainer)
 
@@ -548,6 +571,8 @@ class SlideshowComposeActivity : ComponentActivity() {
         // Register Command Receiver
         val cmdFilter = IntentFilter().apply {
             addAction(ConfigReceiver.ACTION_SHOW_DASHBOARD)
+            addAction(ConfigReceiver.ACTION_SHOW_MUSIC_ASSISTANT)
+            addAction(ConfigReceiver.ACTION_SHOW_SONOS)
             addAction(ConfigReceiver.ACTION_SHOW_SLIDESHOW)
             addAction(ConfigReceiver.ACTION_NEXT_PHOTO)
             addAction(ConfigReceiver.ACTION_PREV_PHOTO)
@@ -662,7 +687,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
                     Log.e("HAWebView", "Error $errorCode: $description on $failingUrl")
                     haLoadingView?.visibility = View.GONE
-                    haErrorView?.text = "Unable to connect to Home Assistant:\n$description\n\nTap to retry or check URL in Settings."
+                    haErrorView?.text = "Unable to connect to $activeOverlayTitle:\n$description\n\nTap to retry or check URL in Settings."
                     haErrorView?.visibility = View.VISIBLE
                 }
 
@@ -692,13 +717,10 @@ class SlideshowComposeActivity : ComponentActivity() {
             layoutParams = lp
             visibility = View.GONE
             setOnClickListener {
-                val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-                val raw = prefs.getString(ConfigReceiver.KEY_HA_URL, ConfigReceiver.DEFAULT_HA_URL)?.trim() ?: ""
-                if (raw.isNotEmpty()) {
+                if (activeOverlayUrl.isNotEmpty()) {
                     visibility = View.GONE
                     haLoadingView?.visibility = View.VISIBLE
-                    val finalUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
-                    webView.loadUrl(finalUrl)
+                    webView.loadUrl(activeOverlayUrl)
                 }
             }
         }
@@ -767,19 +789,52 @@ class SlideshowComposeActivity : ComponentActivity() {
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val rawUrl = prefs.getString(ConfigReceiver.KEY_HA_URL, ConfigReceiver.DEFAULT_HA_URL)?.trim() ?: ""
         if (rawUrl.isEmpty()) {
+            android.widget.Toast.makeText(this, "Set Home Assistant URL in Settings first", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         val haUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "http://$rawUrl"
+        showWebOverlay(haUrl, "Home Assistant")
+    }
 
+    private fun showMusicAssistant() {
+        val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val maUrl = SendspinManager.resolveMusicAssistantWebUrl(
+            explicitMaUrl = prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL),
+            sendspinHostOrUrl = SendspinManager.activeServerHost()
+                ?: prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST),
+            haUrl = prefs.getString(ConfigReceiver.KEY_HA_URL, ConfigReceiver.DEFAULT_HA_URL),
+        )
+        if (maUrl.isNullOrEmpty()) {
+            android.widget.Toast.makeText(
+                this,
+                "Music Assistant server not discovered yet — set URL in Settings",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        showWebOverlay(maUrl, "Music Assistant")
+    }
+
+    private fun showSonosWeb() {
+        showWebOverlay(ConfigReceiver.SONOS_WEB_URL, "Sonos")
+    }
+
+    private fun showWebOverlay(targetUrl: String, title: String) {
         val container = haContainer ?: return
         val webView = haWebView ?: return
+
+        activeOverlayTitle = title
+        activeOverlayUrl = targetUrl
+        if (::controller.isInitialized) {
+            controller.setWebOverlayPaused(true)
+        }
 
         container.bringToFront()
         haErrorView?.visibility = View.GONE
 
-        if (webView.url != haUrl) {
+        if (webView.url != targetUrl) {
             haLoadingView?.visibility = View.VISIBLE
-            webView.loadUrl(haUrl)
+            webView.loadUrl(targetUrl)
         }
 
         container.visibility = View.VISIBLE
@@ -791,6 +846,9 @@ class SlideshowComposeActivity : ComponentActivity() {
         haIdleHandler.removeCallbacks(haIdleRunnable)
         haContainer?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
             haContainer?.visibility = View.GONE
+            if (::controller.isInitialized) {
+                controller.setWebOverlayPaused(false)
+            }
         }?.start()
     }
 
@@ -987,6 +1045,10 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (haContainer?.visibility == View.VISIBLE) {
+            hideHomeAssistant()
+            return
+        }
         if (::controller.isInitialized && controller.isMediaStageOpen()) {
             controller.dismissMediaStage()
             return

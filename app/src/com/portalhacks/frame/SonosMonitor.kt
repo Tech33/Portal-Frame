@@ -251,8 +251,8 @@ object SonosMonitor {
             val decodedMeta = unescapeXml(rawMeta)
             val trackTitle = extractTag(decodedMeta, "dc:title").trim()
 
-            if (isTvOrAuxUri(trackUri) || isDummyTitle(trackTitle)) {
-                // Not actively playing music (e.g. TV idle/on, line-in, or no track info)
+            if (shouldIgnoreTrack(trackUri, trackTitle, isTransportPlaying)) {
+                // Not actively playing music (e.g. TV idle/on, line-in, paused AirPlay VLI, or no track info)
                 speaker.isPlaying = false
                 speaker.title = ""
                 speaker.artist = ""
@@ -460,12 +460,28 @@ object SonosMonitor {
     internal fun isTvOrAuxUri(uri: String): Boolean {
         val lower = uri.lowercase()
         return lower.contains("x-sonos-htastream") ||
-            lower.contains("x-sonos-vli") ||
             lower.contains(":spdif") ||
             lower.contains("x-rincon-stream") ||
             lower.contains("x-rincon-audiodoc") ||
             (lower.contains("x-sonos-http") && lower.contains("linein")) ||
             lower.startsWith("netbios:")
+    }
+
+    internal fun isVirtualLineInUri(uri: String): Boolean {
+        return uri.lowercase().contains("x-sonos-vli")
+    }
+
+    internal fun shouldIgnoreTrack(
+        trackUri: String,
+        trackTitle: String,
+        isTransportPlaying: Boolean
+    ): Boolean {
+        if (isTvOrAuxUri(trackUri) || isDummyTitle(trackTitle)) {
+            return true
+        }
+        // Sonos AirPlay / virtual line-in sessions often linger in PAUSED_PLAYBACK after disconnect;
+        // accept them while actively playing/transitioning with real metadata, but ignore paused leftovers.
+        return isVirtualLineInUri(trackUri) && !isTransportPlaying
     }
 
     internal fun isDummyTitle(title: String): Boolean {
