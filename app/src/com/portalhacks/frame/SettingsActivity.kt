@@ -1201,7 +1201,7 @@ class SettingsActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Auto-configures wireless APK upload, Spotify, and Snapcast install.",
+                            text = "Auto-configures wireless APK upload and Spotify install.",
                             color = Color(0xFF636366),
                             fontSize = 11.sp
                         )
@@ -1615,7 +1615,7 @@ class SettingsActivity : ComponentActivity() {
         val cardMediaAudio: @Composable () -> Unit = {
             Card("Media & Audio Streaming") {
                 Body(
-                    "Stream music from Music Assistant (Snapcast), Spotify Connect, AirPlay, or Sonos. Frame automatically displays the floating Now Playing mini-player over your photo slideshow.",
+                    "Stream music from Music Assistant (built-in Sendspin), Spotify Connect, AirPlay, or Sonos. Frame automatically displays the floating Now Playing mini-player over your photo slideshow.",
                 )
                 Spacer(Modifier.height(10.dp))
                 Divider()
@@ -1628,7 +1628,7 @@ class SettingsActivity : ComponentActivity() {
                     label = "Now Playing Screen Widget",
                     key = ConfigReceiver.KEY_NOW_PLAYING_ENABLED,
                     def = ConfigReceiver.DEFAULT_NOW_PLAYING_ENABLED,
-                    subtitle = "Floating album art, title, and playback controls (⏮ ⏯ ⏭) when music is playing (Snapcast/Music Assistant, Spotify, Sonos, AirPlay).",
+                    subtitle = "Floating album art, title, and playback controls (⏮ ⏯ ⏭) when music is playing (Sendspin/Music Assistant, Spotify, Sonos, AirPlay).",
                     iconRes = R.drawable.ic_music,
                     iconBg = Color(0xFF34C759),
                 )
@@ -1702,7 +1702,6 @@ class SettingsActivity : ComponentActivity() {
                     )
                 }
                 val isSpotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(ctx)
-                var isSnapcastInstalled by remember { mutableStateOf(CompanionAppInstaller.isSnapcastInstalled(ctx)) }
                 if (isSpotifyInstalled) {
                     Spacer(Modifier.height(10.dp))
                     ToggleRow(
@@ -1714,25 +1713,16 @@ class SettingsActivity : ComponentActivity() {
                         iconBg = Color(0xFF1DB954),
                     )
                 }
-                if (isSnapcastInstalled) {
-                    Spacer(Modifier.height(10.dp))
-                    ToggleRow(
-                        label = "Snapcast Shortcut Button",
-                        key = ConfigReceiver.KEY_SNAPCAST_SHORTCUT,
-                        def = ConfigReceiver.DEFAULT_SNAPCAST_SHORTCUT,
-                        subtitle = "Bottom-right floating shortcut to quickly open Snapcast from the photo slideshow.",
-                        iconRes = R.drawable.ic_snapcast,
-                        iconBg = Color(0xFFFF6B35),
-                    )
-                    ToggleRow(
-                        label = "Auto-Start Snapcast Receiver",
-                        key = ConfigReceiver.KEY_SNAPCAST_AUTO_START,
-                        def = ConfigReceiver.DEFAULT_SNAPCAST_AUTO_START,
-                        subtitle = "Automatically launch Snapclient in the background on boot for Music Assistant playback.",
-                        iconRes = R.drawable.ic_music,
-                        iconBg = Color(0xFF007AFF),
-                    )
-                }
+                Spacer(Modifier.height(10.dp))
+                ToggleRow(
+                    label = "Music Assistant Receiver (Sendspin)",
+                    key = ConfigReceiver.KEY_SENDSPIN_ENABLED,
+                    def = ConfigReceiver.DEFAULT_SENDSPIN_ENABLED,
+                    subtitle = "Built-in synchronized multi-room audio receiver for Music Assistant with live album art & controls.",
+                    iconRes = R.drawable.ic_music,
+                    iconBg = Color(0xFF007AFF),
+                    onChanged = { SendspinManager.restart(ctx) }
+                )
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1849,10 +1839,12 @@ class SettingsActivity : ComponentActivity() {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                var showSnapcastHostDialog by remember { mutableStateOf(false) }
-                var snapcastHostSaved by remember {
-                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_SNAPCAST_HOST, ConfigReceiver.DEFAULT_SNAPCAST_HOST) ?: "")
+                var showSendspinHostDialog by remember { mutableStateOf(false) }
+                var sendspinHostSaved by remember {
+                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST) ?: "")
                 }
+                var sendspinStatusLabel by remember { mutableStateOf(SendspinManager.statusSummary(ctx)) }
+                val sendspinEnabledState = rememberPrefBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1867,7 +1859,7 @@ class SettingsActivity : ComponentActivity() {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "Snapcast (Music Assistant)",
+                                    "Sendspin (Music Assistant)",
                                     color = PortalColors.Text,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1876,12 +1868,12 @@ class SettingsActivity : ComponentActivity() {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSnapcastInstalled) Color(0x3334C759) else Color(0x228E8E93))
+                                        .background(if (SendspinManager.isConnected) Color(0x3334C759) else Color(0x220A84FF))
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                 ) {
                                     Text(
-                                        if (isSnapcastInstalled) "Installed ✓" else "Default Receiver",
-                                        color = if (isSnapcastInstalled) Color(0xFF34C759) else Color(0xFF8E8E93),
+                                        sendspinStatusLabel,
+                                        color = if (SendspinManager.isConnected) Color(0xFF34C759) else Color(0xFF64D2FF),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -1889,56 +1881,38 @@ class SettingsActivity : ComponentActivity() {
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Synced Snapcast audio receiver (Snapdroid) for Home Assistant / Music Assistant playback behind photos. ${if (snapcastHostSaved.isBlank()) "Server: Auto-discover (mDNS)" else "Server: $snapcastHostSaved"}",
+                                "Built-in synced PCM receiver—no extra APK required. ${if (sendspinHostSaved.isBlank()) "Server: Auto-discover (mDNS _sendspin-server._tcp)" else "Server: $sendspinHostSaved"}",
                                 color = PortalColors.Text.copy(alpha = 0.65f),
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
                             )
                         }
                         Spacer(Modifier.width(10.dp))
-                        if (isSnapcastInstalled) {
+                        if (sendspinEnabledState.value) {
                             Column(horizontalAlignment = Alignment.End) {
-                                SmallAction("Launch", true) {
-                                    CompanionAppInstaller.startSnapcastIfEnabled(ctx, force = true)
-                                    if (!CompanionAppInstaller.launchSnapcast(ctx)) {
-                                        Toast.makeText(ctx, "Could not launch Snapcast", Toast.LENGTH_SHORT).show()
-                                    }
+                                SmallAction("Reconnect", true) {
+                                    SendspinManager.restart(ctx)
+                                    sendspinStatusLabel = SendspinManager.statusSummary(ctx)
+                                    Toast.makeText(ctx, "Reconnecting Sendspin…", Toast.LENGTH_SHORT).show()
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 SmallAction("Server IP", false) {
-                                    showSnapcastHostDialog = true
-                                }
-                            }
-                        } else {
-                            var installStatus by remember { mutableStateOf("") }
-                            Column(horizontalAlignment = Alignment.End) {
-                                SmallAction(if (installStatus.isEmpty()) "Install OTA" else "Installing…", installStatus.isEmpty()) {
-                                    CompanionAppInstaller.installSnapcast(
-                                        context = ctx,
-                                        onInstalled = { isSnapcastInstalled = true },
-                                    ) { st ->
-                                        installStatus = st
-                                        Toast.makeText(ctx, st, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                if (installStatus.isNotEmpty()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(installStatus, color = Color(0xFF007AFF), fontSize = 10.sp)
+                                    showSendspinHostDialog = true
                                 }
                             }
                         }
                     }
-                    if (showSnapcastHostDialog) {
-                        var draftHost by remember(snapcastHostSaved) { mutableStateOf(snapcastHostSaved) }
+                    if (showSendspinHostDialog) {
+                        var draftHost by remember(sendspinHostSaved) { mutableStateOf(sendspinHostSaved) }
                         AlertDialog(
-                            onDismissRequest = { showSnapcastHostDialog = false },
+                            onDismissRequest = { showSendspinHostDialog = false },
                             title = {
-                                Text("Music Assistant / Snapserver", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                Text("Music Assistant (Sendspin)", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                             },
                             text = {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(
-                                        "Optional host or IP:port (leave blank for automatic mDNS _snapcast._tcp discovery):",
+                                        "Optional host or IP:port (leave blank for automatic mDNS _sendspin-server._tcp discovery):",
                                         color = PortalColors.TextMuted,
                                         fontSize = 13.sp,
                                     )
@@ -1946,7 +1920,7 @@ class SettingsActivity : ComponentActivity() {
                                     androidx.compose.material3.OutlinedTextField(
                                         value = draftHost,
                                         onValueChange = { draftHost = it },
-                                        placeholder = { Text("192.168.1.50:1704", color = Color.Gray, fontSize = 14.sp) },
+                                        placeholder = { Text("192.168.1.50:8927", color = Color.Gray, fontSize = 14.sp) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1955,18 +1929,17 @@ class SettingsActivity : ComponentActivity() {
                             confirmButton = {
                                 TextButton(onClick = {
                                     val clean = draftHost.trim()
-                                    prefs.edit().putString(ConfigReceiver.KEY_SNAPCAST_HOST, clean).apply()
-                                    snapcastHostSaved = clean
-                                    showSnapcastHostDialog = false
-                                    if (isSnapcastInstalled) {
-                                        CompanionAppInstaller.startSnapcastIfEnabled(ctx, force = true)
-                                    }
+                                    prefs.edit().putString(ConfigReceiver.KEY_SENDSPIN_HOST, clean).apply()
+                                    sendspinHostSaved = clean
+                                    showSendspinHostDialog = false
+                                    SendspinManager.restart(ctx)
+                                    sendspinStatusLabel = SendspinManager.statusSummary(ctx)
                                 }) {
                                     Text("Save & Connect", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showSnapcastHostDialog = false }) {
+                                TextButton(onClick = { showSendspinHostDialog = false }) {
                                     Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
                                 }
                             },
@@ -1988,7 +1961,7 @@ class SettingsActivity : ComponentActivity() {
                     "👆 Touch & Drag" to "Move the floating capsule anywhere on the screen.",
                     "⏯️ Double-Tap Capsule" to "Instantly pause or mute playback with tactile spring feedback.",
                     "⏭️ Swipe Left / Right" to "Swipe across the capsule to skip to the next or previous track.",
-                    "🎵 Tap Album Art / Title" to "Directly opens the active player (Spotify Connect / Snapcast / Sonos / SmartTube).",
+                    "🎵 Tap Album Art / Title" to "Directly opens the active player (Spotify Connect / Sonos / SmartTube).",
                     "⏸️ Tap Play / Pause" to "Direct one-tap toggle for music playback."
                 )
                 gestures.forEachIndexed { i, (title, desc) ->

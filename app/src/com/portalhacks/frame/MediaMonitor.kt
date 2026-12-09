@@ -69,6 +69,9 @@ object MediaMonitor {
     var sonosActionCallback: ((action: String, arg: Any?) -> Unit)? = null
 
     @Volatile
+    var sendspinActionCallback: ((action: String, arg: Any?) -> Unit)? = null
+
+    @Volatile
     var externalActionCallback: ((action: String, arg: Any?) -> Unit)? = null
 
     fun addListener(listener: Listener) {
@@ -157,7 +160,7 @@ object MediaMonitor {
         val effectiveDevice = deviceName.trim()
             .ifEmpty { context?.let { ConfigReceiver.getDeviceDisplayName(it) } ?: "Portal" }
         val cleanArtUrl = artUrl.trim()
-        val pkg = if (classifySource(effectiveSource) == PlaybackOrigin.SNAPCAST) CompanionAppInstaller.SNAPCAST_PACKAGE else ""
+        val pkg = ""
         if (cleanArtUrl.isEmpty()) lastExternalArtUrl = ""
 
         update(
@@ -278,6 +281,10 @@ object MediaMonitor {
             airPlayActionCallback?.invoke("play_pause")
             return
         }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN && sendspinActionCallback != null) {
+            sendspinActionCallback?.invoke("play_pause", null)
+            return
+        }
         val ctrl = activeController
         if (ctrl != null) {
             val pbState = ctrl.playbackState?.state
@@ -303,6 +310,10 @@ object MediaMonitor {
             airPlayActionCallback?.invoke("next")
             return
         }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN && sendspinActionCallback != null) {
+            sendspinActionCallback?.invoke("next", null)
+            return
+        }
         if (activeController != null) {
             activeController?.transportControls?.skipToNext()
         } else {
@@ -320,6 +331,10 @@ object MediaMonitor {
         }
         if (currentState.source.equals("AirPlay", ignoreCase = true)) {
             airPlayActionCallback?.invoke("prev")
+            return
+        }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN && sendspinActionCallback != null) {
+            sendspinActionCallback?.invoke("prev", null)
             return
         }
         if (activeController != null) {
@@ -352,6 +367,9 @@ object MediaMonitor {
                 Log.w(TAG, "Failed setting audio stream volume", e)
             }
         }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN) {
+            sendspinActionCallback?.invoke("volume", safeVol)
+        }
         if (activeController == null) {
             externalActionCallback?.invoke("volume", safeVol)
         }
@@ -376,7 +394,7 @@ object MediaMonitor {
     enum class PlaybackOrigin {
         SONOS,
         AIRPLAY,
-        SNAPCAST,
+        SENDSPIN,
         SPOTIFY,
         OTHER,
     }
@@ -384,10 +402,8 @@ object MediaMonitor {
     fun classifySource(source: String, packageName: String = ""): PlaybackOrigin = when {
         source.contains("Sonos", ignoreCase = true) || packageName.contains("sonos", ignoreCase = true) -> PlaybackOrigin.SONOS
         source.equals("AirPlay", ignoreCase = true) -> PlaybackOrigin.AIRPLAY
-        source.contains("Snapcast", ignoreCase = true) ||
-            source.contains("Music Assistant", ignoreCase = true) ||
-            packageName.contains("snapcast", ignoreCase = true) ||
-            packageName.contains("snapdroid", ignoreCase = true) -> PlaybackOrigin.SNAPCAST
+        source.contains("Sendspin", ignoreCase = true) ||
+            source.contains("Music Assistant", ignoreCase = true) -> PlaybackOrigin.SENDSPIN
         source.contains("Spotify", ignoreCase = true) || packageName.contains("spotify", ignoreCase = true) -> PlaybackOrigin.SPOTIFY
         else -> PlaybackOrigin.OTHER
     }
@@ -418,6 +434,11 @@ object MediaMonitor {
                 return
             }
 
+            if (origin == PlaybackOrigin.SENDSPIN) {
+                android.widget.Toast.makeText(context, "Streaming via Music Assistant (Sendspin)", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+
             val ctrl = activeController
             val sessionAct = ctrl?.sessionActivity
             if (sessionAct != null) {
@@ -426,19 +447,12 @@ object MediaMonitor {
             }
             val installedSpotify = CompanionAppInstaller.getInstalledSpotifyPackage(context)
 
-            if (origin == PlaybackOrigin.SNAPCAST) {
-                if (CompanionAppInstaller.launchSnapcast(context)) return
-            } else if (origin == PlaybackOrigin.SPOTIFY) {
+            if (origin == PlaybackOrigin.SPOTIFY) {
                 if (CompanionAppInstaller.launchSpotify(context)) return
             }
 
             val targetPkg = currentState.packageName.ifEmpty {
-                when (origin) {
-                    PlaybackOrigin.SNAPCAST -> CompanionAppInstaller.getInstalledSnapcastPackage(context)
-                        ?: CompanionAppInstaller.SNAPCAST_PACKAGE
-                    PlaybackOrigin.SPOTIFY -> installedSpotify ?: "com.spotify.music"
-                    else -> installedSpotify ?: ""
-                }
+                if (origin == PlaybackOrigin.SPOTIFY) (installedSpotify ?: "com.spotify.music") else (installedSpotify ?: "")
             }
             if (targetPkg.isNotEmpty()) {
                 val intent = context.packageManager.getLaunchIntentForPackage(targetPkg)
@@ -448,9 +462,8 @@ object MediaMonitor {
                     return
                 }
             }
-            // Fallback for Spotify or Snapcast standalone on Portal
+            // Fallback for Spotify standalone on Portal
             if (CompanionAppInstaller.launchSpotify(context)) return
-            if (CompanionAppInstaller.launchSnapcast(context)) return
 
             android.widget.Toast.makeText(context, "Music player is not installed on this Portal", android.widget.Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {

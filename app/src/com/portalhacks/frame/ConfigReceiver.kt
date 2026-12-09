@@ -262,10 +262,8 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_HA_IDLE_TIMEOUT_SEC = "ha_idle_timeout_sec"
         const val KEY_HA_BUTTON = "ha_button"
         const val KEY_SPOTIFY_SHORTCUT = "spotify_shortcut_button"
-        const val KEY_SNAPCAST_SHORTCUT = "snapcast_shortcut_button"
-        const val KEY_SNAPCAST_AUTO_INSTALL = "snapcast_auto_install"
-        const val KEY_SNAPCAST_AUTO_START = "snapcast_auto_start"
-        const val KEY_SNAPCAST_HOST = "snapcast_server_host"
+        const val KEY_SENDSPIN_ENABLED = "sendspin_enabled"
+        const val KEY_SENDSPIN_HOST = "sendspin_server_host"
 
         // Broadcast Intent Actions
         const val ACTION_ENABLE_ALL_ALBUMS = "com.portalhacks.frame.ENABLE_ALL_ALBUMS"
@@ -347,10 +345,8 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_HA_IDLE_TIMEOUT_SEC = 60
         const val DEFAULT_HA_BUTTON = true
         const val DEFAULT_SPOTIFY_SHORTCUT = true
-        const val DEFAULT_SNAPCAST_SHORTCUT = true
-        const val DEFAULT_SNAPCAST_AUTO_INSTALL = true
-        const val DEFAULT_SNAPCAST_AUTO_START = true
-        const val DEFAULT_SNAPCAST_HOST = ""
+        const val DEFAULT_SENDSPIN_ENABLED = true
+        const val DEFAULT_SENDSPIN_HOST = ""
 
         const val DEFAULT_PRESENCE_ENABLED = true
         const val DEFAULT_PRESENCE_TIMEOUT_MIN = 10
@@ -381,9 +377,7 @@ class ConfigReceiver : BroadcastReceiver() {
             arrayOf("ha_embedded", KEY_HA_EMBEDDED),
             arrayOf("ha_button", KEY_HA_BUTTON),
             arrayOf("spotify_shortcut_button", KEY_SPOTIFY_SHORTCUT),
-            arrayOf("snapcast_shortcut_button", KEY_SNAPCAST_SHORTCUT),
-            arrayOf("snapcast_auto_install", KEY_SNAPCAST_AUTO_INSTALL),
-            arrayOf("snapcast_auto_start", KEY_SNAPCAST_AUTO_START),
+            arrayOf("sendspin_enabled", KEY_SENDSPIN_ENABLED),
             arrayOf("presence_enabled", KEY_PRESENCE_ENABLED),
             arrayOf("airplay_enabled", KEY_AIRPLAY_ENABLED),
             arrayOf("now_playing_enabled", KEY_NOW_PLAYING_ENABLED),

@@ -43,20 +43,6 @@ object MediaReceivers {
             downloadTip = "Obtain Spotify APK via APKMirror or Aurora Store on OpenPortal."
         ),
         ReceiverItem(
-            id = "snapcast",
-            name = "Snapcast (Music Assistant)",
-            protocol = "Snapcast Synced Audio (TCP 1704)",
-            shortDesc = "Synchronized multi-room audio receiver for Music Assistant & Home Assistant.",
-            packageNames = listOf(CompanionAppInstaller.SNAPCAST_PACKAGE),
-            setupSteps = listOf(
-                "Installed automatically with Portal-Frame (or via Settings / Provisioning).",
-                "Portal discovers Music Assistant's Snapserver via mDNS (_snapcast._tcp) automatically, or enter your server IP in Settings.",
-                "In Music Assistant → Settings → Players, select this Portal as a Snapcast player.",
-                "Stream synchronized music across rooms while Frame displays your photos."
-            ),
-            downloadTip = "Auto-installed OTA via Frame or bundled as snapcast.apk in GitHub Releases."
-        ),
-        ReceiverItem(
             id = "smarttube",
             name = "SmartTube (YouTube Music)",
             protocol = "Link with TV Code",

@@ -53,7 +53,6 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         if (pkg.isNullOrEmpty()) return true
         val lower = pkg.lowercase(java.util.Locale.US)
         if (lower.contains("spotify")) return false
-        if (lower.contains("snapcast") || lower.contains("snapdroid")) return false
         if (lower.contains("youtube") || lower.contains("smarttube")) return false
         if (lower.contains("music") || lower.contains("waxrain") || lower.contains("airscreen")) return false
         return lower.startsWith("android") ||
@@ -73,8 +72,6 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         if (pkg.isNullOrEmpty()) return false
         val lower = pkg.lowercase(java.util.Locale.US)
         return lower.contains("spotify") ||
-            lower.contains("snapcast") ||
-            lower.contains("snapdroid") ||
             lower.contains("youtube") ||
             lower.contains("smarttube") ||
             lower.contains("music") ||
@@ -220,7 +217,6 @@ class PortalMediaNotificationListener : NotificationListenerService() {
                 }
                 val source = when {
                     pkg.contains("spotify") -> "Spotify"
-                    pkg.contains("snapcast") || pkg.contains("snapdroid") -> "Snapcast"
                     pkg.contains("youtube") -> "YouTube"
                     pkg.contains("waxrain") || pkg.contains("airscreen") -> "AirPlay"
                     else -> "Media"
@@ -344,7 +340,6 @@ class PortalMediaNotificationListener : NotificationListenerService() {
             effectivePkg.contains("pandora") -> "Pandora"
             effectivePkg.contains("tidal") -> "Tidal"
             effectivePkg.contains("deezer") -> "Deezer"
-            effectivePkg.contains("snapcast") || effectivePkg.contains("snapdroid") -> "Snapcast"
             effectivePkg.contains("amazon") -> "Amazon Music"
             else -> "Media"
         }

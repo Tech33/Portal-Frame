@@ -159,7 +159,6 @@ class SlideshowController(
     private lateinit var pauseRemoteQrIpText: TextView
     private lateinit var pauseRemoteQrPortalText: TextView
     private lateinit var spotifyShortcutButton: LinearLayout
-    private lateinit var snapcastShortcutButton: LinearLayout
     private lateinit var musicShortcutsContainer: LinearLayout
     private lateinit var actionMenuExit: TextView
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
@@ -738,7 +737,6 @@ class SlideshowController(
         root.addView(buildTouchOverlay())
         initPlayButton()
         initSpotifyShortcut()
-        initSnapcastShortcut()
         initMusicShortcutsContainer()
         initNowPlaying()
         initNowPlayingStage()
@@ -818,15 +816,6 @@ class SlideshowController(
         }
     }
 
-    private fun initSnapcastShortcut() {
-        snapcastShortcutButton = createMusicShortcutButton(R.drawable.ic_snapcast, "Snapcast") {
-            CompanionAppInstaller.startSnapcastIfEnabled(context)
-            if (!CompanionAppInstaller.launchSnapcast(context)) {
-                MediaMonitor.launchApp(context)
-            }
-        }
-    }
-
     private fun initMusicShortcutsContainer() {
         musicShortcutsContainer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -843,14 +832,13 @@ class SlideshowController(
             }
             layoutParams = scLp
             addView(spotifyShortcutButton)
-            addView(snapcastShortcutButton)
         }
     }
 
     /**
      * Updates visibility of corner overlay shortcuts:
-     * - Bottom-right Spotify & Snapcast icons: visible when companion app is installed,
-     *   shortcut preference is enabled, and slideshow is not in clock-only mode or actively showing playback.
+     * - Bottom-right Spotify icon: visible when Spotify is installed, shortcut preference
+     *   is enabled, and slideshow is not in clock-only mode or actively showing playback.
      */
     fun updateOverlayShortcuts() {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
@@ -872,30 +860,6 @@ class SlideshowController(
                 spotifyShortcutButton.alpha = 0.90f
                 hasVisibleShortcut = true
             }
-        }
-
-        if (::snapcastShortcutButton.isInitialized) {
-            val snapcastInstalled = CompanionAppInstaller.isSnapcastInstalled(context)
-            val snapcastPrefEnabled = prefs.getBoolean(
-                ConfigReceiver.KEY_SNAPCAST_SHORTCUT,
-                ConfigReceiver.DEFAULT_SNAPCAST_SHORTCUT
-            )
-            val shouldShowSnapcast = snapcastInstalled && snapcastPrefEnabled && !clockOnly && !isMediaActive
-            snapcastShortcutButton.visibility = if (shouldShowSnapcast) View.VISIBLE else View.GONE
-            if (shouldShowSnapcast) {
-                snapcastShortcutButton.alpha = 0.90f
-                hasVisibleShortcut = true
-            }
-        }
-
-        if (::spotifyShortcutButton.isInitialized && ::snapcastShortcutButton.isInitialized) {
-            val bothVisible = spotifyShortcutButton.visibility == View.VISIBLE &&
-                    snapcastShortcutButton.visibility == View.VISIBLE
-            val spLp = (spotifyShortcutButton.layoutParams as? LinearLayout.LayoutParams)
-                ?: LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            spLp.marginEnd = if (bothVisible) Ui.dp(context, 10f) else 0
-            spLp.rightMargin = if (bothVisible) Ui.dp(context, 10f) else 0
-            spotifyShortcutButton.layoutParams = spLp
         }
 
         if (::musicShortcutsContainer.isInitialized) {
@@ -1131,8 +1095,8 @@ class SlideshowController(
         when (MediaMonitor.classifySource(source, lastMediaState?.packageName ?: "")) {
             MediaMonitor.PlaybackOrigin.SONOS ->
                 if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) "Sonos App" else "Sonos Web"
-            MediaMonitor.PlaybackOrigin.AIRPLAY -> null
-            MediaMonitor.PlaybackOrigin.SNAPCAST -> "Open Snapcast"
+            MediaMonitor.PlaybackOrigin.AIRPLAY,
+            MediaMonitor.PlaybackOrigin.SENDSPIN -> null
             MediaMonitor.PlaybackOrigin.SPOTIFY,
             MediaMonitor.PlaybackOrigin.OTHER -> "Open Spotify"
         }

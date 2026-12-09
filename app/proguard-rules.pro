@@ -11,3 +11,12 @@
 # (the APK is sideloaded, so there's no Play Console de-obfuscation mapping flow).
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Sendspin / Moshi / OkHttp native & reflection rules
+-keep class com.sendspin.protocol.** { *; }
+-keep class kotlin.Metadata { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

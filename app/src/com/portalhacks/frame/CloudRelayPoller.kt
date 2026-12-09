@@ -192,21 +192,18 @@ object CloudRelayPoller {
             return
         }
 
-        // 4. Remote Snapcast Install: #install:snapcast or #snapcast (alias #snapdroid)
-        if (trimmed.contains("#install:snapcast", ignoreCase = true) ||
-            trimmed.contains("#install:snapdroid", ignoreCase = true) ||
-            trimmed.equals("#snapcast", ignoreCase = true) ||
-            trimmed.startsWith("#snapcast:", ignoreCase = true) ||
-            trimmed.equals("#snapdroid", ignoreCase = true) ||
-            trimmed.startsWith("#snapdroid:", ignoreCase = true)
+        // 4. Remote Sendspin Reconnect: #reconnect:sendspin or #sendspin
+        if (trimmed.contains("#reconnect:sendspin", ignoreCase = true) ||
+            trimmed.equals("#sendspin", ignoreCase = true) ||
+            trimmed.startsWith("#sendspin:", ignoreCase = true)
         ) {
             val parts = trimmed.split(":")
             val targetId = if (parts.size >= 3) parts[2].trim()
-            else if (parts.size == 2 && !parts[1].equals("snapcast", true) && !parts[1].equals("snapdroid", true)) parts[1].trim()
+            else if (parts.size == 2 && !parts[1].equals("sendspin", true)) parts[1].trim()
             else "all"
             if (matchesDevice(context, targetId)) {
-                Log.i(TAG, "CloudRelayPoller: initiating background Snapcast install for target: $targetId")
-                CompanionAppInstaller.installSnapcast(context)
+                Log.i(TAG, "CloudRelayPoller: reconnecting built-in Sendspin for target: $targetId")
+                SendspinManager.restart(context)
                 context.sendBroadcast(
                     Intent(ConfigReceiver.ACTION_SET_MESSAGE)
                         .setPackage(context.packageName)

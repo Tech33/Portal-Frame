@@ -1202,10 +1202,6 @@
         <a href="https://github.com/Tech33/Portal-Frame/releases/latest/download/spotify.apk" target="_blank" style="color: #1DB954; font-weight: 600; text-decoration: underline;">
           Spotify (13MB)
         </a>
-        <span> · </span>
-        <a href="https://github.com/Tech33/Portal-Frame/releases/latest/download/snapcast.apk" target="_blank" style="color: #FF6B35; font-weight: 600; text-decoration: underline;">
-          Snapcast (8.3MB)
-        </a>
         <span> to your phone, then tap Choose File below.</span>
       </div>
       <button type="button" class="pill-btn" style="width: 100%;" onclick="dismissUploadModal()">Close</button>
@@ -1866,13 +1862,9 @@
             <button class="portal-act-btn tap-scale" style="border-color:#1DB954; color:#1DB954; font-weight:600;" onclick="installSpotifyDirectly('${d.id}')" title="1-Tap background download and auto-install of Spotify on Portal">
               ⚡ Spotify
             </button>
-            ${d.snapcastInstalled && d.host
-              ? `<button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="startSnapcastDirectly('${d.id}')" title="Start/reconnect background Snapcast receiver on Portal">
-                  ▶️ Snapcast
-                </button>`
-              : `<button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="installSnapcastDirectly('${d.id}')" title="1-Tap background download and auto-install of Snapcast (Music Assistant) on Portal">
-                  🔊 Snapcast
-                </button>`}
+            <button class="portal-act-btn tap-scale" style="border-color:#FF6B35; color:#FF6B35; font-weight:600;" onclick="reconnectSendspinDirectly('${d.id}')" title="${d.sendspinConnected ? 'Connected to Music Assistant' + (d.sendspinServer ? ' (' + d.sendspinServer + ')' : '') + ' — tap to reconnect' : 'Reconnect built-in Sendspin (Music Assistant) receiver on Portal'}">
+              ${d.sendspinConnected ? '🔊 Sendspin ●' : '🔊 Sendspin'}
+            </button>
             <button class="portal-act-btn tap-scale" style="border-color:#30D158; color:#30D158; font-weight:600;" onclick="triggerPortalApkUpload('${d.id}')" title="Wirelessly upload and install Spotify, SmartTube or any APK">
               📤 Upload APK
             </button>
@@ -1937,25 +1929,28 @@
       return installCompanionAppDirectly(deviceId, 'spotify', 'Spotify', '⚡');
     }
 
-    function installSnapcastDirectly(deviceId) {
-      return installCompanionAppDirectly(deviceId, 'snapcast', 'Snapcast', '🔊');
-    }
-
-    async function startSnapcastDirectly(deviceId) {
+    async function reconnectSendspinDirectly(deviceId) {
       const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
       const targetName = d ? d.name : 'Portal';
-      if (!d || !d.host) {
-        return installSnapcastDirectly(deviceId);
+      const targetId = d ? (d.shortId || d.id) : 'all';
+      showToast(`🔊 Reconnecting Sendspin on ${targetName}...`, 'info');
+      let sent = false;
+      if (d && d.host) {
+        try {
+          const resp = await fetch(`http://${d.host}/api/sendspin/restart`, { method: 'POST', mode: 'cors' });
+          if (resp.ok) {
+            sent = true;
+            showToast(`✓ Sendspin reconnect triggered on ${targetName}!`, 'success');
+          }
+        } catch (_) {}
       }
-      showToast(`▶️ Starting Snapcast service on ${targetName}...`, 'info');
       try {
-        const resp = await fetch(`http://${d.host}/api/apps/snapcast/start`, { method: 'POST', mode: 'cors' });
-        if (resp.ok) {
-          showToast(`✓ Snapcast service triggered on ${targetName}!`, 'success');
-          return;
-        }
-      } catch (_) {}
-      showToast(`Could not reach ${targetName} on LAN for direct start`, 'error');
+        await broadcastChannelCommand(`#reconnect:sendspin:${targetId}`);
+        sent = true;
+        showToast(`✓ Sendspin reconnect sent to ${targetName}!`, 'success');
+      } catch (e) {
+        if (!sent) showToast('Failed to send Sendspin reconnect: ' + e.message, 'error');
+      }
     }
 
     function triggerPortalApkUpload(deviceId) {
@@ -2050,7 +2045,8 @@
                 d.updateVersion = data.version;
               }
               d.spotifyInstalled = !!data.spotifyInstalled;
-              d.snapcastInstalled = !!data.snapcastInstalled;
+              d.sendspinConnected = !!data.sendspinConnected;
+              d.sendspinServer = data.sendspinServer || '';
               if (data.media && data.media.isPlaying) {
                 updateMediaBar(data.media, d.name);
               }

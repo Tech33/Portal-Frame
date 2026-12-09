@@ -32,11 +32,11 @@ class MqttManagerTest {
         assertEquals("Debussy", MediaMonitor.currentState.artist)
         assertEquals("Piano Works", MediaMonitor.currentState.album)
         assertEquals("Music Assistant", MediaMonitor.currentState.source)
-        assertEquals(CompanionAppInstaller.SNAPCAST_PACKAGE, MediaMonitor.currentState.packageName)
+        assertEquals("", MediaMonitor.currentState.packageName)
         assertEquals("Dublin Portal", MediaMonitor.currentState.deviceName)
         assertEquals(65, MediaMonitor.currentState.volume)
         assertEquals(
-            MediaMonitor.PlaybackOrigin.SNAPCAST,
+            MediaMonitor.PlaybackOrigin.SENDSPIN,
             MediaMonitor.classifySource(MediaMonitor.currentState.source, MediaMonitor.currentState.packageName)
         )
 

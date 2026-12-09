@@ -31,14 +31,6 @@ if "%DOWNLOAD%"=="true" (
     curl -L -o Frame.apk https://github.com/Tech33/Portal-Frame/releases/latest/download/Frame.apk
 )
 
-if not exist "snapcast.apk" (
-    echo Downloading Snapcast (Music Assistant audio client^)...
-    curl -fsSL -o snapcast.apk https://github.com/Tech33/Portal-Frame/releases/latest/download/snapcast.apk >nul 2>nul
-    if errorlevel 1 (
-        curl -fsSL -o snapcast.apk https://github.com/snapcast/snapdroid/releases/download/v0.29.0.2/Snapcast-signed-v0.29.0.2.apk >nul 2>nul
-    )
-)
-
 echo Connecting to device... Please plug in your Meta Portal via USB and authorize the USB debugging prompt on the screen.
 %ADB% wait-for-device
 echo Device connected!
@@ -99,12 +91,6 @@ if %errorlevel% equ 0 (
 )
 del install_log.txt
 
-if exist "snapcast.apk" (
-    echo 1b. Installing Snapcast (Music Assistant receiver^)...
-    %ADB% install -r -d snapcast.apk
-    %ADB% shell dumpsys deviceidle whitelist +de.badaix.snapcast >nul 2>nul
-)
-
 echo 2. Pushing photos...
 if exist "photos" (
     %ADB% shell mkdir -p /sdcard/Pictures/
@@ -153,7 +139,6 @@ for /f "tokens=9" %%a in ('%ADB% shell ip route 2^>nul ^| findstr "src"') do (
     set PORTAL_IP=%%a
 )
 
-del /q snapcast.apk >nul 2>nul
 echo === Provisioning Complete! ===
 echo Your Meta Portal has been provisioned as a custom device.
 echo.

@@ -33,7 +33,7 @@ import kotlin.concurrent.thread
  * Pure Kotlin MQTT 3.1.1 Client with zero external dependencies.
  *
  * Automatically discovers Portal controls and sensors (Screen, Brightness, Volume, Battery,
- * Custom Messages, Photos/Showcases, OTA Version, Snapcast, Music Assistant Now Playing, and Dashboard)
+ * Custom Messages, Photos/Showcases, OTA Version, Sendspin (Music Assistant), Now Playing, and Dashboard)
  * into Home Assistant with per-Portal topic isolation and MQTT Last Will availability.
  */
 class MqttManager private constructor(context: Context) {
@@ -602,21 +602,21 @@ class MqttManager private constructor(context: Context) {
                 .put("icon", "mdi:cellphone-arrow-down")
         )
 
-        // 12. Snapcast (Music Assistant) & Now Playing Controls
+        // 12. Sendspin (Music Assistant) & Now Playing Controls
         publishEntity(
-            "binary_sensor", "snapcast_installed",
+            "binary_sensor", "sendspin_connected",
             JSONObject()
-                .put("name", "Snapcast Receiver")
-                .put("state_topic", "$prefix/snapcast/installed/state")
+                .put("name", "Sendspin Connected")
+                .put("state_topic", "$prefix/sendspin/connected/state")
                 .put("payload_on", "ON")
                 .put("payload_off", "OFF")
                 .put("icon", "mdi:speaker-wireless")
         )
         publishEntity(
-            "button", "restart_snapcast",
+            "button", "restart_sendspin",
             JSONObject()
-                .put("name", "Restart Snapcast")
-                .put("command_topic", "$prefix/snapcast/restart/set")
+                .put("name", "Reconnect Sendspin")
+                .put("command_topic", "$prefix/sendspin/restart/set")
                 .put("icon", "mdi:speaker-multiple")
         )
         publishEntity(
@@ -752,7 +752,7 @@ class MqttManager private constructor(context: Context) {
                 publishState("$prefix/dashboard/state", if (show) "ON" else "OFF")
             }
             "$prefix/update/set" -> AutoUpdateWorker.triggerNow(appContext)
-            "$prefix/snapcast/restart/set" -> CompanionAppInstaller.startSnapcastIfEnabled(appContext, force = true)
+            "$prefix/sendspin/restart/set" -> SendspinManager.restart(appContext)
             "$prefix/media/set" -> MediaMonitor.updateFromExternalJson(msg, appContext)
             "$prefix/media/play_pause/set" -> MediaMonitor.playPause(appContext)
             "$prefix/media/next/set" -> MediaMonitor.next(appContext)
@@ -830,11 +830,11 @@ class MqttManager private constructor(context: Context) {
             }
         } catch (_: Exception) {}
 
-        // 7. Installed Version, Snapcast, & Now Playing
+        // 7. Installed Version, Sendspin, & Now Playing
         publishState("$prefix/version/state", UpdateChecker.currentVersionName(appContext))
         publishState(
-            "$prefix/snapcast/installed/state",
-            if (CompanionAppInstaller.isSnapcastInstalled(appContext)) "ON" else "OFF"
+            "$prefix/sendspin/connected/state",
+            if (SendspinManager.isConnected) "ON" else "OFF"
         )
         publishMediaState(prefix, MediaMonitor.currentState)
     }

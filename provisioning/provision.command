@@ -28,11 +28,6 @@ fi
 echo "[+] Downloading latest Portal-Frame application..."
 curl -L -o portal-frame.apk https://github.com/Tech33/Portal-Frame/releases/latest/download/Frame.apk
 
-echo "[+] Downloading Snapcast (Music Assistant audio client)..."
-if ! curl -fsSL -o snapcast.apk https://github.com/Tech33/Portal-Frame/releases/latest/download/snapcast.apk 2>/dev/null; then
-    curl -fsSL -o snapcast.apk https://github.com/snapcast/snapdroid/releases/download/v0.29.0.2/Snapcast-signed-v0.29.0.2.apk || rm -f snapcast.apk
-fi
-
 echo ""
 echo "Please connect your Meta Portal via USB."
 echo "Ensure ADB is enabled under Settings -> Debug -> ADB Enabled."
@@ -64,16 +59,9 @@ if [[ "$INSTALL_RES" == *"INSTALL_FAILED_UPDATE_INCOMPATIBLE"* ]]; then
         $ADB install portal-frame.apk
     else
         echo "[-] Installation aborted by user."
-        rm -f portal-frame.apk snapcast.apk
+        rm -f portal-frame.apk
         exit 1
     fi
-fi
-
-# 3b. Install Snapcast (Snapdroid) for Music Assistant playback
-if [ -f "snapcast.apk" ]; then
-    echo "[+] Sideloading Snapcast (Music Assistant receiver)..."
-    $ADB install -r -d snapcast.apk || true
-    $ADB shell dumpsys deviceidle whitelist +de.badaix.snapcast 2>/dev/null || true
 fi
 
 # 4. Grant Required Permissions via ADB
@@ -137,7 +125,7 @@ echo ""
 echo "======================================================="
 echo "SUCCESS: Installation and Permission Grant Complete!"
 echo "======================================================="
-rm -f portal-frame.apk snapcast.apk
+rm -f portal-frame.apk
 
 if [ ! -z "$PORTAL_IP" ]; then
     echo "-------------------------------------------------------"

@@ -317,7 +317,8 @@ class AlbumServer(
                         .put("customMessage", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: "")
                         .put("media", mediaObj)
                         .put("spotifyInstalled", CompanionAppInstaller.isSpotifyInstalled(context))
-                        .put("snapcastInstalled", CompanionAppInstaller.isSnapcastInstalled(context))
+                        .put("sendspinConnected", SendspinManager.isConnected)
+                        .put("sendspinServer", SendspinManager.connectedServerName)
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", status.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -388,18 +389,10 @@ class AlbumServer(
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
-                // Remote Snapcast (Music Assistant) Installation
-                (method == "POST" || method == "GET") && (rawPath == "/api/apps/snapcast/install" || rawPath == "/api/apps/snapdroid/install") -> {
-                    val url = parseQueryParam(queryString, "url")
-                    CompanionAppInstaller.installSnapcast(context, url)
-                    val resp = JSONObject().put("status", "ok").put("message", "Snapcast installation initiated in background")
-                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
-                }
-
-                // Remote Snapcast Service Start
-                (method == "POST" || method == "GET") && rawPath == "/api/apps/snapcast/start" -> {
-                    CompanionAppInstaller.startSnapcastIfEnabled(context, force = true)
-                    val resp = JSONObject().put("status", "ok").put("message", "Snapcast start triggered")
+                // Remote Sendspin (Music Assistant) Reconnect
+                (method == "POST" || method == "GET") && (rawPath == "/api/sendspin/restart" || rawPath == "/api/sendspin/reconnect") -> {
+                    SendspinManager.restart(context)
+                    val resp = JSONObject().put("status", "ok").put("message", "Sendspin reconnect triggered")
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -408,8 +401,8 @@ class AlbumServer(
                     val resp = JSONObject()
                         .put("spotifyInstalled", CompanionAppInstaller.isSpotifyInstalled(context))
                         .put("spotifyPackage", CompanionAppInstaller.getInstalledSpotifyPackage(context) ?: "")
-                        .put("snapcastInstalled", CompanionAppInstaller.isSnapcastInstalled(context))
-                        .put("snapcastPackage", CompanionAppInstaller.getInstalledSnapcastPackage(context) ?: "")
+                        .put("sendspinConnected", SendspinManager.isConnected)
+                        .put("sendspinServer", SendspinManager.connectedServerName)
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
@@ -519,8 +512,7 @@ class AlbumServer(
                 method == "GET" && (rawPath == "/upload" || rawPath == "/apk") -> {
                     val deviceName = ConfigReceiver.getDeviceDisplayName(context)
                     val isSpotify = CompanionAppInstaller.isSpotifyInstalled(context)
-                    val isSnapcast = CompanionAppInstaller.isSnapcastInstalled(context)
-                    sendResponse(socket, 200, "OK", "text/html; charset=utf-8", getUploadApkHtml(deviceName, isSpotify, isSnapcast).toByteArray(Charsets.UTF_8))
+                    sendResponse(socket, 200, "OK", "text/html; charset=utf-8", getUploadApkHtml(deviceName, isSpotify).toByteArray(Charsets.UTF_8))
                 }
 
                 // Form to add album via QR code
@@ -1775,7 +1767,7 @@ class AlbumServer(
         """.trimIndent()
     }
 
-    private fun getUploadApkHtml(deviceName: String, isSpotifyInstalled: Boolean, isSnapcastInstalled: Boolean): String {
+    private fun getUploadApkHtml(deviceName: String, isSpotifyInstalled: Boolean): String {
         val safeName = sanitizeHtml(deviceName)
         return """
             <!DOCTYPE html>
@@ -1878,25 +1870,6 @@ class AlbumServer(
                 }
                 .btn-spotify:active { transform: scale(0.98); }
                 .btn-spotify:disabled { opacity: 0.5; cursor: not-allowed; }
-                .btn-snapcast {
-                  width: 100%;
-                  height: 48px;
-                  background: #FF6B35;
-                  border: none;
-                  border-radius: 14px;
-                  color: #FFFFFF;
-                  font-size: 15px;
-                  font-weight: 700;
-                  cursor: pointer;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  gap: 8px;
-                  box-shadow: 0 4px 16px rgba(255, 107, 53, 0.35);
-                  transition: transform 0.1s, opacity 0.2s;
-                }
-                .btn-snapcast:active { transform: scale(0.98); }
-                .btn-snapcast:disabled { opacity: 0.5; cursor: not-allowed; }
                 .file-drop {
                   border: 2px dashed rgba(255, 255, 255, 0.2);
                   border-radius: 14px;
@@ -1996,19 +1969,7 @@ class AlbumServer(
                   <div id="spotify-status" class="status-msg"></div>
                 </div>
 
-                <!-- Section 2: 1-Click Snapcast (Music Assistant) -->
-                <div class="section">
-                  <div class="section-title">
-                    <span>🔊</span> Snapcast (Music Assistant)
-                  </div>
-                  <p class="section-desc">Installs Snapcast client (Snapdroid) for synchronized multi-room Music Assistant playback behind photos.</p>
-                  <button id="snapcast-btn" class="btn-snapcast" onclick="installSnapcast()">
-                    <span>⚡</span> ${if (isSnapcastInstalled) "Reinstall / Update Snapcast" else "1-Click Install Snapcast"}
-                  </button>
-                  <div id="snapcast-status" class="status-msg"></div>
-                </div>
-
-                <!-- Section 3: Direct Upload Any APK -->
+                <!-- Section 2: Direct Upload Any APK -->
                 <div class="section">
                   <div class="section-title">
                     <span>📤</span> Sideload Custom APK
@@ -2065,32 +2026,6 @@ class AlbumServer(
                     status.innerText = 'Failed: ' + e.message;
                     btn.disabled = false;
                     btn.innerText = '⚡ 1-Click Install Spotify';
-                  }
-                }
-
-                async function installSnapcast() {
-                  const btn = document.getElementById('snapcast-btn');
-                  const status = document.getElementById('snapcast-status');
-                  btn.disabled = true;
-                  btn.innerText = 'Connecting to download server…';
-                  status.className = 'status-msg info';
-                  status.innerText = 'Downloading Snapcast APK on Portal…';
-
-                  try {
-                    const res = await fetch('/api/apps/snapcast/install', { method: 'POST' });
-                    const data = await res.json();
-                    if (data.status === 'ok') {
-                      status.className = 'status-msg success';
-                      status.innerText = '✓ Download & Auto-install started! Check Portal screen in ~10s.';
-                      btn.innerText = '✓ Install Initiated';
-                    } else {
-                      throw new Error(data.message || 'Unknown error');
-                    }
-                  } catch (e) {
-                    status.className = 'status-msg error';
-                    status.innerText = 'Failed: ' + e.message;
-                    btn.disabled = false;
-                    btn.innerText = '⚡ 1-Click Install Snapcast';
                   }
                 }
 

@@ -40,9 +40,6 @@
         <package android:name="com.liskovsoft.smarttubetv.beta" />
         <package android:name="com.google.android.apps.youtube.music" />
 
-        <!-- Snapcast Android Client (Snapdroid for Music Assistant playback) -->
-        <package android:name="de.badaix.snapcast" />
-
         <!-- Native iOS AirPlay Receivers (AirReceiver / AirScreen) -->
         <package android:name="com.waxrain.airplaydmr" />
         <package android:name="com.waxrain.airplaydmr2" />

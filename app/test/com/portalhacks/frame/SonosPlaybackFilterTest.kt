@@ -108,17 +108,17 @@ class SonosPlaybackFilterTest {
         assertEquals(MediaMonitor.PlaybackOrigin.SONOS, MediaMonitor.classifySource("Sonos Living Room"))
         assertEquals(MediaMonitor.PlaybackOrigin.SONOS, MediaMonitor.classifySource("Sonos"))
         assertEquals(MediaMonitor.PlaybackOrigin.AIRPLAY, MediaMonitor.classifySource("AirPlay"))
-        assertEquals(MediaMonitor.PlaybackOrigin.SNAPCAST, MediaMonitor.classifySource("Snapcast", "de.badaix.snapcast"))
-        assertEquals(MediaMonitor.PlaybackOrigin.SNAPCAST, MediaMonitor.classifySource("Music Assistant", ""))
+        assertEquals(MediaMonitor.PlaybackOrigin.SENDSPIN, MediaMonitor.classifySource("Sendspin", "com.portalhacks.frame"))
+        assertEquals(MediaMonitor.PlaybackOrigin.SENDSPIN, MediaMonitor.classifySource("Music Assistant", ""))
         assertEquals(MediaMonitor.PlaybackOrigin.SPOTIFY, MediaMonitor.classifySource("Spotify", "com.spotify.music"))
     }
 
     @Test
-    fun testParseSnapcastEndpointParsesHostPortAndSchemes() {
-        assertEquals("192.168.1.50" to 1704, CompanionAppInstaller.parseSnapcastEndpoint("192.168.1.50"))
-        assertEquals("192.168.1.50" to 1704, CompanionAppInstaller.parseSnapcastEndpoint("http://192.168.1.50:1704/"))
-        assertEquals("music.local" to 1710, CompanionAppInstaller.parseSnapcastEndpoint("snapcast://music.local:1710"))
-        assertEquals("::1" to 1705, CompanionAppInstaller.parseSnapcastEndpoint("[::1]:1705"))
-        assertEquals(null, CompanionAppInstaller.parseSnapcastEndpoint("   "))
+    fun testResolveSendspinWsUrlParsesHostPortAndSchemes() {
+        assertEquals("ws://192.168.1.50:8927/sendspin", SendspinManager.resolveSendspinWsUrl("192.168.1.50"))
+        assertEquals("ws://192.168.1.50:8927/sendspin", SendspinManager.resolveSendspinWsUrl("http://192.168.1.50:8927/"))
+        assertEquals("wss://music.local:9443/custom", SendspinManager.resolveSendspinWsUrl("wss://music.local:9443/custom"))
+        assertEquals("ws://[::1]:8928/sendspin", SendspinManager.resolveSendspinWsUrl("[::1]:8928"))
+        assertEquals(null, SendspinManager.resolveSendspinWsUrl("   "))
     }
 }
