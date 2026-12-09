@@ -121,4 +121,27 @@ class SonosPlaybackFilterTest {
         assertEquals("ws://[::1]:8928/sendspin", SendspinManager.resolveSendspinWsUrl("[::1]:8928"))
         assertEquals(null, SendspinManager.resolveSendspinWsUrl("   "))
     }
+
+    @Test
+    fun testSendspinVoiceCallDetectionAndRecoveryLogic() {
+        assertTrue(SendspinManager.isVoiceCallAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
+        assertTrue(SendspinManager.isVoiceCallAudioMode(android.media.AudioManager.MODE_IN_CALL))
+        assertTrue(SendspinManager.isVoiceCallAudioMode(android.media.AudioManager.MODE_RINGTONE))
+        assertFalse(SendspinManager.isVoiceCallAudioMode(android.media.AudioManager.MODE_NORMAL))
+
+        assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.STREAMING, 30_000L, 30_000L))
+        assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.CLOCK_SYNCING, 30_000L, 30_000L))
+        assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.DISCONNECTED, 2_000L, 0L))
+        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.DISCONNECTED, 5_000L, 0L))
+        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.ERROR, 5_000L, 0L))
+        assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.CONNECTING, 0L, 10_000L))
+        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.CONNECTING, 0L, 18_000L))
+        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.IDLE, 0L, 18_000L))
+
+        assertTrue(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = true, isGroupPlaying = false, inCall = false, isConnected = true))
+        assertFalse(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = false, isGroupPlaying = false, inCall = false, isConnected = true))
+        assertFalse(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = true, isGroupPlaying = true, inCall = false, isConnected = true))
+        assertFalse(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = true, isGroupPlaying = false, inCall = true, isConnected = true))
+        assertFalse(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = true, isGroupPlaying = false, inCall = false, isConnected = false))
+    }
 }

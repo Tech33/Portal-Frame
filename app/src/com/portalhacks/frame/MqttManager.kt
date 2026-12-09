@@ -54,6 +54,19 @@ class MqttManager private constructor(context: Context) {
     private var packetId = 1
     private var sensorBridge: SensorBridge? = null
     private var soundMonitor: SoundMonitor? = null
+    @Volatile private var lastArtIdentityHash: Int = 0
+    @Volatile private var lastArtStateWasEmpty: Boolean = true
+
+    private val sendspinStateListener = object : SendspinManager.StateListener {
+        override fun onSendspinStateChanged(
+            connected: Boolean,
+            state: com.sendspin.protocol.ClientState,
+            serverName: String,
+        ) {
+            if (!isRunning.get() || socket == null) return
+            publishSendspinState(getPrefix(), connected, state.name, serverName)
+        }
+    }
 
     private val deviceId by lazy {
         val androidId = Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
@@ -119,6 +132,7 @@ class MqttManager private constructor(context: Context) {
         if (isRunning.compareAndSet(false, true)) {
             registerScreenStateReceiver()
             MediaMonitor.addListener(mediaListener)
+            SendspinManager.addStateListener(sendspinStateListener)
             MediaMonitor.externalActionCallback = { action, arg ->
                 if (isRunning.get() && socket != null) {
                     val payload = if (arg != null) "$action:$arg" else action
@@ -133,6 +147,7 @@ class MqttManager private constructor(context: Context) {
         if (isRunning.compareAndSet(true, false)) {
             unregisterScreenStateReceiver()
             MediaMonitor.removeListener(mediaListener)
+            SendspinManager.removeStateListener(sendspinStateListener)
             MediaMonitor.externalActionCallback = null
             try {
                 val prefix = getPrefix()
@@ -608,9 +623,20 @@ class MqttManager private constructor(context: Context) {
             JSONObject()
                 .put("name", "Sendspin Connected")
                 .put("state_topic", "$prefix/sendspin/connected/state")
+                .put("json_attributes_topic", "$prefix/sendspin/attributes")
                 .put("payload_on", "ON")
                 .put("payload_off", "OFF")
                 .put("icon", "mdi:speaker-wireless")
+        )
+        publishEntity(
+            "switch", "sendspin_enabled",
+            JSONObject()
+                .put("name", "Sendspin Receiver")
+                .put("state_topic", "$prefix/sendspin/enabled/state")
+                .put("command_topic", "$prefix/sendspin/enabled/set")
+                .put("payload_on", "ON")
+                .put("payload_off", "OFF")
+                .put("icon", "mdi:cast-audio")
         )
         publishEntity(
             "button", "restart_sendspin",
@@ -626,6 +652,13 @@ class MqttManager private constructor(context: Context) {
                 .put("state_topic", "$prefix/now_playing/state")
                 .put("json_attributes_topic", "$prefix/now_playing/attributes")
                 .put("icon", "mdi:music-note")
+        )
+        publishEntity(
+            "camera", "now_playing_art",
+            JSONObject()
+                .put("name", "Now Playing Artwork")
+                .put("topic", "$prefix/now_playing/art")
+                .put("icon", "mdi:album")
         )
         publishEntity(
             "button", "media_play_pause",
@@ -753,12 +786,59 @@ class MqttManager private constructor(context: Context) {
             }
             "$prefix/update/set" -> AutoUpdateWorker.triggerNow(appContext)
             "$prefix/sendspin/restart/set" -> SendspinManager.restart(appContext)
+            "$prefix/sendspin/enabled/set" -> {
+                val enable = msg.equals("ON", ignoreCase = true) || msg == "1" || msg.equals("true", ignoreCase = true)
+                prefs.edit().putBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, enable).apply()
+                SendspinManager.restart(appContext)
+                publishSendspinState(
+                    prefix,
+                    SendspinManager.isConnected,
+                    SendspinManager.currentClientState.name,
+                    SendspinManager.connectedServerName,
+                )
+            }
             "$prefix/media/set" -> MediaMonitor.updateFromExternalJson(msg, appContext)
             "$prefix/media/play_pause/set" -> MediaMonitor.playPause(appContext)
             "$prefix/media/next/set" -> MediaMonitor.next(appContext)
             "$prefix/media/prev/set" -> MediaMonitor.prev(appContext)
         }
     }
+
+    private fun publishSendspinState(prefix: String, connected: Boolean, stateName: String, serverName: String) {
+        val enabled = prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
+        val configuredHost = prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST) ?: ""
+        publishState("$prefix/sendspin/enabled/state", if (enabled) "ON" else "OFF")
+        publishState("$prefix/sendspin/connected/state", if (connected) "ON" else "OFF")
+        val attrs = JSONObject()
+            .put("connected", connected)
+            .put("enabled", enabled)
+            .put("state", stateName)
+            .put("server", serverName)
+            .put("configuredHost", configuredHost)
+        publishJson("$prefix/sendspin/attributes", attrs)
+    }
+
+    private fun encodeArtJpeg(bmp: android.graphics.Bitmap): ByteArray? = runCatching {
+        if (bmp.isRecycled) return null
+        val maxDim = 512
+        val w = bmp.width
+        val h = bmp.height
+        val scaled = if (w > maxDim || h > maxDim) {
+            val ratio = minOf(maxDim.toFloat() / w.coerceAtLeast(1), maxDim.toFloat() / h.coerceAtLeast(1))
+            android.graphics.Bitmap.createScaledBitmap(
+                bmp,
+                (w * ratio).toInt().coerceAtLeast(1),
+                (h * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bmp
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        if (scaled !== bmp) scaled.recycle()
+        out.toByteArray()
+    }.getOrNull()
 
     private fun publishMediaState(prefix: String, state: MediaMonitor.State) {
         val summary = if (state.isPlaying && state.title.isNotEmpty()) {
@@ -775,7 +855,25 @@ class MqttManager private constructor(context: Context) {
             .put("source", state.source)
             .put("deviceName", state.deviceName)
             .put("volume", state.volume)
+            .put("hasArtwork", state.isPlaying && state.art != null)
         publishJson("$prefix/now_playing/attributes", attrs)
+        val activeArt = if (state.isPlaying) state.art else null
+        if (activeArt != null) {
+            val hash = System.identityHashCode(activeArt)
+            if (hash != lastArtIdentityHash || lastArtStateWasEmpty) {
+                lastArtIdentityHash = hash
+                lastArtStateWasEmpty = false
+                executor.execute {
+                    encodeArtJpeg(activeArt)?.let { bytes ->
+                        runCatching { publishSync("$prefix/now_playing/art", bytes, retain = true) }
+                    }
+                }
+            }
+        } else if (!lastArtStateWasEmpty) {
+            lastArtIdentityHash = 0
+            lastArtStateWasEmpty = true
+            publish("$prefix/now_playing/art", ByteArray(0), retain = true)
+        }
         if (state.volume >= 0) {
             publishState("$prefix/volume/state", state.volume.toString())
         }
@@ -832,9 +930,11 @@ class MqttManager private constructor(context: Context) {
 
         // 7. Installed Version, Sendspin, & Now Playing
         publishState("$prefix/version/state", UpdateChecker.currentVersionName(appContext))
-        publishState(
-            "$prefix/sendspin/connected/state",
-            if (SendspinManager.isConnected) "ON" else "OFF"
+        publishSendspinState(
+            prefix,
+            SendspinManager.isConnected,
+            SendspinManager.currentClientState.name,
+            SendspinManager.connectedServerName,
         )
         publishMediaState(prefix, MediaMonitor.currentState)
     }

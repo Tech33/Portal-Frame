@@ -830,6 +830,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SendspinManager.ensureConnected(this)
         if (isScreenAsleep || ScreenControl.isAsleep) {
             wakeScreen()
         }

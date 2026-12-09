@@ -21,8 +21,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Native hardware CV presence detection via Aloha PresenceManager logcat -->
     <uses-permission android:name="android.permission.READ_LOGS" />
-    <!-- Wi-Fi Multicast Lock for AirPlay mDNS Bonjour discovery -->
+    <!-- Wi-Fi Multicast Lock and WifiLock for Sendspin mDNS & uninterrupted streaming -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Terminate background media apps on idle timeout to save memory and battery -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

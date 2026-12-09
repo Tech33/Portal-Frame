@@ -103,6 +103,7 @@ class ScreensaverGuardService : Service() {
                     Log.i(TAG, "guard periodic: reclaimed screensaver settings")
                 }
             }
+            SendspinManager.ensureConnected(ctx)
             handler.postDelayed(this, 60000)
         }
     }
@@ -121,6 +122,7 @@ class ScreensaverGuardService : Service() {
 
         // Always ensure local AlbumServer is listening for Kiosk / Home Assistant / QR requests
         AlbumServer.startServer(this)
+        SendspinManager.startIfEnabled(this)
 
         // Keep 24/7 Cloud Relay Poller active so albums & messages are never lost when app is closed
         handler.post(cloudPollRunnable)
@@ -170,6 +172,7 @@ class ScreensaverGuardService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         AlbumServer.startServer(this)
+        SendspinManager.ensureConnected(this)
         ScreenControl.enableAccessibility(this)
         ScreenControl.enableNotificationListener(this)
         val prefs = getSharedPreferences("portalframe", Context.MODE_PRIVATE)

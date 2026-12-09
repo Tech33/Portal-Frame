@@ -51,4 +51,43 @@ class MqttManagerTest {
         assertFalse(MediaMonitor.currentState.isPlaying)
         assertEquals("", MediaMonitor.currentState.title)
     }
+
+    @Test
+    fun sendspinStopClearsStaleNowPlayingAndNotifiesStateListeners() {
+        assertEquals("Disabled", SendspinManager.formatStatusSummary(false, com.sendspin.protocol.ClientState.STREAMING, "MA"))
+        assertEquals("Streaming • MA", SendspinManager.formatStatusSummary(true, com.sendspin.protocol.ClientState.STREAMING, "MA"))
+        assertEquals("Connected", SendspinManager.formatStatusSummary(true, com.sendspin.protocol.ClientState.CLOCK_SYNCING, ""))
+        assertEquals("Reconnecting…", SendspinManager.formatStatusSummary(true, com.sendspin.protocol.ClientState.ERROR, "MA"))
+
+        MediaMonitor.update(
+            isPlaying = true,
+            title = "Nocturne",
+            artist = "Chopin",
+            source = "Sendspin",
+            packageName = "com.portalhacks.frame",
+        )
+        assertTrue(MediaMonitor.currentState.isPlaying)
+
+        var notified = 0
+        val listener = object : SendspinManager.StateListener {
+            override fun onSendspinStateChanged(
+                connected: Boolean,
+                state: com.sendspin.protocol.ClientState,
+                serverName: String,
+            ) {
+                notified++
+                assertFalse(connected)
+            }
+        }
+        SendspinManager.addStateListener(listener)
+        try {
+            SendspinManager.stop()
+            assertTrue(notified >= 2)
+            assertFalse(MediaMonitor.currentState.isPlaying)
+            assertEquals("", MediaMonitor.currentState.title)
+        } finally {
+            SendspinManager.removeStateListener(listener)
+            MediaMonitor.clear()
+        }
+    }
 }
