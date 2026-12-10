@@ -210,5 +210,86 @@ class SonosPlaybackFilterTest {
                 isTransportPlaying = false
             )
         )
+        // Grouped slave x-rincon URIs must be ignored so coordinator holds active metadata
+        assertTrue(SonosMonitor.isTvOrAuxUri("x-rincon:RINCON_000E58D12345"))
+    }
+
+    @Test
+    fun testSonosHmsParsingAndSourceLabelsAndQueueableFavorites() {
+        assertEquals(205, SonosMonitor.parseHmsSeconds("0:03:25"))
+        assertEquals(3661, SonosMonitor.parseHmsSeconds("01:01:01"))
+        assertEquals(0, SonosMonitor.parseHmsSeconds("NOT_IMPLEMENTED"))
+        assertEquals(0, SonosMonitor.parseHmsSeconds(""))
+        assertEquals("00:03:25", SonosMonitor.formatHmsSeconds(205))
+
+        assertEquals("AirPlay → Sonos", SonosMonitor.detectSourceSubLabel("x-sonos-vli:RINCON_123:airplay,1"))
+        assertEquals("Spotify · Sonos", SonosMonitor.detectSourceSubLabel("x-sonos-spotify:spotify%3atrack%3a123"))
+        assertEquals("Apple Music · Sonos", SonosMonitor.detectSourceSubLabel("x-sonos-http:song%3a123.mp4?sid=204&flags=8224"))
+        assertEquals("Radio · Sonos", SonosMonitor.detectSourceSubLabel("x-sonosapi-stream:s123?sid=254"))
+
+        assertTrue(SonosMonitor.isQueueableFavoriteUri("x-rincon-cpcontainer:1006206cplaylist"))
+        assertTrue(SonosMonitor.isQueueableFavoriteUri("x-sonos-spotify:spotify%3atrack%3a123"))
+        assertFalse(SonosMonitor.isQueueableFavoriteUri("x-sonosapi-stream:s123?sid=254"))
+        assertFalse(SonosMonitor.isQueueableFavoriteUri("aac://stream.example.com/live"))
+    }
+
+    @Test
+    fun testSonosZoneGroupTopologyAndDidlBrowseParsing() {
+        val topologyXml = """
+            <ZoneGroupState>
+              <ZoneGroups>
+                <ZoneGroup Coordinator="RINCON_LIVING" ID="G1">
+                  <ZoneGroupMember UUID="RINCON_LIVING" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" />
+                  <ZoneGroupMember UUID="RINCON_SUB" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" />
+                  <ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Kitchen" />
+                </ZoneGroup>
+              </ZoneGroups>
+            </ZoneGroupState>
+        """.trimIndent()
+        val groups = SonosMonitor.parseZoneGroupStateXml(topologyXml)
+        assertEquals(1, groups.size)
+        assertEquals("RINCON_LIVING", groups[0].coordinatorUuid)
+        val visible = groups[0].members.filter { !it.invisible }
+        assertEquals(2, visible.size)
+        assertEquals("192.168.1.50", visible[0].ip)
+        assertEquals("Kitchen", visible[1].zoneName)
+        assertEquals("192.168.1.52", visible[1].ip)
+
+        val didl = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+              <item id="FV:2/1">
+                <dc:title>Chill Acoustic</dc:title>
+                <dc:creator>Apple Music</dc:creator>
+                <upnp:albumArtURI>/getaa?s=1&amp;u=abc</upnp:albumArtURI>
+                <res>x-rincon-cpcontainer:1006206cplaylist</res>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+        val items = SonosMonitor.parseDidlBrowseItems(didl, "192.168.1.50")
+        assertEquals(1, items.size)
+        assertEquals("Chill Acoustic", items[0].title)
+        assertEquals("Apple Music", items[0].subtitle)
+        assertEquals("x-rincon-cpcontainer:1006206cplaylist", items[0].uri)
+        assertEquals("http://192.168.1.50:1400/getaa?s=1&u=abc", items[0].artUrl)
+    }
+
+    @Test
+    fun testMediaMonitorHistoryRingBufferIsBoundedAndDeduplicated() {
+        MediaMonitor.clearHistoryAndThumbs()
+        for (i in 1..32) {
+            MediaMonitor.update(
+                isPlaying = true,
+                title = "Track $i",
+                artist = "Artist $i",
+                source = "Sonos"
+            )
+        }
+        // Duplicate update for latest track must deduplicate cleanly without growing list
+        MediaMonitor.update(isPlaying = true, title = "Track 32", artist = "Artist 32", source = "Sonos")
+        val hist = MediaMonitor.getRecentTracks()
+        assertEquals(25, hist.size)
+        assertEquals("Track 32", hist[0].title)
+        assertEquals("Track 8", hist.last().title)
+        MediaMonitor.clearHistoryAndThumbs()
     }
 }

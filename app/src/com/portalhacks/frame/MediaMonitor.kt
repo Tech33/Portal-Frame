@@ -8,9 +8,13 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.LruCache
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -26,6 +30,10 @@ import java.util.concurrent.Executors
 object MediaMonitor {
 
     private const val TAG = "MediaMonitor"
+    private const val MAX_RECENT_TRACKS = 25
+    private const val MAX_THUMB_CACHE = 24
+    private const val THUMB_SIZE_PX = 80
+    private const val MAX_COVER_DIM_PX = 512
 
     data class State(
         val isPlaying: Boolean = false,
@@ -37,7 +45,30 @@ object MediaMonitor {
         val packageName: String = "",
         val deviceName: String = "",
         val volume: Int = -1, // 0 - 100, -1 if unknown
-        val timestamp: Long = System.currentTimeMillis()
+        val timestamp: Long = System.currentTimeMillis(),
+        val elapsedSec: Int = 0,
+        val durationSec: Int = 0,
+        val subLabel: String = "",
+        val groupLabel: String = "",
+        val shuffleEnabled: Boolean = false,
+        val repeatEnabled: Boolean = false,
+        val sleepTimerSec: Int = 0,
+        val canSeek: Boolean = false,
+        val trackUri: String = ""
+    )
+
+    data class RecentTrack(
+        val key: String,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val source: String,
+        val subLabel: String,
+        val durationSec: Int,
+        val thumbKey: String,
+        val sonosUri: String = "",
+        val sonosMeta: String = "",
+        val timestampMs: Long = System.currentTimeMillis()
     )
 
     interface Listener {
@@ -52,6 +83,12 @@ object MediaMonitor {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "media-art-fetch").apply { isDaemon = true }
+    }
+    private val historyLock = Any()
+    private val recentTracks = ArrayDeque<RecentTrack>(MAX_RECENT_TRACKS + 1)
+    private val thumbCache = object : LruCache<String, Bitmap>(MAX_THUMB_CACHE) {
+        // Let GC release displaced small thumbnails naturally without pulling bitmaps out under active ImageViews
+        override fun entryRemoved(evicted: Boolean, key: String?, oldValue: Bitmap?, newValue: Bitmap?) {}
     }
     @Volatile
     private var lastExternalArtUrl: String = ""
@@ -94,7 +131,17 @@ object MediaMonitor {
         source: String = "",
         packageName: String = "",
         deviceName: String = "",
-        volume: Int = -1
+        volume: Int = -1,
+        elapsedSec: Int = -1,
+        durationSec: Int = -1,
+        subLabel: String = "",
+        groupLabel: String = "",
+        shuffleEnabled: Boolean? = null,
+        repeatEnabled: Boolean? = null,
+        sleepTimerSec: Int = -1,
+        canSeek: Boolean? = null,
+        trackUri: String = "",
+        sonosMeta: String = ""
     ) {
         val isSonos = source.contains("Sonos", ignoreCase = true)
         val cleanTitle = title.trim()
@@ -122,19 +169,44 @@ object MediaMonitor {
         val effectiveDevice = deviceName.ifEmpty {
             if (isSonos) "Sonos Speaker" else "Portal Living Room"
         }
+        val effectiveElapsed = if (elapsedSec >= 0) {
+            elapsedSec
+        } else if (!isSonos && safeTitle.isNotEmpty()) {
+            val posMs = getPlaybackPosition()
+            if (posMs > 0L) (posMs / 1000L).toInt() else 0
+        } else 0
+        val effectiveDuration = if (durationSec >= 0) {
+            durationSec
+        } else if (!isSonos && safeTitle.isNotEmpty()) {
+            val durMs = getDuration()
+            if (durMs > 0L) (durMs / 1000L).toInt() else 0
+        } else 0
+        val effectiveArt = art ?: if (safeTitle.isNotEmpty() && safeTitle == currentState.title) currentState.art else null
         val newState = State(
             isPlaying = effectiveIsPlaying,
             title = safeTitle,
             artist = safeArtist,
             album = album.trim(),
-            art = art ?: if (safeTitle.isNotEmpty() && safeTitle == currentState.title) currentState.art else null,
+            art = effectiveArt,
             source = source,
             packageName = packageName,
             deviceName = effectiveDevice,
             volume = if (volume >= 0) volume else currentState.volume,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            elapsedSec = effectiveElapsed,
+            durationSec = effectiveDuration.coerceAtLeast(0),
+            subLabel = subLabel.trim(),
+            groupLabel = groupLabel.trim(),
+            shuffleEnabled = shuffleEnabled ?: if (isSonos) false else currentState.shuffleEnabled,
+            repeatEnabled = repeatEnabled ?: if (isSonos) false else currentState.repeatEnabled,
+            sleepTimerSec = if (sleepTimerSec >= 0) sleepTimerSec else 0,
+            canSeek = canSeek ?: (effectiveDuration > 0 && (isSonos || activeController != null)),
+            trackUri = trackUri.ifEmpty { if (safeTitle == currentState.title) currentState.trackUri else "" }
         )
         currentState = newState
+        if (effectiveIsPlaying && safeTitle.isNotEmpty() && !isDummySonos) {
+            recordHistory(newState, sonosMeta)
+        }
         notifyListeners()
     }
 
@@ -241,26 +313,162 @@ object MediaMonitor {
 
     private fun fetchExternalAlbumArt(artUrl: String, expectedTitle: String) {
         artExecutor.execute {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(artUrl).openConnection() as HttpURLConnection).apply {
+                conn = (URL(artUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 8000
                     instanceFollowRedirects = true
                 }
                 if (conn.responseCode in 200..299) {
                     val bmp = conn.inputStream.use { stream ->
-                        BitmapFactory.decodeStream(stream)
+                        decodeDownsampledBitmap(stream, MAX_COVER_DIM_PX)
                     }
                     if (bmp != null && currentState.title == expectedTitle) {
                         currentState = currentState.copy(art = bmp)
+                        cacheThumbFromBitmap("${currentState.title}|${currentState.artist}".lowercase(), bmp)
                         notifyListeners()
                     }
                 }
-                conn.disconnect()
             } catch (e: Exception) {
                 Log.d(TAG, "Failed fetching external album art ($artUrl): ${e.message}")
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
             }
         }
+    }
+
+    internal fun decodeDownsampledBitmap(stream: InputStream, maxDimPx: Int = MAX_COVER_DIM_PX): Bitmap? {
+        return try {
+            val out = ByteArrayOutputStream(16_384)
+            val buf = ByteArray(8192)
+            var read: Int
+            var total = 0
+            val maxBytes = 6 * 1024 * 1024
+            while (stream.read(buf).also { read = it } != -1) {
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return null
+            var sample = 1
+            val target = maxDimPx.coerceAtLeast(32)
+            while ((w / sample) > target * 2 || (h / sample) > target * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cacheThumbFromBitmap(key: String, bmp: Bitmap?) {
+        if (bmp == null || bmp.isRecycled || key.isBlank()) return
+        try {
+            if (thumbCache.get(key) != null) return
+            val w = bmp.width
+            val h = bmp.height
+            if (w <= 0 || h <= 0) return
+            val scale = (THUMB_SIZE_PX.toFloat() / maxOf(w, h)).coerceAtMost(1f)
+            val tw = (w * scale).toInt().coerceAtLeast(16)
+            val th = (h * scale).toInt().coerceAtLeast(16)
+            val small = if (w <= THUMB_SIZE_PX && h <= THUMB_SIZE_PX) bmp else Bitmap.createScaledBitmap(bmp, tw, th, true)
+            thumbCache.put(key, small)
+        } catch (_: Exception) {}
+    }
+
+    internal fun recordHistory(state: State, sonosMeta: String = "") {
+        val cleanTitle = state.title.trim()
+        if (cleanTitle.isEmpty()) return
+        val key = "${cleanTitle.lowercase()}|${state.artist.trim().lowercase()}"
+        cacheThumbFromBitmap(key, state.art)
+        val entry = RecentTrack(
+            key = key,
+            title = cleanTitle,
+            artist = state.artist.trim(),
+            album = state.album.trim(),
+            source = state.source,
+            subLabel = state.subLabel.ifEmpty { state.source },
+            durationSec = state.durationSec,
+            thumbKey = key,
+            sonosUri = state.trackUri,
+            sonosMeta = sonosMeta,
+            timestampMs = System.currentTimeMillis()
+        )
+        synchronized(historyLock) {
+            val existing = recentTracks.firstOrNull { it.key == key }
+            if (existing != null) {
+                recentTracks.remove(existing)
+            }
+            recentTracks.addFirst(entry)
+            while (recentTracks.size > MAX_RECENT_TRACKS) {
+                recentTracks.removeLast()
+            }
+        }
+    }
+
+    fun getRecentTracks(): List<RecentTrack> = synchronized(historyLock) {
+        recentTracks.toList()
+    }
+
+    fun getCachedThumb(thumbKey: String): Bitmap? = if (thumbKey.isBlank()) null else thumbCache.get(thumbKey)
+
+    fun loadThumbAsync(cacheKey: String, urlStr: String?, onLoaded: (Bitmap?) -> Unit) {
+        if (cacheKey.isBlank()) {
+            onLoaded(null)
+            return
+        }
+        thumbCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) {
+                onLoaded(cached)
+                return
+            }
+        }
+        if (urlStr.isNullOrBlank()) {
+            onLoaded(null)
+            return
+        }
+        artExecutor.execute {
+            var conn: HttpURLConnection? = null
+            var loaded: Bitmap? = null
+            try {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 2500
+                    readTimeout = 3500
+                    instanceFollowRedirects = true
+                }
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.use { stream ->
+                        val bmp = decodeDownsampledBitmap(stream, THUMB_SIZE_PX)
+                        if (bmp != null) {
+                            cacheThumbFromBitmap(cacheKey, bmp)
+                            loaded = thumbCache.get(cacheKey) ?: bmp
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+            mainHandler.post { onLoaded(loaded) }
+        }
+    }
+
+    fun clearHistoryAndThumbs() {
+        synchronized(historyLock) {
+            recentTracks.clear()
+        }
+        thumbCache.evictAll()
     }
 
     fun clear() {
@@ -484,10 +692,35 @@ object MediaMonitor {
     }
 
     fun seekTo(posMs: Long) {
+        val sec = (posMs / 1000L).toInt().coerceAtLeast(0)
+        if (currentState.source.contains("Sonos", ignoreCase = true)) {
+            sonosActionCallback?.invoke("seek", sec)
+            currentState = currentState.copy(elapsedSec = sec)
+            notifyListeners()
+            return
+        }
         try {
             activeController?.transportControls?.seekTo(posMs)
         } catch (e: Exception) {
             Log.w(TAG, "Failed seeking to $posMs ms", e)
+        }
+    }
+
+    fun toggleShuffle() {
+        if (currentState.source.contains("Sonos", ignoreCase = true)) {
+            sonosActionCallback?.invoke("toggle_shuffle", null)
+        }
+    }
+
+    fun toggleRepeat() {
+        if (currentState.source.contains("Sonos", ignoreCase = true)) {
+            sonosActionCallback?.invoke("toggle_repeat", null)
+        }
+    }
+
+    fun cycleSleepTimer() {
+        if (currentState.source.contains("Sonos", ignoreCase = true)) {
+            sonosActionCallback?.invoke("cycle_sleep", null)
         }
     }
 

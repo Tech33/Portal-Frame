@@ -434,6 +434,34 @@ class ImageLoader(context: Context) {
         }
 
         /**
+         * Creates a soft, full-bleed blurred backdrop bitmap from album artwork or photos
+         * for atmospheric media stages without needing API 31+ RenderEffect.
+         */
+        fun createBlurredBackdrop(
+            src: Bitmap?,
+            targetW: Int = 96,
+            targetH: Int = 54,
+            blurRadius: Int = 6,
+            passes: Int = 3,
+        ): Bitmap? {
+            if (src == null || src.isRecycled || targetW <= 0 || targetH <= 0) return null
+            return try {
+                val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                Canvas(out).drawBitmap(
+                    src,
+                    centerCropRect(src.width, src.height, targetW, targetH),
+                    Rect(0, 0, targetW, targetH),
+                    paint,
+                )
+                boxBlur(out, blurRadius.coerceIn(1, 16), passes.coerceIn(1, 5))
+                out
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
          * Compose [src] into a screen-sized frame. [zoomFill] = center-crop to fill (zoom in,
          * cropping the overflow); otherwise the whole photo fit-centred over a blurred fill.
          */

@@ -142,23 +142,57 @@ class SlideshowController(
     private lateinit var stageVolumeSeekBar: SeekBar
     private lateinit var stageVolumePctText: TextView
 
-    // Full-screen HOMEii Flow-style Now Playing Stage
+    // Full-screen Sonos / HOMEii Flow-style Now Playing Stage
     private lateinit var fullStageRoot: FrameLayout
+    private lateinit var fullStageBackdropImageView: ImageView
     private lateinit var fullStagePrimaryGlow: View
     private lateinit var fullStageSecondaryGlow: View
+    private lateinit var fullStagePrevPeekArtView: ImageView
+    private lateinit var fullStageNextPeekArtView: ImageView
     private lateinit var fullStageArtImageView: ImageView
     private lateinit var fullStageVisualizer: AudioVisualizerView
+    private lateinit var fullStageSourcePill: LinearLayout
     private lateinit var fullStageSourceDot: View
     private lateinit var fullStageSourceText: TextView
+    private lateinit var fullStageQualityPill: TextView
+    private lateinit var fullStageSleepPill: TextView
     private lateinit var fullStageTitleView: TextView
     private lateinit var fullStageArtistView: TextView
-    private lateinit var fullStageAlbumView: TextView
-    private lateinit var fullStagePlayBtn: ImageView
+    private lateinit var fullStageSpeakersBtn: TextView
+    private lateinit var fullStageQueueBtn: TextView
+    private lateinit var fullStageRecentBtn: TextView
+    private lateinit var fullStageFavoritesBtn: TextView
     private lateinit var fullStageOpenAppBtn: TextView
+    private lateinit var fullStageScrubberRow: LinearLayout
+    private lateinit var fullStageElapsedText: TextView
+    private lateinit var fullStageSeekBar: SeekBar
+    private lateinit var fullStageDurationText: TextView
+    private lateinit var fullStageShuffleBtn: TextView
+    private lateinit var fullStagePlayBtn: ImageView
+    private lateinit var fullStageRepeatBtn: TextView
     private lateinit var fullStageMuteBtn: ImageView
     private lateinit var fullStageVolumeSeekBar: SeekBar
     private lateinit var fullStageVolumePctText: TextView
-    private lateinit var fullStageClockText: TextView
+    private lateinit var fullStageClockTimeView: TextView
+    private lateinit var fullStageClockDateView: TextView
+    private lateinit var fullStageDeviceMetaView: TextView
+    private lateinit var fullStageDrawerScrim: View
+    private lateinit var fullStageLeftSheet: LinearLayout
+    private lateinit var fullStageSpeakerList: LinearLayout
+    private lateinit var fullStageRightSheet: LinearLayout
+    private lateinit var fullStageRightTitle: TextView
+    private lateinit var fullStageRightTabRecent: TextView
+    private lateinit var fullStageRightTabQueue: TextView
+    private lateinit var fullStageRightTabFav: TextView
+    private lateinit var fullStageRightList: LinearLayout
+    private lateinit var fullStageEdgeHandle: TextView
+    private var fullStageBackdropSourceArt: Bitmap? = null
+    private var currentFullStageBlurredBitmap: Bitmap? = null
+    private var fullStageRightTab: String = "recent"
+    private var fullStageDisplayedElapsedSec: Int = 0
+    private var fullStageCurrentDurationSec: Int = 0
+    private var isDraggingSeekBar: Boolean = false
+    private var lastUserSeekMs: Long = 0L
 
     private lateinit var pillExpandBtn: ImageView
 
@@ -191,6 +225,16 @@ class SlideshowController(
     private lateinit var musicShortcutsContainer: LinearLayout
     private lateinit var actionMenuExit: TextView
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
+    private val stageProgressTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!mediaStageOpen || !mediaStageFullScreen || lastMediaState?.isPlaying != true) return
+            if (!isDraggingSeekBar && fullStageCurrentDurationSec > 0 && fullStageDisplayedElapsedSec < fullStageCurrentDurationSec) {
+                fullStageDisplayedElapsedSec++
+                syncStageScrubberUi()
+            }
+            handler.postDelayed(this, 1000L)
+        }
+    }
     private val autoResumeRunnable: Runnable = object : Runnable {
         override fun run() {
             if (isOverlayPauseActive()) {
@@ -1687,7 +1731,7 @@ class SlideshowController(
         val muteSpecs = buildList {
             if (::volumeDrawerMuteBtn.isInitialized) add(volumeDrawerMuteBtn to 14f)
             if (::stageMuteBtn.isInitialized) add(stageMuteBtn to 17f)
-            if (::fullStageMuteBtn.isInitialized) add(fullStageMuteBtn to 19f)
+            if (::fullStageMuteBtn.isInitialized) add(fullStageMuteBtn to 23f)
         }
         muteSpecs.forEach { (btn, radDp) ->
             btn.setImageResource(iconRes)
@@ -2073,18 +2117,37 @@ class SlideshowController(
     private fun createStageActionPill(
         labelText: String,
         accent: Boolean,
+        lightSurface: Boolean = false,
+        large: Boolean = false,
         onClickAction: () -> Unit,
     ): TextView = TextView(context).apply {
         text = labelText
-        setTextColor(if (accent) 0xFFFFD0BA.toInt() else 0xE6FFFFFF.toInt())
-        typeface = Ui.bold(context)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        setPadding(Ui.dp(context, 13f), Ui.dp(context, 6f), Ui.dp(context, 13f), Ui.dp(context, 6f))
-        val fill = if (accent) 0x3BFF6B35 else 0x22FFFFFF
-        val stroke = if (accent) 0x88FF6B35.toInt() else 0x2BFFFFFF
-        background = Ui.roundRect(fill, Ui.dp(context, 16f)).apply {
-            setStroke(Ui.dp(context, 1f), stroke)
+        val textColor = when {
+            lightSurface -> 0xFF14161A.toInt()
+            accent -> 0xFFFFD8C4.toInt()
+            else -> 0xF2FFFFFF.toInt()
         }
+        setTextColor(textColor)
+        typeface = Ui.bold(context)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 15.5f else 12.5f)
+        val padH = Ui.dp(context, if (large) 20f else 13f)
+        val padV = Ui.dp(context, if (large) 10f else 6f)
+        setPadding(padH, padV, padH, padV)
+        val fill = when {
+            lightSurface -> 0xEBFFFFFF.toInt()
+            accent -> 0x42FF6B35
+            else -> 0x2EFFFFFF
+        }
+        val stroke = when {
+            lightSurface -> 0xFFFFFFFF.toInt()
+            accent -> 0x99FF6B35.toInt()
+            else -> 0x42FFFFFF
+        }
+        val radius = Ui.dp(context, if (large) 22f else 16f)
+        background = Ui.roundRect(fill, radius).apply {
+            setStroke(Ui.dp(context, 1.1f), stroke)
+        }
+        elevation = Ui.dp(context, if (lightSurface) 6f else 2f).toFloat()
         isClickable = true
         isFocusable = true
         setOnClickListener { onClickAction() }
@@ -2098,19 +2161,21 @@ class SlideshowController(
         onClickAction: () -> Unit,
     ): ImageView = ImageView(context).apply {
         setImageResource(iconRes)
-        setColorFilter(if (primaryWhite) Color.BLACK else Color.WHITE)
+        setColorFilter(if (primaryWhite) 0xFF14161A.toInt() else Color.WHITE)
         val s = Ui.dp(context, sizeDp)
         layoutParams = LinearLayout.LayoutParams(s, s)
         val p = Ui.dp(context, padDp)
         setPadding(p, p, p, p)
         background = if (primaryWhite) {
-            Ui.roundRect(Color.WHITE, Ui.dp(context, sizeDp / 2f))
+            Ui.roundRect(0xF5FFFFFF.toInt(), Ui.dp(context, sizeDp / 2f)).apply {
+                setStroke(Ui.dp(context, 1f), 0xFFFFFFFF.toInt())
+            }
         } else {
-            Ui.roundRect(0x22FFFFFF, Ui.dp(context, sizeDp / 2f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x26FFFFFF)
+            Ui.roundRect(0x2EFFFFFF, Ui.dp(context, sizeDp / 2f)).apply {
+                setStroke(Ui.dp(context, 1.1f), 0x40FFFFFF)
             }
         }
-        if (primaryWhite) elevation = Ui.dp(context, 8f).toFloat()
+        elevation = Ui.dp(context, if (primaryWhite) 14f else 4f).toFloat()
         clipToOutline = true
         isClickable = true
         isFocusable = true
@@ -2123,36 +2188,58 @@ class SlideshowController(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(0xF5090B10.toInt())
+            setBackgroundColor(0xFF141214.toInt())
             visibility = View.GONE
             isClickable = true
             isFocusable = true
         }
 
+        fullStageBackdropImageView = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0.92f
+        }
+        fullStageRoot.addView(fullStageBackdropImageView)
+
+        val scrimOverlay = View(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x660B0C10, 0x3D121014, 0x8C08090C.toInt())
+            )
+        }
+        fullStageRoot.addView(scrimOverlay)
+
         fullStagePrimaryGlow = View(context).apply {
-            val w = Ui.dp(context, 700f)
-            val h = Ui.dp(context, 520f)
+            val w = Ui.dp(context, 760f)
+            val h = Ui.dp(context, 560f)
             layoutParams = FrameLayout.LayoutParams(w, h, Gravity.START or Gravity.CENTER_VERTICAL).apply {
                 leftMargin = -Ui.dp(context, 60f)
             }
-            alpha = 0.65f
+            alpha = 0.55f
         }
         fullStageSecondaryGlow = View(context).apply {
-            val w = Ui.dp(context, 580f)
-            val h = Ui.dp(context, 480f)
+            val w = Ui.dp(context, 620f)
+            val h = Ui.dp(context, 520f)
             layoutParams = FrameLayout.LayoutParams(w, h, Gravity.END or Gravity.TOP).apply {
                 rightMargin = -Ui.dp(context, 80f)
                 topMargin = -Ui.dp(context, 60f)
             }
-            alpha = 0.45f
+            alpha = 0.40f
         }
         fullStageRoot.addView(fullStagePrimaryGlow)
         fullStageRoot.addView(fullStageSecondaryGlow)
 
         val contentCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val padH = Ui.dp(context, 36f)
-            val padV = Ui.dp(context, 28f)
+            val padH = Ui.dp(context, 38f)
+            val padV = Ui.dp(context, 26f)
             setPadding(padH, padV, padH, padV)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2160,7 +2247,7 @@ class SlideshowController(
             )
         }
 
-        // Top Bar: Source pill + Paused badge + Pop-Up / Back to Photos buttons
+        // Top Bar: Room/Group Pill + Quality + Paused + Sleep Timer + Pop-Up + Back to Photos
         val topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2169,38 +2256,68 @@ class SlideshowController(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val sourcePill = LinearLayout(context).apply {
+        fullStageSourcePill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(context, 12f), Ui.dp(context, 6f), Ui.dp(context, 14f), Ui.dp(context, 6f))
-            background = Ui.roundRect(0x22FFFFFF, Ui.dp(context, 16f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x2BFFFFFF)
+            setPadding(Ui.dp(context, 15f), Ui.dp(context, 9f), Ui.dp(context, 17f), Ui.dp(context, 9f))
+            background = Ui.roundRect(0x2EFFFFFF, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1.1f), 0x42FFFFFF)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (SonosMonitor.hasDiscoveredSpeakers()) {
+                    openLeftSpeakersSheet()
+                }
             }
         }
         fullStageSourceDot = View(context).apply {
-            val ds = Ui.dp(context, 9f)
+            val ds = Ui.dp(context, 10f)
             layoutParams = LinearLayout.LayoutParams(ds, ds).apply {
                 marginEnd = Ui.dp(context, 8f)
                 rightMargin = Ui.dp(context, 8f)
             }
-            background = Ui.roundRect(lastAccentColor, Ui.dp(context, 4.5f))
+            background = Ui.roundRect(lastAccentColor, Ui.dp(context, 5f))
         }
         fullStageSourceText = TextView(context).apply {
             setTextColor(Color.WHITE)
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             text = "Now Playing"
         }
-        sourcePill.addView(fullStageSourceDot)
-        sourcePill.addView(fullStageSourceText)
+        fullStageSourcePill.addView(fullStageSourceDot)
+        fullStageSourcePill.addView(fullStageSourceText)
+
+        fullStageQualityPill = TextView(context).apply {
+            text = "Sonos"
+            setTextColor(0xEBFFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(Ui.dp(context, 14f), Ui.dp(context, 9f), Ui.dp(context, 14f), Ui.dp(context, 9f))
+            background = Ui.roundRect(0x1EFFFFFF, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x26FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = Ui.dp(context, 10f)
+                leftMargin = Ui.dp(context, 10f)
+            }
+            visibility = View.GONE
+        }
 
         val pausedBadge = TextView(context).apply {
-            text = "⏸ Slideshow paused"
-            setTextColor(0xB3FFFFFF.toInt())
+            text = "⏸ Paused"
+            setTextColor(0xE8FFFFFF.toInt())
             typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(Ui.dp(context, 12f), Ui.dp(context, 6f), Ui.dp(context, 12f), Ui.dp(context, 6f))
-            background = Ui.roundRect(0x14FFFFFF, Ui.dp(context, 16f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(Ui.dp(context, 14f), Ui.dp(context, 9f), Ui.dp(context, 14f), Ui.dp(context, 9f))
+            background = Ui.roundRect(0x1EFFFFFF, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x26FFFFFF)
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2210,7 +2327,19 @@ class SlideshowController(
             }
         }
         val topSpacer = View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
-        val toPopupBtn = createStageActionPill("❐ Pop-Up", accent = false) {
+        fullStageSleepPill = createStageActionPill("⏱ Off", accent = false, large = true) {
+            MediaMonitor.cycleSleepTimer()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = Ui.dp(context, 10f)
+                rightMargin = Ui.dp(context, 10f)
+            }
+            visibility = View.GONE
+        }
+        val toPopupBtn = createStageActionPill("❐ Pop-Up", accent = false, large = true) {
             switchMediaStageMode(fullScreen = false)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2221,16 +2350,18 @@ class SlideshowController(
                 rightMargin = Ui.dp(context, 10f)
             }
         }
-        val backToPhotosBtn = createStageActionPill("✕ Back to Photos", accent = false) {
+        val backToPhotosBtn = createStageActionPill("✕ Photos", accent = false, lightSurface = true, large = true) {
             dismissMediaStage()
         }
-        topBar.addView(sourcePill)
+        topBar.addView(fullStageSourcePill)
+        topBar.addView(fullStageQualityPill)
         topBar.addView(pausedBadge)
         topBar.addView(topSpacer)
+        topBar.addView(fullStageSleepPill)
         topBar.addView(toPopupBtn)
         topBar.addView(backToPhotosBtn)
 
-        // Hero Center Stage: Artwork + Metadata & Controls
+        // Hero Center Stage: Side-Peek Art Stack + Metadata/Quick Actions + Scrubber + Transport + Volume
         val heroWrapper = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2238,11 +2369,11 @@ class SlideshowController(
                 1f
             )
         }
-        val heroRow = LinearLayout(context).apply {
-            orientation = if (screenPortrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val centerStageCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             val maxW = min(
-                (reqW * 0.90f).toInt().coerceAtLeast(Ui.dp(context, 360f)),
+                (reqW * 0.88f).toInt().coerceAtLeast(Ui.dp(context, 360f)),
                 Ui.dp(context, 920f)
             )
             layoutParams = FrameLayout.LayoutParams(
@@ -2251,22 +2382,77 @@ class SlideshowController(
                 Gravity.CENTER
             )
         }
+        val heroRow = LinearLayout(context).apply {
+            orientation = if (screenPortrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
 
-        val heroArtSize = Ui.dp(context, if (screenPortrait) 200f else 260f)
-        val fullArtContainer = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(heroArtSize, heroArtSize).apply {
+        val heroArtSize = Ui.dp(context, if (screenPortrait) 200f else 264f)
+        val peekSize = Ui.dp(context, if (screenPortrait) 128f else 172f)
+        val stackWidth = heroArtSize + Ui.dp(context, 48f)
+        val fullArtStack = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(stackWidth, heroArtSize).apply {
                 if (screenPortrait) {
                     gravity = Gravity.CENTER_HORIZONTAL
-                    bottomMargin = Ui.dp(context, 20f)
+                    bottomMargin = Ui.dp(context, 16f)
                 } else {
-                    marginEnd = Ui.dp(context, 40f)
-                    rightMargin = Ui.dp(context, 40f)
+                    marginEnd = Ui.dp(context, 34f)
+                    rightMargin = Ui.dp(context, 34f)
                 }
             }
-            background = Ui.roundRect(0x22FFFFFF, Ui.dp(context, 26f))
-            clipToOutline = true
-            elevation = Ui.dp(context, 18f).toFloat()
         }
+        fullStagePrevPeekArtView = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(peekSize, peekSize, Gravity.START or Gravity.CENTER_VERTICAL)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.roundRect(0x18FFFFFF, Ui.dp(context, 18f))
+            clipToOutline = true
+            alpha = 0.42f
+            visibility = View.GONE
+        }
+        fullStageNextPeekArtView = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(peekSize, peekSize, Gravity.END or Gravity.CENTER_VERTICAL)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.roundRect(0x18FFFFFF, Ui.dp(context, 18f))
+            clipToOutline = true
+            alpha = 0.42f
+            visibility = View.GONE
+        }
+
+        val fullArtContainer = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(heroArtSize, heroArtSize, Gravity.CENTER)
+            background = Ui.roundRect(0x28FFFFFF, Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x3DFFFFFF)
+            }
+            clipToOutline = true
+            elevation = Ui.dp(context, 24f).toFloat()
+        }
+        val artSwipeDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > Ui.dp(context, 36f)) {
+                    if (dx < 0) MediaMonitor.next(context) else MediaMonitor.prev(context)
+                    return true
+                }
+                if (dy > Ui.dp(context, 56f) && Math.abs(dy) > Math.abs(dx)) {
+                    dismissMediaStage()
+                    return true
+                }
+                return false
+            }
+        })
+        fullArtContainer.setOnTouchListener { _, ev ->
+            artSwipeDetector.onTouchEvent(ev)
+            true
+        }
+
         fullStageArtImageView = ImageView(context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2281,7 +2467,7 @@ class SlideshowController(
             val pH = Ui.dp(context, 10f)
             val pV = Ui.dp(context, 6f)
             setPadding(pH, pV, pH, pV)
-            background = Ui.roundRect(0x99000000.toInt(), Ui.dp(context, 14f))
+            background = Ui.roundRect(0xA6000000.toInt(), Ui.dp(context, 14f))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -2297,8 +2483,13 @@ class SlideshowController(
         fullArtContainer.addView(fullStageArtImageView)
         fullArtContainer.addView(fullEqPill)
 
+        fullArtStack.addView(fullStagePrevPeekArtView)
+        fullArtStack.addView(fullStageNextPeekArtView)
+        fullArtStack.addView(fullArtContainer)
+
         val metaCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            if (screenPortrait) gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 if (screenPortrait) LinearLayout.LayoutParams.MATCH_PARENT else 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -2308,122 +2499,853 @@ class SlideshowController(
         fullStageTitleView = TextView(context).apply {
             setTextColor(Color.WHITE)
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (screenPortrait) 24f else 30f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (screenPortrait) 25f else 33f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(10f, 0f, 2f, 0x66000000)
+            if (screenPortrait) gravity = Gravity.CENTER_HORIZONTAL
             text = "Now Playing"
         }
         fullStageArtistView = TextView(context).apply {
-            setTextColor(0xE0FFFFFF.toInt())
+            setTextColor(0xEBFFFFFF.toInt())
             typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(6f, 0f, 1f, 0x55000000)
+            if (screenPortrait) gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = Ui.dp(context, 6f)
             }
-            text = "Music Assistant"
+            text = "Sonos"
         }
-        fullStageAlbumView = TextView(context).apply {
-            setTextColor(0x8CFFFFFF.toInt())
-            typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+
+        val heroAppRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (screenPortrait) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = Ui.dp(context, 3f)
-                bottomMargin = Ui.dp(context, 24f)
+                topMargin = Ui.dp(context, 16f)
             }
         }
+        fullStageSpeakersBtn = createStageCircleQuickBtn("🔊", "Speakers") { openLeftSpeakersSheet() }
+        fullStageQueueBtn = createStageCircleQuickBtn("☰", "Queue") { openRightSheet("queue") }
+        fullStageRecentBtn = createStageCircleQuickBtn("🕘", "Recent") { openRightSheet("recent") }
+        fullStageFavoritesBtn = createStageCircleQuickBtn("★", "Favorites") { openRightSheet("favorites") }
+        fullStageOpenAppBtn = createStageActionPill("Open Sonos ↗", accent = false, lightSurface = true, large = true) {
+            launchExternalPlayerForSource()
+        }
+        heroAppRow.addView(fullStageSpeakersBtn)
+        heroAppRow.addView(fullStageQueueBtn)
+        heroAppRow.addView(fullStageRecentBtn)
+        heroAppRow.addView(fullStageFavoritesBtn)
+        heroAppRow.addView(fullStageOpenAppBtn)
 
-        val fullTransport = LinearLayout(context).apply {
+        metaCol.addView(fullStageTitleView)
+        metaCol.addView(fullStageArtistView)
+        metaCol.addView(heroAppRow)
+
+        heroRow.addView(fullArtStack)
+        heroRow.addView(metaCol)
+
+        // Live Progress Scrubber (RelTime / TrackDuration)
+        val scrubberMaxW = min(
+            (reqW * 0.72f).toInt().coerceAtLeast(Ui.dp(context, 320f)),
+            Ui.dp(context, 640f)
+        )
+        fullStageScrubberRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
+                scrubberMaxW,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(context, if (screenPortrait) 16f else 22f)
+                bottomMargin = Ui.dp(context, 10f)
+            }
+            visibility = View.GONE
+        }
+        fullStageElapsedText = TextView(context).apply {
+            setTextColor(0xD9FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 44f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            text = "0:00"
+        }
+        fullStageSeekBar = SeekBar(context).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            progressTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(0x47FFFFFF)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        fullStageDisplayedElapsedSec = progress.coerceAtLeast(0)
+                        fullStageElapsedText.text = formatMmSs(fullStageDisplayedElapsedSec)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) { isDraggingSeekBar = true }
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    isDraggingSeekBar = false
+                    lastUserSeekMs = SystemClock.uptimeMillis()
+                    val sec = (sb?.progress ?: 0).coerceAtLeast(0)
+                    fullStageDisplayedElapsedSec = sec
+                    MediaMonitor.seekTo(sec * 1000L)
+                }
+            })
+        }
+        fullStageDurationText = TextView(context).apply {
+            setTextColor(0xD9FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 44f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            text = "0:00"
+        }
+        fullStageScrubberRow.addView(fullStageElapsedText)
+        fullStageScrubberRow.addView(fullStageSeekBar)
+        fullStageScrubberRow.addView(fullStageDurationText)
+
+        // Centered Transport Controls (Shuffle · Prev · 74dp Play · Next · Repeat)
+        val fullTransport = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = Ui.dp(context, 22f)
+                topMargin = Ui.dp(context, 8f)
+                bottomMargin = Ui.dp(context, 16f)
             }
         }
-        val gap14 = Ui.dp(context, 14f)
-        val prevBtn = createStageTransportButton(R.drawable.ic_skip_previous, 50f, 12f) {
+        val gap16 = Ui.dp(context, 16f)
+        fullStageShuffleBtn = createStageMiniToggleBtn("🔀") { MediaMonitor.toggleShuffle() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap16
+        }
+        val prevBtn = createStageTransportButton(R.drawable.ic_skip_previous, 52f, 13f) {
             MediaMonitor.prev(context)
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap14
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap16
         }
-        fullStagePlayBtn = createStageTransportButton(R.drawable.ic_play, 64f, 16f, primaryWhite = true) {
+        fullStagePlayBtn = createStageTransportButton(R.drawable.ic_play, 74f, 19f, primaryWhite = true) {
             MediaMonitor.playPause(context)
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap14
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap16
         }
-        val nextBtn = createStageTransportButton(R.drawable.ic_skip_next, 50f, 12f) {
+        val nextBtn = createStageTransportButton(R.drawable.ic_skip_next, 52f, 13f) {
             MediaMonitor.next(context)
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap16
         }
-        val fullTransportSpacer = View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
-        fullStageOpenAppBtn = createStageActionPill("♫ Library / Flow ↗", accent = true) {
-            launchExternalPlayerForSource()
-        }
+        fullStageRepeatBtn = createStageMiniToggleBtn("🔁") { MediaMonitor.toggleRepeat() }
+        fullTransport.addView(fullStageShuffleBtn)
         fullTransport.addView(prevBtn)
         fullTransport.addView(fullStagePlayBtn)
         fullTransport.addView(nextBtn)
-        fullTransport.addView(fullTransportSpacer)
-        fullTransport.addView(fullStageOpenAppBtn)
+        fullTransport.addView(fullStageRepeatBtn)
 
-        fullStageMuteBtn = createMuteButton(sizeDp = 38f, padDp = 9f)
+        // Centered Wide Volume Bar (percentage left · smooth slider · circular mute right)
+        fullStageMuteBtn = createMuteButton(sizeDp = 44f, padDp = 10f)
         fullStageVolumeSeekBar = createVolumeSeekBar()
         fullStageVolumePctText = TextView(context).apply {
             setTextColor(0xF2FFFFFF.toInt())
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 44f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 50f), LinearLayout.LayoutParams.WRAP_CONTENT)
             text = "50%"
         }
+        val volMaxW = min(
+            (reqW * 0.58f).toInt().coerceAtLeast(Ui.dp(context, 300f)),
+            Ui.dp(context, 520f)
+        )
         val fullVolRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(context, 12f), Ui.dp(context, 8f), Ui.dp(context, 14f), Ui.dp(context, 8f))
-            background = Ui.roundRect(0x1CFFFFFF, Ui.dp(context, 24f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x26FFFFFF)
+            setPadding(Ui.dp(context, 16f), Ui.dp(context, 7f), Ui.dp(context, 10f), Ui.dp(context, 7f))
+            background = Ui.roundRect(0x24FFFFFF, Ui.dp(context, 28f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x33FFFFFF)
             }
+            layoutParams = LinearLayout.LayoutParams(
+                volMaxW,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(fullStageVolumePctText)
+            addView(fullStageVolumeSeekBar)
+            addView(fullStageMuteBtn)
+        }
+
+        centerStageCol.addView(heroRow)
+        centerStageCol.addView(fullStageScrubberRow)
+        centerStageCol.addView(fullTransport)
+        centerStageCol.addView(fullVolRow)
+        heroWrapper.addView(centerStageCol)
+
+        // Bottom Footer Bar: Prominent Clock, Date/Weather, and Device/Battery Status
+        val bottomBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            addView(fullStageMuteBtn)
-            addView(fullStageVolumeSeekBar)
-            addView(fullStageVolumePctText)
         }
-
-        metaCol.addView(fullStageTitleView)
-        metaCol.addView(fullStageArtistView)
-        metaCol.addView(fullStageAlbumView)
-        metaCol.addView(fullTransport)
-        metaCol.addView(fullVolRow)
-
-        heroRow.addView(fullArtContainer)
-        heroRow.addView(metaCol)
-        heroWrapper.addView(heroRow)
-
-        // Footer bar: Live time + device name
-        fullStageClockText = TextView(context).apply {
-            setTextColor(0x80FFFFFF.toInt())
+        fullStageClockTimeView = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            setShadowLayer(8f, 0f, 2f, 0x66000000)
+            text = "12:00"
+        }
+        fullStageClockDateView = TextView(context).apply {
+            setTextColor(0xE0FFFFFF.toInt())
             typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setShadowLayer(6f, 0f, 1f, 0x55000000)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = Ui.dp(context, 14f)
+                leftMargin = Ui.dp(context, 14f)
+            }
+            text = ""
+        }
+        val bottomSpacer = View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+        fullStageDeviceMetaView = TextView(context).apply {
+            setTextColor(0xEBFFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(Ui.dp(context, 14f), Ui.dp(context, 7f), Ui.dp(context, 14f), Ui.dp(context, 7f))
+            background = Ui.roundRect(0x1EFFFFFF, Ui.dp(context, 18f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x2BFFFFFF)
+            }
             text = ConfigReceiver.getDeviceDisplayName(context)
         }
+        bottomBar.addView(fullStageClockTimeView)
+        bottomBar.addView(fullStageClockDateView)
+        bottomBar.addView(bottomSpacer)
+        bottomBar.addView(fullStageDeviceMetaView)
 
         contentCol.addView(topBar)
         contentCol.addView(heroWrapper)
-        contentCol.addView(fullStageClockText)
+        contentCol.addView(bottomBar)
         fullStageRoot.addView(contentCol)
+
+        // Right-Edge Pull Handle (mirrors reference screenshot)
+        fullStageEdgeHandle = TextView(context).apply {
+            text = "☰"
+            setTextColor(0xFF161618.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+            background = Ui.roundRect(0xE8FFFFFF.toInt(), Ui.dp(context, 18f))
+            elevation = Ui.dp(context, 8f).toFloat()
+            layoutParams = FrameLayout.LayoutParams(Ui.dp(context, 36f), Ui.dp(context, 64f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = Ui.dp(context, 12f)
+                rightMargin = Ui.dp(context, 12f)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openRightSheet("recent") }
+        }
+        fullStageRoot.addView(fullStageEdgeHandle)
+
+        // Drawer Backdrop Scrim + Frosted Slide-Over Drawers
+        fullStageDrawerScrim = View(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(0x4D000000)
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { closeFullStageSheets() }
+        }
+        fullStageRoot.addView(fullStageDrawerScrim)
+
+        initFullStageLeftSpeakersSheet()
+        initFullStageRightLibrarySheet()
+        fullStageRoot.addView(fullStageLeftSheet)
+        fullStageRoot.addView(fullStageRightSheet)
+    }
+
+    private fun createStageCircleQuickBtn(glyph: String, contentDesc: String, onClickAction: () -> Unit): TextView = TextView(context).apply {
+        text = glyph
+        contentDescription = contentDesc
+        setTextColor(0xFF161618.toInt())
+        typeface = Ui.bold(context)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        gravity = Gravity.CENTER
+        val s = Ui.dp(context, 44f)
+        layoutParams = LinearLayout.LayoutParams(s, s).apply {
+            marginEnd = Ui.dp(context, 10f)
+            rightMargin = Ui.dp(context, 10f)
+        }
+        background = Ui.roundRect(0xEDFFFFFF.toInt(), Ui.dp(context, 22f))
+        elevation = Ui.dp(context, 6f).toFloat()
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClickAction() }
+    }
+
+    private fun createStageMiniToggleBtn(glyph: String, onClickAction: () -> Unit): TextView = TextView(context).apply {
+        text = glyph
+        setTextColor(0xE0FFFFFF.toInt())
+        typeface = Ui.bold(context)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        gravity = Gravity.CENTER
+        val s = Ui.dp(context, 42f)
+        layoutParams = LinearLayout.LayoutParams(s, s)
+        background = Ui.roundRect(0x28FFFFFF, Ui.dp(context, 21f)).apply {
+            setStroke(Ui.dp(context, 1f), 0x33FFFFFF)
+        }
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClickAction() }
+    }
+
+    private fun initFullStageLeftSpeakersSheet() {
+        val sheetW = min((reqW * 0.36f).toInt().coerceAtLeast(Ui.dp(context, 290f)), Ui.dp(context, 340f))
+        fullStageLeftSheet = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(context, 16f)
+            setPadding(pad, pad, pad, pad)
+            background = Ui.roundRect(0xF2F6F4F2.toInt(), Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0xFFFFFFFF.toInt())
+            }
+            elevation = Ui.dp(context, 20f).toFloat()
+            layoutParams = FrameLayout.LayoutParams(sheetW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START).apply {
+                val m = Ui.dp(context, 14f)
+                setMargins(m, m, m, m)
+            }
+            visibility = View.GONE
+            isClickable = true
+        }
+        val hdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 6f)
+            }
+        }
+        val titleTv = TextView(context).apply {
+            text = "SPEAKERS & GROUPING"
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(context).apply {
+            text = "✕"
+            setTextColor(0xFF1C1C1E.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            val s = Ui.dp(context, 30f)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+            background = Ui.roundRect(0x14000000, Ui.dp(context, 15f))
+            isClickable = true
+            setOnClickListener { closeFullStageSheets() }
+        }
+        hdr.addView(titleTv)
+        hdr.addView(closeBtn)
+
+        val helperTv = TextView(context).apply {
+            text = "Tap Join to group other Sonos rooms with this speaker."
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 10f)
+            }
+        }
+        val scroll = android.widget.ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        fullStageSpeakerList = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        scroll.addView(fullStageSpeakerList)
+        fullStageLeftSheet.addView(hdr)
+        fullStageLeftSheet.addView(helperTv)
+        fullStageLeftSheet.addView(scroll)
+    }
+
+    private fun initFullStageRightLibrarySheet() {
+        val sheetW = min((reqW * 0.36f).toInt().coerceAtLeast(Ui.dp(context, 290f)), Ui.dp(context, 340f))
+        fullStageRightSheet = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(context, 16f)
+            setPadding(pad, pad, pad, pad)
+            background = Ui.roundRect(0xF2F6F4F2.toInt(), Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0xFFFFFFFF.toInt())
+            }
+            elevation = Ui.dp(context, 20f).toFloat()
+            layoutParams = FrameLayout.LayoutParams(sheetW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+                val m = Ui.dp(context, 14f)
+                setMargins(m, m, m, m)
+            }
+            visibility = View.GONE
+            isClickable = true
+        }
+        val hdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 10f)
+            }
+        }
+        fullStageRightTitle = TextView(context).apply {
+            text = "RECENTLY PLAYED"
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(context).apply {
+            text = "✕"
+            setTextColor(0xFF1C1C1E.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            val s = Ui.dp(context, 30f)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+            background = Ui.roundRect(0x14000000, Ui.dp(context, 15f))
+            isClickable = true
+            setOnClickListener { closeFullStageSheets() }
+        }
+        hdr.addView(fullStageRightTitle)
+        hdr.addView(closeBtn)
+
+        val segRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(Ui.dp(context, 3f), Ui.dp(context, 3f), Ui.dp(context, 3f), Ui.dp(context, 3f))
+            background = Ui.roundRect(0x12000000, Ui.dp(context, 12f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 10f)
+            }
+        }
+        fun segBtn(label: String, tabId: String) = TextView(context).apply {
+            text = label
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(context, 7f), 0, Ui.dp(context, 7f))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isClickable = true
+            setOnClickListener { switchRightSheetTab(tabId) }
+        }
+        fullStageRightTabRecent = segBtn("Recent", "recent")
+        fullStageRightTabQueue = segBtn("Up Next", "queue")
+        fullStageRightTabFav = segBtn("Favorites", "favorites")
+        segRow.addView(fullStageRightTabRecent)
+        segRow.addView(fullStageRightTabQueue)
+        segRow.addView(fullStageRightTabFav)
+
+        val scroll = android.widget.ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        fullStageRightList = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        scroll.addView(fullStageRightList)
+        fullStageRightSheet.addView(hdr)
+        fullStageRightSheet.addView(segRow)
+        fullStageRightSheet.addView(scroll)
+    }
+
+    private fun openLeftSpeakersSheet() {
+        if (!::fullStageLeftSheet.isInitialized) return
+        closeFullStageSheets()
+        fullStageDrawerScrim.visibility = View.VISIBLE
+        fullStageLeftSheet.visibility = View.VISIBLE
+        fullStageLeftSheet.bringToFront()
+        renderSpeakersLoading("Loading Sonos rooms…")
+        SonosMonitor.refreshSpeakersAndVolumes { list ->
+            if (!mediaStageOpen || fullStageLeftSheet.visibility != View.VISIBLE) return@refreshSpeakersAndVolumes
+            renderSpeakersSheetRows(list)
+        }
+    }
+
+    private fun renderSpeakersLoading(msg: String) {
+        fullStageSpeakerList.removeAllViews()
+        fullStageSpeakerList.addView(TextView(context).apply {
+            text = msg
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(Ui.dp(context, 6f), Ui.dp(context, 12f), Ui.dp(context, 6f), Ui.dp(context, 12f))
+        })
+    }
+
+    private fun renderSpeakersSheetRows(list: List<SonosMonitor.SpeakerSummary>) {
+        fullStageSpeakerList.removeAllViews()
+        if (list.isEmpty()) {
+            renderSpeakersLoading("No Sonos speakers found on Wi-Fi yet.")
+            return
+        }
+        for (spk in list) {
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = Ui.dp(context, 11f)
+                setPadding(pad, pad, pad, pad)
+                background = Ui.roundRect(Color.WHITE, Ui.dp(context, 14f))
+                elevation = Ui.dp(context, 2f).toFloat()
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = Ui.dp(context, 8f)
+                }
+            }
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val infoCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            infoCol.addView(TextView(context).apply {
+                text = spk.roomName
+                setTextColor(0xFF1C1C1E.toInt())
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            })
+            infoCol.addView(TextView(context).apply {
+                text = spk.subtitle
+                setTextColor(0xFF6E6E73.toInt())
+                typeface = Ui.medium(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            })
+            val actionView: TextView = if (spk.isCoordinator) {
+                TextView(context).apply {
+                    text = "Playing"
+                    setTextColor(0xFFE87722.toInt())
+                    typeface = Ui.bold(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                }
+            } else {
+                TextView(context).apply {
+                    text = if (spk.isJoinedToActive) "Joined ✓" else "+ Join"
+                    setTextColor(if (spk.isJoinedToActive) Color.WHITE else 0xFF1C1C1E.toInt())
+                    typeface = Ui.bold(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(Ui.dp(context, 12f), Ui.dp(context, 6f), Ui.dp(context, 12f), Ui.dp(context, 6f))
+                    background = Ui.roundRect(
+                        if (spk.isJoinedToActive) 0xFFE87722.toInt() else 0xFFF2F2F7.toInt(),
+                        Ui.dp(context, 14f)
+                    )
+                    isClickable = true
+                    setOnClickListener {
+                        if (spk.isJoinedToActive) {
+                            SonosMonitor.leaveGroup(spk.ip) { openLeftSpeakersSheet() }
+                        } else {
+                            SonosMonitor.joinSpeakerToActive(spk.ip) { openLeftSpeakersSheet() }
+                        }
+                    }
+                }
+            }
+            top.addView(infoCol)
+            top.addView(actionView)
+
+            val volPctTv = TextView(context).apply {
+                text = "${spk.volume}%"
+                setTextColor(0xFF1C1C1E.toInt())
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 38f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            val volSlider = SeekBar(context).apply {
+                max = 100
+                progress = spk.volume.coerceIn(0, 100)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                progressTintList = ColorStateList.valueOf(0xFFE87722.toInt())
+                thumbTintList = ColorStateList.valueOf(0xFFE87722.toInt())
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        if (fromUser) volPctTv.text = "$p%"
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        SonosMonitor.setSpeakerVolumeAsync(spk.ip, (sb?.progress ?: spk.volume))
+                    }
+                })
+            }
+            val volRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = Ui.dp(context, 8f)
+                }
+                addView(TextView(context).apply {
+                    text = "🔊"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                })
+                addView(volSlider)
+                addView(volPctTv)
+            }
+            card.addView(top)
+            card.addView(volRow)
+            fullStageSpeakerList.addView(card)
+        }
+    }
+
+    private fun openRightSheet(tab: String) {
+        if (!::fullStageRightSheet.isInitialized) return
+        closeFullStageSheets()
+        fullStageDrawerScrim.visibility = View.VISIBLE
+        fullStageRightSheet.visibility = View.VISIBLE
+        fullStageRightSheet.bringToFront()
+        switchRightSheetTab(tab)
+    }
+
+    private fun switchRightSheetTab(tab: String) {
+        fullStageRightTab = tab
+        fullStageRightTitle.text = when (tab) {
+            "queue" -> "UP NEXT (QUEUE)"
+            "favorites" -> "SONOS FAVORITES"
+            else -> "RECENTLY PLAYED"
+        }
+        fun styleSeg(tv: TextView, active: Boolean) {
+            tv.setTextColor(if (active) 0xFF1C1C1E.toInt() else 0xFF6E6E73.toInt())
+            tv.background = if (active) Ui.roundRect(Color.WHITE, Ui.dp(context, 9f)) else null
+        }
+        styleSeg(fullStageRightTabRecent, tab == "recent")
+        styleSeg(fullStageRightTabQueue, tab == "queue")
+        styleSeg(fullStageRightTabFav, tab == "favorites")
+
+        when (tab) {
+            "recent" -> renderRecentHistoryRows()
+            "queue" -> {
+                renderRightLoading("Loading Sonos queue…")
+                SonosMonitor.browseQueue(25) { items ->
+                    if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "queue") return@browseQueue
+                    renderSonosBrowseRows(items, isQueue = true)
+                }
+            }
+            "favorites" -> {
+                renderRightLoading("Loading Sonos favorites…")
+                SonosMonitor.browseFavorites(25) { items ->
+                    if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@browseFavorites
+                    renderSonosBrowseRows(items, isQueue = false)
+                }
+            }
+        }
+    }
+
+    private fun renderRightLoading(msg: String) {
+        fullStageRightList.removeAllViews()
+        fullStageRightList.addView(TextView(context).apply {
+            text = msg
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(Ui.dp(context, 6f), Ui.dp(context, 14f), Ui.dp(context, 6f), Ui.dp(context, 14f))
+        })
+    }
+
+    private fun renderRecentHistoryRows() {
+        fullStageRightList.removeAllViews()
+        val recent = MediaMonitor.getRecentTracks()
+        if (recent.isEmpty()) {
+            renderRightLoading("Played tracks will appear here automatically.")
+            return
+        }
+        val curKey = "${(lastMediaState?.title ?: "").trim().lowercase()}|${(lastMediaState?.artist ?: "").trim().lowercase()}"
+        for (item in recent) {
+            val isNow = item.key == curKey
+            val thumb = MediaMonitor.getCachedThumb(item.thumbKey)
+            val row = buildRightSheetRow(
+                title = item.title,
+                subtitle = item.artist.ifEmpty { item.subLabel },
+                badgeText = if (isNow) "NOW" else if (item.durationSec > 0) formatMmSs(item.durationSec) else "",
+                isHighlighted = isNow,
+                thumb = thumb,
+                asyncArtKey = null,
+                asyncArtUrl = null
+            ) {
+                if (item.sonosUri.isNotEmpty() && SonosMonitor.hasDiscoveredSpeakers()) {
+                    SonosMonitor.playUriAsync(item.sonosUri, item.sonosMeta)
+                    closeFullStageSheets()
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Replay works directly for Sonos Queue / Favorites tracks",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            fullStageRightList.addView(row)
+        }
+    }
+
+    private fun renderSonosBrowseRows(items: List<SonosMonitor.BrowseItem>, isQueue: Boolean) {
+        fullStageRightList.removeAllViews()
+        if (items.isEmpty()) {
+            renderRightLoading(
+                if (isQueue) "No Sonos queue items (Spotify Connect / AirPlay control queues from phone)."
+                else "No Sonos Favorites or Playlists found on speaker."
+            )
+            return
+        }
+        val curTitle = lastMediaState?.title?.trim().orEmpty()
+        for (item in items) {
+            val isNow = isQueue && curTitle.isNotEmpty() && item.title.equals(curTitle, ignoreCase = true)
+            val row = buildRightSheetRow(
+                title = item.title,
+                subtitle = item.subtitle,
+                badgeText = if (isNow) "NOW" else if (isQueue) "#${item.trackNumber}" else "▶",
+                isHighlighted = isNow,
+                thumb = null,
+                asyncArtKey = "browse|${item.id}",
+                asyncArtUrl = item.artUrl
+            ) {
+                if (isQueue) {
+                    SonosMonitor.jumpToQueueTrackAsync(item.trackNumber)
+                } else {
+                    SonosMonitor.playUriAsync(item.uri, item.metaXml)
+                }
+                closeFullStageSheets()
+            }
+            fullStageRightList.addView(row)
+        }
+    }
+
+    private fun buildRightSheetRow(
+        title: String,
+        subtitle: String,
+        badgeText: String,
+        isHighlighted: Boolean,
+        thumb: Bitmap?,
+        asyncArtKey: String?,
+        asyncArtUrl: String?,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val pH = Ui.dp(context, 10f)
+            val pV = Ui.dp(context, 9f)
+            setPadding(pH, pV, pH, pV)
+            background = Ui.roundRect(Color.WHITE, Ui.dp(context, 14f)).apply {
+                if (isHighlighted) setStroke(Ui.dp(context, 1.5f), 0xFFE87722.toInt())
+            }
+            elevation = Ui.dp(context, 2f).toFloat()
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 8f)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        val thumbSize = Ui.dp(context, 42f)
+        val thumbView = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                marginEnd = Ui.dp(context, 10f)
+                rightMargin = Ui.dp(context, 10f)
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.roundRect(0x14000000, Ui.dp(context, 10f))
+            clipToOutline = true
+            if (thumb != null && !thumb.isRecycled) {
+                setImageBitmap(thumb)
+            } else {
+                setImageResource(R.drawable.ic_music)
+            }
+        }
+        if (thumb == null && !asyncArtKey.isNullOrBlank() && !asyncArtUrl.isNullOrBlank()) {
+            thumbView.tag = asyncArtKey
+            MediaMonitor.loadThumbAsync(asyncArtKey, asyncArtUrl) { bmp ->
+                if (bmp != null && !bmp.isRecycled && thumbView.tag == asyncArtKey) {
+                    thumbView.setImageBitmap(bmp)
+                }
+            }
+        }
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(TextView(context).apply {
+            text = title
+            setTextColor(0xFF1C1C1E.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        col.addView(TextView(context).apply {
+            text = subtitle
+            setTextColor(0xFF6E6E73.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        row.addView(thumbView)
+        row.addView(col)
+        if (badgeText.isNotEmpty()) {
+            row.addView(TextView(context).apply {
+                text = badgeText
+                setTextColor(if (isHighlighted) 0xFFE87722.toInt() else 0xFF8E8E93.toInt())
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = Ui.dp(context, 8f)
+                    leftMargin = Ui.dp(context, 8f)
+                }
+            })
+        }
+        return row
+    }
+
+    private fun closeFullStageSheets() {
+        if (::fullStageDrawerScrim.isInitialized) fullStageDrawerScrim.visibility = View.GONE
+        if (::fullStageLeftSheet.isInitialized) {
+            fullStageLeftSheet.visibility = View.GONE
+            if (::fullStageSpeakerList.isInitialized) fullStageSpeakerList.removeAllViews()
+        }
+        if (::fullStageRightSheet.isInitialized) {
+            fullStageRightSheet.visibility = View.GONE
+            if (::fullStageRightList.isInitialized) fullStageRightList.removeAllViews()
+        }
+    }
+
+    fun closeFullStageSheetsIfOpen(): Boolean {
+        val leftOpen = ::fullStageLeftSheet.isInitialized && fullStageLeftSheet.visibility == View.VISIBLE
+        val rightOpen = ::fullStageRightSheet.isInitialized && fullStageRightSheet.visibility == View.VISIBLE
+        if (!leftOpen && !rightOpen) return false
+        closeFullStageSheets()
+        return true
+    }
+
+    private fun syncStageScrubberUi() {
+        if (!::fullStageScrubberRow.isInitialized) return
+        if (fullStageCurrentDurationSec <= 0) {
+            fullStageScrubberRow.visibility = View.GONE
+            return
+        }
+        fullStageScrubberRow.visibility = View.VISIBLE
+        fullStageSeekBar.max = fullStageCurrentDurationSec
+        fullStageSeekBar.progress = fullStageDisplayedElapsedSec.coerceIn(0, fullStageCurrentDurationSec)
+        fullStageElapsedText.text = formatMmSs(fullStageDisplayedElapsedSec.coerceIn(0, fullStageCurrentDurationSec))
+        fullStageDurationText.text = formatMmSs(fullStageCurrentDurationSec)
+    }
+
+    private fun formatMmSs(seconds: Int): String {
+        val s = seconds.coerceAtLeast(0)
+        val m = s / 60
+        val rem = s % 60
+        return "$m:%02d".format(Locale.US, rem)
     }
 
     @JvmOverloads
@@ -2441,6 +3363,11 @@ class SlideshowController(
         suspendSlideshowForOverlay()
 
         updateMediaStageFromState(lastMediaState)
+        updateClock()
+        handler.removeCallbacks(stageProgressTick)
+        if (fullScreen && lastMediaState?.isPlaying == true) {
+            handler.postDelayed(stageProgressTick, 1000L)
+        }
         if (!isDraggingVolume && SystemClock.uptimeMillis() - lastUserVolumeChangeMs > 1500L) {
             val reported = lastMediaState?.volume?.takeIf { it >= 0 }
                 ?: MediaMonitor.getStreamVolumePercent(context)
@@ -2479,6 +3406,11 @@ class SlideshowController(
         mediaStageFullScreen = fullScreen
         applyMediaStageModeVisibility(fullScreen)
         updateMediaStageFromState(lastMediaState)
+        updateClock()
+        handler.removeCallbacks(stageProgressTick)
+        if (fullScreen && lastMediaState?.isPlaying == true) {
+            handler.postDelayed(stageProgressTick, 1000L)
+        }
     }
 
     private fun applyMediaStageModeVisibility(fullScreen: Boolean) {
@@ -2498,6 +3430,8 @@ class SlideshowController(
     @JvmOverloads
     fun dismissMediaStage(immediate: Boolean = false) {
         if (!::nowPlayingStageBackdrop.isInitialized) return
+        handler.removeCallbacks(stageProgressTick)
+        closeFullStageSheets()
         if (!mediaStageOpen && nowPlayingStageBackdrop.visibility != View.VISIBLE) return
         mediaStageOpen = false
         mediaStageFullScreen = false
@@ -2580,39 +3514,146 @@ class SlideshowController(
         }
         nowPlayingStageGlow.background = radial
 
-        // Full-Screen Flow Stage
+        // Full-Screen Flow / Sonos Stage
         if (::fullStageRoot.isInitialized) {
+            val isSonosSource = origin == MediaMonitor.PlaybackOrigin.SONOS
+            val hasSonosSpeakers = SonosMonitor.hasDiscoveredSpeakers()
             fullStageTitleView.text = displayTitle
-            fullStageArtistView.text = rawArtist.ifEmpty { sourceLabel }
-            fullStageAlbumView.text = if (rawAlbum.isNotEmpty() && !rawAlbum.equals(displayTitle, ignoreCase = true)) rawAlbum else ""
-            fullStageAlbumView.visibility = if (fullStageAlbumView.text.isNotEmpty()) View.VISIBLE else View.GONE
-            fullStageSourceText.text = if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "Sendspin · Music Assistant" else sourceLabel
-            fullStageSourceDot.background = Ui.roundRect(accent, Ui.dp(context, 4.5f))
+            fullStageArtistView.text = displayArtist
+            val roomLabel = when {
+                isSonosSource && state.groupLabel.isNotEmpty() -> "${state.groupLabel} ▾"
+                isSonosSource -> "${SonosMonitor.getActiveGroupLabel()} ▾"
+                origin == MediaMonitor.PlaybackOrigin.SENDSPIN -> "Sendspin · Music Assistant"
+                else -> sourceLabel
+            }
+            fullStageSourceText.text = roomLabel
+            fullStageSourceDot.background = Ui.roundRect(accent, Ui.dp(context, 5f))
+
+            val subQuality = state.subLabel.ifEmpty {
+                if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "Music Assistant" else ""
+            }
+            if (subQuality.isNotEmpty() && !subQuality.equals(roomLabel, ignoreCase = true)) {
+                fullStageQualityPill.text = subQuality
+                fullStageQualityPill.visibility = View.VISIBLE
+            } else {
+                fullStageQualityPill.visibility = View.GONE
+            }
+
+            if (isSonosSource) {
+                val mins = (state.sleepTimerSec + 59) / 60
+                fullStageSleepPill.text = if (state.sleepTimerSec > 0) "⏱ ${mins}m" else "⏱ Off"
+                fullStageSleepPill.visibility = View.VISIBLE
+                fullStageShuffleBtn.visibility = View.VISIBLE
+                fullStageRepeatBtn.visibility = View.VISIBLE
+                fullStageShuffleBtn.background = Ui.roundRect(
+                    if (state.shuffleEnabled) 0xEBFFFFFF.toInt() else 0x28FFFFFF,
+                    Ui.dp(context, 21f)
+                )
+                fullStageShuffleBtn.setTextColor(if (state.shuffleEnabled) 0xFF161618.toInt() else 0xE0FFFFFF.toInt())
+                fullStageRepeatBtn.background = Ui.roundRect(
+                    if (state.repeatEnabled) 0xEBFFFFFF.toInt() else 0x28FFFFFF,
+                    Ui.dp(context, 21f)
+                )
+                fullStageRepeatBtn.setTextColor(if (state.repeatEnabled) 0xFF161618.toInt() else 0xE0FFFFFF.toInt())
+            } else {
+                fullStageSleepPill.visibility = View.GONE
+                fullStageShuffleBtn.visibility = View.GONE
+                fullStageRepeatBtn.visibility = View.GONE
+            }
+
+            fullStageSpeakersBtn.visibility = if (hasSonosSpeakers) View.VISIBLE else View.GONE
+            fullStageQueueBtn.visibility = if (isSonosSource) View.VISIBLE else View.GONE
+            fullStageFavoritesBtn.visibility = if (hasSonosSpeakers) View.VISIBLE else View.GONE
+
             fullStagePlayBtn.setImageResource(playIconRes)
             fullStageVisualizer.setColor(accent)
             fullStageVisualizer.setPlaying(state.isPlaying)
             if (appLabel != null) {
-                fullStageOpenAppBtn.text = if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "♫ Library / Flow ↗" else appLabel
+                fullStageOpenAppBtn.text = if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "♫ Library / Flow ↗" else "$appLabel ↗"
                 fullStageOpenAppBtn.visibility = View.VISIBLE
             } else {
                 fullStageOpenAppBtn.visibility = View.GONE
             }
+
+            // Progress Scrubber sync
+            fullStageCurrentDurationSec = state.durationSec.coerceAtLeast(0)
+            if (!isDraggingSeekBar && SystemClock.uptimeMillis() - lastUserSeekMs > 1800L) {
+                fullStageDisplayedElapsedSec = state.elapsedSec.coerceAtLeast(0)
+            }
+            fullStageSeekBar.isEnabled = state.canSeek
+            syncStageScrubberUi()
+            handler.removeCallbacks(stageProgressTick)
+            if (mediaStageOpen && mediaStageFullScreen && state.isPlaying && fullStageCurrentDurationSec > 0) {
+                handler.postDelayed(stageProgressTick, 1000L)
+            }
+
             if (state.art != null) {
                 fullStageArtImageView.setImageBitmap(state.art)
+                if (fullStageBackdropSourceArt !== state.art) {
+                    fullStageBackdropSourceArt = state.art
+                    val blurred = ImageLoader.createBlurredBackdrop(
+                        src = state.art,
+                        targetW = if (screenPortrait) 54 else 96,
+                        targetH = if (screenPortrait) 96 else 54,
+                        blurRadius = 7,
+                        passes = 3,
+                    )
+                    val prevBlurred = currentFullStageBlurredBitmap
+                    if (blurred != null) {
+                        currentFullStageBlurredBitmap = blurred
+                        fullStageBackdropImageView.setImageBitmap(blurred)
+                        fullStageBackdropImageView.visibility = View.VISIBLE
+                    } else {
+                        currentFullStageBlurredBitmap = null
+                        fullStageBackdropImageView.setImageDrawable(null)
+                        fullStageBackdropImageView.visibility = View.GONE
+                    }
+                    if (prevBlurred != null && prevBlurred !== blurred && !prevBlurred.isRecycled) {
+                        prevBlurred.recycle()
+                    }
+                }
             } else {
+                val prevBlurred = currentFullStageBlurredBitmap
+                currentFullStageBlurredBitmap = null
+                fullStageBackdropSourceArt = null
                 fullStageArtImageView.setImageResource(R.drawable.ic_music)
+                fullStageBackdropImageView.setImageDrawable(null)
+                fullStageBackdropImageView.visibility = View.GONE
+                if (prevBlurred != null && !prevBlurred.isRecycled) {
+                    prevBlurred.recycle()
+                }
             }
+
+            // Side-Peek Neighbor Artwork from bounded MediaMonitor recent thumbnails
+            val history = MediaMonitor.getRecentTracks()
+            val prevThumb = history.getOrNull(1)?.let { MediaMonitor.getCachedThumb(it.thumbKey) }
+            val nextThumb = history.getOrNull(2)?.let { MediaMonitor.getCachedThumb(it.thumbKey) }
+            if (prevThumb != null && !prevThumb.isRecycled) {
+                fullStagePrevPeekArtView.setImageBitmap(prevThumb)
+                fullStagePrevPeekArtView.visibility = View.VISIBLE
+            } else {
+                fullStagePrevPeekArtView.setImageDrawable(null)
+                fullStagePrevPeekArtView.visibility = View.GONE
+            }
+            if (nextThumb != null && !nextThumb.isRecycled) {
+                fullStageNextPeekArtView.setImageBitmap(nextThumb)
+                fullStageNextPeekArtView.visibility = View.VISIBLE
+            } else {
+                fullStageNextPeekArtView.setImageDrawable(null)
+                fullStageNextPeekArtView.visibility = View.GONE
+            }
+
             fullStagePrimaryGlow.background = GradientDrawable().apply {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = Ui.dp(context, 380f).toFloat()
+                gradientRadius = Ui.dp(context, 420f).toFloat()
                 setGradientCenter(0.5f, 0.5f)
-                colors = intArrayOf((glowColor and 0x00FFFFFF) or 0x99000000.toInt(), 0x00000000)
+                colors = intArrayOf((glowColor and 0x00FFFFFF) or 0xAA000000.toInt(), 0x00000000)
             }
             fullStageSecondaryGlow.background = GradientDrawable().apply {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = Ui.dp(context, 320f).toFloat()
+                gradientRadius = Ui.dp(context, 360f).toFloat()
                 setGradientCenter(0.5f, 0.5f)
-                colors = intArrayOf((accent and 0x00FFFFFF) or 0x77000000, 0x00000000)
+                colors = intArrayOf((accent and 0x00FFFFFF) or 0x66000000, 0x00000000)
             }
         }
     }
@@ -4220,6 +5261,9 @@ class SlideshowController(
         if (::stageVisualizer.isInitialized) {
             AudioVisualizerEngine.removeListener(stageVisualizer)
         }
+        if (::fullStageVisualizer.isInitialized) {
+            AudioVisualizerEngine.removeListener(fullStageVisualizer)
+        }
         front.animate().cancel()
         back.animate().cancel()
         front.setImageBitmap(null)
@@ -4230,6 +5274,23 @@ class SlideshowController(
         if (::stageArtImageView.isInitialized) {
             stageArtImageView.setImageBitmap(null)
         }
+        if (::fullStageArtImageView.isInitialized) {
+            fullStageArtImageView.setImageDrawable(null)
+        }
+        if (::fullStagePrevPeekArtView.isInitialized) {
+            fullStagePrevPeekArtView.setImageDrawable(null)
+        }
+        if (::fullStageNextPeekArtView.isInitialized) {
+            fullStageNextPeekArtView.setImageDrawable(null)
+        }
+        if (::fullStageBackdropImageView.isInitialized) {
+            fullStageBackdropImageView.setImageDrawable(null)
+        }
+        currentFullStageBlurredBitmap?.let { bmp ->
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        currentFullStageBlurredBitmap = null
+        fullStageBackdropSourceArt = null
         items.clear()
         recentIds.clear()
         slideHistory.clear()
@@ -5234,8 +6295,11 @@ class SlideshowController(
             use24Hour,
         )
         bigDate.text = buildBigDateLine(c, weather)
-        if (::fullStageClockText.isInitialized) {
-            fullStageClockText.text = "$time  •  $date  •  ${ConfigReceiver.getDeviceDisplayName(context)}"
+        if (::fullStageClockTimeView.isInitialized) {
+            fullStageClockTimeView.text = time
+            val weatherPart = weather?.let { "   ·   ${it.label()}" } ?: ""
+            fullStageClockDateView.text = "$date$weatherPart"
+            fullStageDeviceMetaView.text = "${ConfigReceiver.getDeviceDisplayName(context)}${getBatterySuffix()}"
         }
         if (!showClock) {
             return // night tint still updates above; the overlay clock/weather text is off

@@ -1050,7 +1050,9 @@ class SlideshowComposeActivity : ComponentActivity() {
             return
         }
         if (::controller.isInitialized && controller.isMediaStageOpen()) {
-            controller.dismissMediaStage()
+            if (!controller.closeFullStageSheetsIfOpen()) {
+                controller.dismissMediaStage()
+            }
             return
         }
         exitToHome()

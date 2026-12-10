@@ -25,8 +25,8 @@ android {
         applicationId = "com.portalhacks.frame"
         minSdk = 23
         targetSdk = 29
-        versionCode = 96
-        versionName = "1.6.54"
+        versionCode = 97
+        versionName = "1.6.55"
 
     }
 
