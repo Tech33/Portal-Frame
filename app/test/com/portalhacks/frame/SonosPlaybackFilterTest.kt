@@ -292,4 +292,84 @@ class SonosPlaybackFilterTest {
         assertEquals("Track 8", hist.last().title)
         MediaMonitor.clearHistoryAndThumbs()
     }
+
+    @Test
+    fun testExtractTagBoundaryAndMetadataUnescaping() {
+        // Double-escaped ampersand inside DIDL-Lite + missing <upnp:album> with <upnp:albumArtURI> present
+        val decodedDidl = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+              <item id="-1">
+                <dc:title>Ucha Lamba Kad Forever &amp; More</dc:title>
+                <dc:creator>Anand Raj Anand, Rubai &amp;amp; Meggha Bali</dc:creator>
+                <upnp:albumArtURI>http://192.168.50.63:1400/getaa?v=0&amp;vli=1&amp;u=abc</upnp:albumArtURI>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+
+        // Must NOT prefix-match <upnp:albumArtURI> when searching for <upnp:album>
+        assertEquals("", SonosMonitor.extractTag(decodedDidl, "upnp:album"))
+        assertEquals("Ucha Lamba Kad Forever & More", SonosMonitor.extractMetadataTag(decodedDidl, "dc:title"))
+        assertEquals("Anand Raj Anand, Rubai & Meggha Bali", SonosMonitor.extractMetadataTag(decodedDidl, "dc:creator"))
+        assertEquals("", SonosMonitor.sanitizeAlbumText(SonosMonitor.extractTag(decodedDidl, "upnp:album")))
+
+        // Explicit album sanitization strips URLs & NOT_IMPLEMENTED, preserves real albums
+        assertEquals("", SonosMonitor.sanitizeAlbumText("http://192.168.50.63:1400/getaa?v=0&amp;vli=1"))
+        assertEquals("", SonosMonitor.sanitizeAlbumText("/getaa?s=1&u=abc"))
+        assertEquals("", SonosMonitor.sanitizeAlbumText("NOT_IMPLEMENTED"))
+        assertEquals("Welcome To The Jungle & Friends", SonosMonitor.sanitizeAlbumText("Welcome To The Jungle &amp; Friends"))
+
+        // Browse items unescape XML entities in title & creator
+        val browseDidl = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+              <item id="1">
+                <dc:title>Hits &amp; Classics</dc:title>
+                <dc:creator>Simon &amp; Garfunkel</dc:creator>
+                <res>x-sonos-http:track1</res>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+        val parsed = SonosMonitor.parseDidlBrowseItems(browseDidl, "192.168.50.63")
+        assertEquals(1, parsed.size)
+        assertEquals("Hits & Classics", parsed[0].title)
+        assertEquals("Simon & Garfunkel", parsed[0].subtitle)
+
+        // MediaMonitor.update() also decodes entities and strips leaked URLs across all sources
+        MediaMonitor.clearHistoryAndThumbs()
+        MediaMonitor.update(
+            isPlaying = true,
+            title = "Song &amp; Dance",
+            artist = "Rubai &amp;amp; Meggha Bali",
+            album = "http://192.168.50.63:1400/getaa?v=0&amp;vli=1",
+            source = "Sonos"
+        )
+        assertEquals("Song & Dance", MediaMonitor.currentState.title)
+        assertEquals("Rubai & Meggha Bali", MediaMonitor.currentState.artist)
+        assertEquals("", MediaMonitor.currentState.album)
+        MediaMonitor.clearHistoryAndThumbs()
+    }
+
+    @Test
+    fun testRotaryVolumeDialAngleMath() {
+        assertEquals(-135f, RotaryVolumeDialView.volumeToAngleDeg(0), 0.01f)
+        assertEquals(0f, RotaryVolumeDialView.volumeToAngleDeg(50), 0.01f)
+        assertEquals(135f, RotaryVolumeDialView.volumeToAngleDeg(100), 0.01f)
+
+        // 12 o'clock -> 50%
+        assertEquals(50, RotaryVolumeDialView.pointToVolume(0f, -100f))
+        // 7:30 o'clock (lower-left) -> 0%, 4:30 o'clock (lower-right) -> 100%
+        assertEquals(0, RotaryVolumeDialView.pointToVolume(-100f, 100f))
+        assertEquals(100, RotaryVolumeDialView.pointToVolume(100f, 100f))
+        // Dead-zone clamping near 6 o'clock keeps left side 0% and right side 100%
+        assertEquals(0, RotaryVolumeDialView.pointToVolume(-10f, 100f))
+        assertEquals(100, RotaryVolumeDialView.pointToVolume(10f, 100f))
+    }
+
+    @Test
+    fun testSquigglySeekBarFractionToSeconds() {
+        assertEquals(0, SquigglySeekBarView.fractionToSeconds(0f, 214))
+        assertEquals(107, SquigglySeekBarView.fractionToSeconds(0.5f, 214))
+        assertEquals(214, SquigglySeekBarView.fractionToSeconds(1.2f, 214))
+        assertEquals(0, SquigglySeekBarView.fractionToSeconds(-0.3f, 214))
+        assertEquals(0, SquigglySeekBarView.fractionToSeconds(0.5f, 0))
+    }
 }

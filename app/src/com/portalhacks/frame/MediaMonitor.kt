@@ -144,7 +144,9 @@ object MediaMonitor {
         sonosMeta: String = ""
     ) {
         val isSonos = source.contains("Sonos", ignoreCase = true)
-        val cleanTitle = title.trim()
+        val cleanTitle = SonosMonitor.cleanMetadataText(title)
+        val cleanArtist = SonosMonitor.cleanMetadataText(artist)
+        val cleanAlbum = SonosMonitor.sanitizeAlbumText(album)
         val isDummySonos = isSonos && (
             cleanTitle.isEmpty() ||
             cleanTitle.equals("Playing on Sonos", ignoreCase = true) ||
@@ -163,7 +165,7 @@ object MediaMonitor {
             }
         }
         val effectiveIsPlaying = if (isSonos && (safeTitle.isEmpty() || isDummySonos)) false else isPlaying
-        val safeArtist = artist.trim().ifEmpty {
+        val safeArtist = cleanArtist.ifEmpty {
             if (safeTitle.isNotEmpty()) "Audio Playback" else ""
         }
         val effectiveDevice = deviceName.ifEmpty {
@@ -186,7 +188,7 @@ object MediaMonitor {
             isPlaying = effectiveIsPlaying,
             title = safeTitle,
             artist = safeArtist,
-            album = album.trim(),
+            album = cleanAlbum,
             art = effectiveArt,
             source = source,
             packageName = packageName,

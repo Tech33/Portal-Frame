@@ -346,7 +346,7 @@ object SonosMonitor {
             val trackUri = extractTag(posXml, "TrackURI").ifEmpty { extractTag(posXml, "URI") }
             val rawMeta = extractTag(posXml, "TrackMetaData")
             val decodedMeta = unescapeXml(rawMeta)
-            val trackTitle = extractTag(decodedMeta, "dc:title").trim()
+            val trackTitle = extractMetadataTag(decodedMeta, "dc:title")
 
             if (shouldIgnoreTrack(trackUri, trackTitle, isTransportPlaying)) {
                 speaker.isPlaying = false
@@ -367,8 +367,10 @@ object SonosMonitor {
             speaker.trackUri = trackUri
             speaker.trackMetaXml = decodedMeta
             speaker.title = trackTitle
-            speaker.artist = extractTag(decodedMeta, "dc:creator").ifEmpty { extractTag(decodedMeta, "r:albumArtist") }
-            speaker.album = extractTag(decodedMeta, "upnp:album")
+            speaker.artist = extractMetadataTag(decodedMeta, "dc:creator").ifEmpty {
+                extractMetadataTag(decodedMeta, "r:albumArtist")
+            }
+            speaker.album = sanitizeAlbumText(extractTag(decodedMeta, "upnp:album"))
             speaker.elapsedSec = parseHmsSeconds(extractTag(posXml, "RelTime"))
             speaker.durationSec = parseHmsSeconds(extractTag(posXml, "TrackDuration"))
 
@@ -1100,13 +1102,12 @@ object SonosMonitor {
             val attrs = m.groupValues[2]
             val body = m.groupValues[3]
             val id = extractXmlAttr(attrs, "id")
-            val title = extractTag(body, "dc:title").trim()
+            val title = extractMetadataTag(body, "dc:title")
             if (title.isEmpty()) continue
-            val creator = extractTag(body, "dc:creator")
-                .ifEmpty { extractTag(body, "upnp:artist") }
-                .ifEmpty { extractTag(body, "r:albumArtist") }
-                .ifEmpty { extractTag(body, "r:description") }
-                .trim()
+            val creator = extractMetadataTag(body, "dc:creator")
+                .ifEmpty { extractMetadataTag(body, "upnp:artist") }
+                .ifEmpty { extractMetadataTag(body, "r:albumArtist") }
+                .ifEmpty { extractMetadataTag(body, "r:description") }
             val uri = unescapeXml(extractTag(body, "res").trim())
             val resMd = unescapeXml(extractTag(body, "r:resMD").trim())
             val rawArt = unescapeXml(extractTag(body, "upnp:albumArtURI").ifEmpty { extractTag(body, "r:albumArtURI") })
@@ -1176,15 +1177,68 @@ object SonosMonitor {
             t.equals("Silence", ignoreCase = true)
     }
 
-    private fun extractTag(xml: String, tag: String): String {
+    internal fun extractTag(xml: String, tag: String): String {
         val open = "<$tag"
         val close = "</$tag>"
-        val startIdx = xml.indexOf(open)
-        if (startIdx == -1) return ""
-        val contentStart = xml.indexOf('>', startIdx) + 1
-        val endIdx = xml.indexOf(close, contentStart)
-        if (endIdx == -1) return ""
-        return xml.substring(contentStart, endIdx).trim()
+        var searchFrom = 0
+        while (searchFrom < xml.length) {
+            val startIdx = xml.indexOf(open, searchFrom)
+            if (startIdx == -1) return ""
+            val boundaryIdx = startIdx + open.length
+            if (boundaryIdx >= xml.length) return ""
+            val boundaryChar = xml[boundaryIdx]
+            if (boundaryChar != '>' && !boundaryChar.isWhitespace() && boundaryChar != '/') {
+                searchFrom = boundaryIdx
+                continue
+            }
+            val closeGt = xml.indexOf('>', boundaryIdx)
+            if (closeGt == -1) return ""
+            if (closeGt > boundaryIdx && xml[closeGt - 1] == '/') {
+                searchFrom = closeGt + 1
+                continue
+            }
+            val contentStart = closeGt + 1
+            val endIdx = xml.indexOf(close, contentStart)
+            if (endIdx == -1) return ""
+            return xml.substring(contentStart, endIdx).trim()
+        }
+        return ""
+    }
+
+    internal fun extractMetadataTag(xml: String, tag: String): String {
+        return cleanMetadataText(extractTag(xml, tag))
+    }
+
+    internal fun cleanMetadataText(raw: String): String {
+        if (raw.isEmpty()) return ""
+        var text = raw.trim()
+        repeat(2) {
+            val decoded = unescapeXml(text)
+                .replace("&#39;", "'")
+                .replace("&#x27;", "'", ignoreCase = true)
+                .replace("&#38;", "&")
+                .replace("&#x26;", "&", ignoreCase = true)
+            if (decoded == text) return@repeat
+            text = decoded
+        }
+        return text.trim()
+    }
+
+    internal fun sanitizeAlbumText(raw: String): String {
+        val cleaned = cleanMetadataText(raw)
+        if (cleaned.isEmpty()) return ""
+        val lower = cleaned.lowercase()
+        if (lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.contains("://") ||
+            lower.contains("/getaa") ||
+            lower.startsWith("x-sonos-") ||
+            lower.startsWith("x-rincon-") ||
+            cleaned.equals("NOT_IMPLEMENTED", ignoreCase = true)
+        ) {
+            return ""
+        }
+        return cleaned
     }
 
     private fun unescapeXml(text: String): String {
