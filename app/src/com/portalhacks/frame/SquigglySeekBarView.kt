@@ -26,6 +26,19 @@ class SquigglySeekBarView(context: Context) : View(context) {
             if (durationSec <= 0) return 0
             return (fraction.coerceIn(0f, 1f) * durationSec).roundToInt().coerceIn(0, durationSec)
         }
+
+        /** Formats non-negative seconds as M:SS or H:MM:SS for scrubber timestamps. */
+        internal fun formatMmSs(totalSec: Int): String {
+            val safe = totalSec.coerceAtLeast(0)
+            val hrs = safe / 3600
+            val mins = (safe % 3600) / 60
+            val secs = safe % 60
+            return if (hrs > 0) {
+                String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+            } else {
+                String.format(java.util.Locale.US, "%d:%02d", mins, secs)
+            }
+        }
     }
 
     var onDraggingChanged: ((Boolean) -> Unit)? = null

@@ -776,12 +776,23 @@ class SlideshowComposeActivity : ComponentActivity() {
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val haEnabled = prefs.getBoolean(ConfigReceiver.KEY_HA_EMBEDDED, ConfigReceiver.DEFAULT_HA_EMBEDDED)
         val rawUrl = prefs.getString(ConfigReceiver.KEY_HA_URL, ConfigReceiver.DEFAULT_HA_URL)?.trim() ?: ""
-        if (!haEnabled || rawUrl.isEmpty()) return
-        val haUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "http://$rawUrl"
+        val preloadTarget = if (haEnabled && rawUrl.isNotEmpty()) {
+            if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "http://$rawUrl"
+        } else {
+            val maShortcut = prefs.getBoolean(ConfigReceiver.KEY_MA_SHORTCUT, ConfigReceiver.DEFAULT_MA_SHORTCUT)
+            val sendspinEnabled = prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
+            if (!maShortcut && !sendspinEnabled) return
+            SendspinManager.resolveMusicAssistantWebUrl(
+                explicitMaUrl = prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL),
+                sendspinHostOrUrl = SendspinManager.activeServerHost()
+                    ?: prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST),
+                haUrl = rawUrl,
+            ) ?: return
+        }
         val webView = haWebView ?: return
-        if (webView.url != haUrl) {
+        if (!isSameWebAppOrigin(webView.url, preloadTarget)) {
             haLoadingView?.visibility = View.VISIBLE
-            webView.loadUrl(haUrl)
+            webView.loadUrl(preloadTarget)
         }
     }
 
@@ -832,9 +843,11 @@ class SlideshowComposeActivity : ComponentActivity() {
         container.bringToFront()
         haErrorView?.visibility = View.GONE
 
-        if (webView.url != targetUrl) {
+        if (!isSameWebAppOrigin(webView.url, targetUrl)) {
             haLoadingView?.visibility = View.VISIBLE
             webView.loadUrl(targetUrl)
+        } else {
+            haLoadingView?.visibility = View.GONE
         }
 
         container.visibility = View.VISIBLE
@@ -1314,6 +1327,28 @@ class SlideshowComposeActivity : ComponentActivity() {
                 idx++
             } while (added)
             return merged
+        }
+
+        /**
+         * Compares scheme + lowercase host + effective port so reopening a loaded SPA
+         * (Music Assistant, Home Assistant, Sonos Web) preserves its live DOM/route without reloading.
+         */
+        internal fun isSameWebAppOrigin(currentUrl: String?, targetUrl: String?): Boolean {
+            val cur = currentUrl?.trim().orEmpty()
+            val tgt = targetUrl?.trim().orEmpty()
+            if (cur.isEmpty() || tgt.isEmpty()) return false
+            if (cur == tgt) return true
+            return runCatching {
+                val u1 = java.net.URI(cur)
+                val u2 = java.net.URI(tgt)
+                val s1 = u1.scheme?.lowercase(Locale.US) ?: return@runCatching false
+                val s2 = u2.scheme?.lowercase(Locale.US) ?: return@runCatching false
+                val h1 = u1.host?.lowercase(Locale.US) ?: return@runCatching false
+                val h2 = u2.host?.lowercase(Locale.US) ?: return@runCatching false
+                val p1 = if (u1.port > 0) u1.port else if (s1 == "https") 443 else 80
+                val p2 = if (u2.port > 0) u2.port else if (s2 == "https") 443 else 80
+                s1 == s2 && h1 == h2 && p1 == p2
+            }.getOrDefault(false)
         }
     }
 }

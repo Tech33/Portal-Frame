@@ -372,4 +372,79 @@ class SonosPlaybackFilterTest {
         assertEquals(0, SquigglySeekBarView.fractionToSeconds(-0.3f, 214))
         assertEquals(0, SquigglySeekBarView.fractionToSeconds(0.5f, 0))
     }
+
+    @Test
+    fun testSonosGroupVolumeScalingAndWaveBar() {
+        val snap = linkedMapOf(
+            "192.168.1.50" to 5,
+            "192.168.1.51" to 27
+        )
+        // Average of snapshot is 16; scaling down to 8 halves both proportionally
+        val down = SonosMonitor.scaleGroupVolumes(snap, 8)
+        assertEquals(3, down["192.168.1.50"])
+        assertEquals(14, down["192.168.1.51"])
+
+        // Scaling up to 58 adds half the headroom cleanly to both rooms
+        val up = SonosMonitor.scaleGroupVolumes(snap, 58)
+        assertEquals(53, up["192.168.1.50"])
+        assertEquals(64, up["192.168.1.51"])
+
+        // 0 and 100 endpoints pin every room cleanly
+        assertEquals(mapOf("192.168.1.50" to 0, "192.168.1.51" to 0), SonosMonitor.scaleGroupVolumes(snap, 0))
+        assertEquals(mapOf("192.168.1.50" to 100, "192.168.1.51" to 100), SonosMonitor.scaleGroupVolumes(snap, 100))
+
+        // Zero snapshot recovers uniformly when raised
+        val zeroSnap = mapOf("192.168.1.50" to 0, "192.168.1.51" to 0)
+        assertEquals(mapOf("192.168.1.50" to 24, "192.168.1.51" to 24), SonosMonitor.scaleGroupVolumes(zeroSnap, 24))
+
+        // WaveVolumeBarView clamps fraction 0..1 to 0..100
+        assertEquals(0, WaveVolumeBarView.fractionToPercent(-0.2f))
+        assertEquals(35, WaveVolumeBarView.fractionToPercent(0.35f))
+        assertEquals(100, WaveVolumeBarView.fractionToPercent(1.4f))
+
+        // Browse queue with startIndex offset preserves 1-based queue trackNumber for deep queues
+        val deepDidl = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+              <item id="Q:0/18">
+                <dc:title>Deep Track</dc:title>
+                <dc:creator>Coldplay</dc:creator>
+                <res>x-sonos-http:deep</res>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+        val offsetParsed = SonosMonitor.parseDidlBrowseItems(deepDidl, "192.168.50.63", startIndex = 17)
+        assertEquals(1, offsetParsed.size)
+        assertEquals(18, offsetParsed[0].trackNumber)
+    }
+
+    @Test
+    fun audioQualityFormatsSendspinPcmAndSonosDidlResTagsAccurately() {
+        assertEquals(
+            "PCM 16-bit/48kHz · 1536 kbps",
+            SendspinManager.formatAudioQuality("pcm", sampleRate = 48000, bitDepth = 16, channels = 2)
+        )
+        assertEquals(
+            "PCM 16-bit/44.1kHz · 1411 kbps",
+            SendspinManager.formatAudioQuality("pcm", sampleRate = 44100, bitDepth = 16, channels = 2)
+        )
+        assertEquals("", SendspinManager.formatAudioQuality("pcm", 0, 16, 2))
+
+        val flacMeta = """<DIDL-Lite><item><res protocolInfo="http-get:*:audio/flac:*" sampleFrequency="48000" bitsPerSample="24" bitrate="192000">x-file-cifs://nas/song.flac</res></item></DIDL-Lite>"""
+        assertEquals(
+            "FLAC · 24-bit/48kHz · 1536 kbps",
+            SonosMonitor.extractAudioQualityBadge(flacMeta, "x-file-cifs://nas/song.flac")
+        )
+
+        val mp3Meta = """<DIDL-Lite><item><res protocolInfo="http-get:*:audio/mpeg:*" bitrate="40000">x-sonos-http:song.mp3</res></item></DIDL-Lite>"""
+        assertEquals(
+            "MP3 · 320 kbps",
+            SonosMonitor.extractAudioQualityBadge(mp3Meta, "x-sonos-http:song.mp3")
+        )
+
+        val airplayMeta = """<DIDL-Lite><item><res protocolInfo="sonos.com-rtsp:*:*:*">x-sonos-vli:RINCON:1,airplay:1</res></item></DIDL-Lite>"""
+        assertEquals(
+            "",
+            SonosMonitor.extractAudioQualityBadge(airplayMeta, "x-sonos-vli:RINCON:1,airplay:1")
+        )
+    }
 }

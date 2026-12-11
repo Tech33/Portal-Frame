@@ -18,6 +18,43 @@ class PortalMediaNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "PortalMediaListener"
+
+        internal fun classifyPackageSource(pkgName: String): String {
+            val effectivePkg = pkgName.lowercase(java.util.Locale.US)
+            return when {
+                effectivePkg.contains("spotify") -> "Spotify"
+                effectivePkg.contains("youtube") || effectivePkg.contains("smarttube") || effectivePkg.contains("teamsmart") -> "YouTube"
+                effectivePkg.contains("waxrain") || effectivePkg.contains("airscreen") || effectivePkg.contains("airplay") -> "AirPlay"
+                effectivePkg.contains("pandora") -> "Pandora"
+                effectivePkg.contains("tidal") -> "Tidal"
+                effectivePkg.contains("deezer") -> "Deezer"
+                effectivePkg.contains("amazon") -> "Amazon Music"
+                else -> "Media"
+            }
+        }
+
+        internal fun shouldClearOnNotificationRemoved(currentSource: String): Boolean {
+            return !currentSource.contains("Sonos", ignoreCase = true)
+        }
+
+        internal fun isIgnoredPackageName(pkg: String?): Boolean {
+            if (pkg.isNullOrEmpty()) return true
+            val lower = pkg.lowercase(java.util.Locale.US)
+            if (lower.contains("spotify")) return false
+            if (lower.contains("youtube") || lower.contains("smarttube") || lower.contains("teamsmart")) return false
+            if (lower.contains("music") || lower.contains("waxrain") || lower.contains("airscreen") || lower.contains("airplay")) return false
+            return lower.startsWith("android") ||
+                lower.startsWith("com.android") ||
+                lower.startsWith("com.facebook.aloha") ||
+                lower.startsWith("com.facebook.katana") ||
+                lower.startsWith("com.facebook.orca") ||
+                lower.startsWith("com.facebook.wearable") ||
+                lower.startsWith("com.oculus") ||
+                lower.startsWith("com.google.android.gms") ||
+                lower.contains("telecom") ||
+                lower.contains("dialer") ||
+                lower.contains("contact")
+        }
     }
 
     private var currentController: MediaController? = null
@@ -38,6 +75,7 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         Log.i(TAG, "Notification listener connected to system")
         MediaMonitor.isListenerConnected = true
+        MediaDiagnostics.record("NotifListener", "connected")
         setupSessionManagerListener()
         scanActiveSessionsAndNotifications()
     }
@@ -46,27 +84,11 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         super.onListenerDisconnected()
         Log.i(TAG, "Notification listener disconnected")
         MediaMonitor.isListenerConnected = false
+        MediaDiagnostics.record("NotifListener", "disconnected")
         sessionsListener?.let { sessionManager?.removeOnActiveSessionsChangedListener(it) }
     }
 
-    private fun isIgnoredPackage(pkg: String?): Boolean {
-        if (pkg.isNullOrEmpty()) return true
-        val lower = pkg.lowercase(java.util.Locale.US)
-        if (lower.contains("spotify")) return false
-        if (lower.contains("youtube") || lower.contains("smarttube")) return false
-        if (lower.contains("music") || lower.contains("waxrain") || lower.contains("airscreen")) return false
-        return lower.startsWith("android") ||
-            lower.startsWith("com.android") ||
-            lower.startsWith("com.facebook.aloha") ||
-            lower.startsWith("com.facebook.katana") ||
-            lower.startsWith("com.facebook.orca") ||
-            lower.startsWith("com.facebook.wearable") ||
-            lower.startsWith("com.oculus") ||
-            lower.startsWith("com.google.android.gms") ||
-            lower.contains("telecom") ||
-            lower.contains("dialer") ||
-            lower.contains("contact")
-    }
+    private fun isIgnoredPackage(pkg: String?): Boolean = isIgnoredPackageName(pkg)
 
     private fun isMediaPackage(pkg: String?): Boolean {
         if (pkg.isNullOrEmpty()) return false
@@ -74,6 +96,7 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         return lower.contains("spotify") ||
             lower.contains("youtube") ||
             lower.contains("smarttube") ||
+            lower.contains("teamsmart") ||
             lower.contains("music") ||
             lower.contains("waxrain") ||
             lower.contains("airscreen") ||
@@ -215,12 +238,7 @@ class PortalMediaNotificationListener : NotificationListenerService() {
                         if (d is android.graphics.drawable.BitmapDrawable) d.bitmap else null
                     }
                 }
-                val source = when {
-                    pkg.contains("spotify") -> "Spotify"
-                    pkg.contains("youtube") -> "YouTube"
-                    pkg.contains("waxrain") || pkg.contains("airscreen") -> "AirPlay"
-                    else -> "Media"
-                }
+                val source = classifyPackageSource(pkg)
                 val actions = notif.actions
                 val hasPauseAction = actions?.any {
                     it.title?.toString()?.contains("pause", ignoreCase = true) == true
@@ -255,8 +273,11 @@ class PortalMediaNotificationListener : NotificationListenerService() {
             currentController?.unregisterCallback(controllerCallback)
             currentController = null
             MediaMonitor.activeController = null
-            if (!MediaMonitor.currentState.source.equals("AirPlay", ignoreCase = true)) {
+            if (shouldClearOnNotificationRemoved(MediaMonitor.currentState.source)) {
+                MediaDiagnostics.record("NotifListener", "notif_removed_clear", "pkg=${sbn.packageName} src=${MediaMonitor.currentState.source}")
                 MediaMonitor.clear()
+            } else {
+                MediaDiagnostics.record("NotifListener", "notif_removed_keep_sonos", "pkg=${sbn.packageName}")
             }
         }
     }
@@ -333,16 +354,7 @@ class PortalMediaNotificationListener : NotificationListenerService() {
             return
         }
 
-        val sourceName = when {
-            effectivePkg.contains("spotify") -> "Spotify"
-            effectivePkg.contains("youtube") || effectivePkg.contains("smarttube") -> "YouTube"
-            effectivePkg.contains("waxrain") || effectivePkg.contains("airscreen") || effectivePkg.contains("airplay") -> "AirPlay"
-            effectivePkg.contains("pandora") -> "Pandora"
-            effectivePkg.contains("tidal") -> "Tidal"
-            effectivePkg.contains("deezer") -> "Deezer"
-            effectivePkg.contains("amazon") -> "Amazon Music"
-            else -> "Media"
-        }
+        val sourceName = classifyPackageSource(effectivePkg)
 
         if (title.isNotEmpty() || isPlaying) {
             MediaMonitor.activeController = ctrl

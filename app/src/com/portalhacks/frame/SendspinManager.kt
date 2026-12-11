@@ -98,6 +98,8 @@ object SendspinManager {
         private set
     @Volatile var currentAlbum: String = ""
         private set
+    @Volatile var currentAudioQuality: String = ""
+        private set
     @Volatile private var currentArtwork: Bitmap? = null
 
     interface StateListener {
@@ -273,6 +275,28 @@ object SendspinManager {
 
         val finalPath = if (explicitWs && pathPart.isNotEmpty() && pathPart != "/") pathPart else "/sendspin"
         return "$scheme://$normalizedHost$finalPath"
+    }
+
+    fun buildDiagnosticsJson(): org.json.JSONObject =
+        org.json.JSONObject()
+            .put("connected", isConnected)
+            .put("state", currentClientState.name)
+            .put("serverName", connectedServerName)
+            .put("host", activeServerHost() ?: "")
+            .put("title", currentTitle)
+            .put("inCall", wasInCall)
+            .put("resumePending", resumePlaybackAfterCall)
+
+    internal fun formatAudioQuality(codec: String, sampleRate: Int, bitDepth: Int, channels: Int): String {
+        if (sampleRate <= 0 || bitDepth <= 0 || channels <= 0) return ""
+        val kbps = ((sampleRate.toLong() * bitDepth * channels) / 1000L).toInt().coerceAtLeast(1)
+        val khz = if (sampleRate % 1000 == 0) {
+            "${sampleRate / 1000}kHz"
+        } else {
+            String.format(java.util.Locale.US, "%.1fkHz", sampleRate / 1000f)
+        }
+        val cleanCodec = codec.trim().uppercase(java.util.Locale.US).ifEmpty { "PCM" }
+        return "$cleanCodec $bitDepth-bit/$khz · $kbps kbps"
     }
 
     val isConnected: Boolean
@@ -521,6 +545,7 @@ object SendspinManager {
                     clearSendspinMediaIfActive()
                 }
                 notifyStateChanged()
+                MediaDiagnostics.record("Sendspin", "state_${st.name.lowercase()}", "server='$connectedServerName' host='${activeServerHost() ?: ""}'")
                 Log.d(TAG, "Sendspin state=$st server=$connectedServerName")
             }
         }
@@ -549,6 +574,7 @@ object SendspinManager {
                         runCatching { c.sendControllerCommand("pause") }
                     }
                     Log.i(TAG, "Portal entered voice call; yielded Sendspin audio focus/track (autoResume=$resumePlaybackAfterCall)")
+                    MediaDiagnostics.record("Sendspin", "voice_call_yield", "autoResume=$resumePlaybackAfterCall")
                     continue
                 }
                 if (!inCall && wasInCall) {
@@ -672,7 +698,8 @@ object SendspinManager {
             source = "Sendspin",
             packageName = ctx.packageName,
             deviceName = ConfigReceiver.getDeviceDisplayName(ctx),
-            volume = MediaMonitor.getStreamVolumePercent(ctx)
+            volume = MediaMonitor.getStreamVolumePercent(ctx),
+            audioQuality = currentAudioQuality
         )
     }
 
@@ -688,6 +715,7 @@ object SendspinManager {
             requestAudioFocus(ctx)
             audioSink?.muteForSystem(false)
             Log.i(TAG, "Sendspin auto-resuming Music Assistant playback after call")
+            MediaDiagnostics.record("Sendspin", "voice_call_auto_resume", "server='$connectedServerName'")
             runCatching { c.sendControllerCommand("play") }
         }
     }
@@ -791,7 +819,11 @@ object SendspinManager {
                 releaseTrackLocked()
                 buffer.flush()
                 currentFormat = format
+                currentAudioQuality = formatAudioQuality(format.codec, format.sampleRate, format.bitDepth, format.channels)
                 createTrackLocked(format)
+            }
+            if (currentTitle.isNotBlank() && MediaMonitor.classifySource(MediaMonitor.currentState.source) == MediaMonitor.PlaybackOrigin.SENDSPIN) {
+                appCtx?.let { publishTrackToMediaMonitor(it, isPlaying) }
             }
             if (wasRunning) start()
         }

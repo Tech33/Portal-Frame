@@ -293,6 +293,7 @@ class AlbumServer(
                         .put("artist", mediaState.artist)
                         .put("album", mediaState.album)
                         .put("source", mediaState.source)
+                        .put("audioQuality", mediaState.audioQuality)
                         .put("deviceName", mediaState.deviceName)
                         .put("volume", if (mediaState.volume >= 0) mediaState.volume else MediaMonitor.getStreamVolumePercent(context))
                         .put("hasArt", mediaState.art != null)
@@ -353,11 +354,38 @@ class AlbumServer(
                         .put("artist", mediaState.artist)
                         .put("album", mediaState.album)
                         .put("source", mediaState.source)
+                        .put("audioQuality", mediaState.audioQuality)
                         .put("deviceName", mediaState.deviceName)
                         .put("volume", vol)
                         .put("hasArt", mediaState.art != null)
                         .put("artUrl", if (mediaState.art != null) "/api/media/art" else "")
                     sendResponse(socket, 200, "OK", "application/json; charset=utf-8", mediaObj.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                // Live playback, Sonos, AirPlay & Cover Flow diagnostics JSON
+                method == "GET" && (rawPath == "/api/media/diagnostics" || rawPath == "/media/diagnostics") -> {
+                    val diagJson = MediaDiagnostics.buildDiagnosticsJson().toString()
+                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", diagJson.toByteArray(Charsets.UTF_8))
+                }
+
+                // Live interactive Media & Cover Flow Diagnostics Inspector webpage
+                method == "GET" && (rawPath == "/diagnostics" || rawPath == "/debug") -> {
+                    val deviceName = ConfigReceiver.getDeviceDisplayName(context)
+                    sendResponse(socket, 200, "OK", "text/html; charset=utf-8", getMediaDiagnosticsHtml(deviceName).toByteArray(Charsets.UTF_8))
+                }
+
+                // Clear stuck media state remotely
+                (method == "POST" || method == "GET") && (rawPath == "/api/media/clear" || rawPath == "/media/clear") -> {
+                    MediaMonitor.clear()
+                    val resp = JSONObject().put("status", "cleared")
+                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                // Trigger immediate Sonos UPnP poll & queue refresh
+                (method == "POST" || method == "GET") && (rawPath == "/api/sonos/repoll" || rawPath == "/sonos/repoll") -> {
+                    SonosMonitor.forcePollNow()
+                    val resp = JSONObject().put("status", "ok").put("message", "Sonos repoll scheduled")
+                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
                 }
 
                 // Volume control endpoint (GET query or POST body)
@@ -2231,6 +2259,136 @@ class AlbumServer(
                 <p>That link doesn't look like a valid Google Photos or iCloud shared album link. Please check the URL and try again.</p>
                 <a href="/">Go Back</a>
               </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun getMediaDiagnosticsHtml(deviceName: String): String {
+        val safeName = deviceName.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>$safeName · Media &amp; Cover Flow Diagnostics</title>
+              <style>
+                :root { color-scheme: dark; }
+                body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 20px; background: #0c0e13; color: #f3f5f9; }
+                .wrap { max-width: 1080px; margin: 0 auto; }
+                .top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+                h1 { font-size: 20px; margin: 0; font-weight: 700; }
+                .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+                button { background: #1e2430; color: #fff; border: 1px solid #30394a; border-radius: 10px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+                button.primary { background: #ff9f43; color: #111; border-color: #ff9f43; }
+                button.danger { background: #412026; border-color: #7c3540; color: #ff9aa2; }
+                .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 16px; }
+                .card { background: #151922; border: 1px solid #262d3b; border-radius: 14px; padding: 14px 16px; }
+                .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #8d97ab; margin: 0 0 10px; }
+                .kv { display: grid; grid-template-columns: 140px 1fr; gap: 4px 10px; font-size: 13px; }
+                .k { color: #8d97ab; }
+                .v { font-family: ui-monospace, SFMono-Regular, monospace; word-break: break-all; }
+                table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, monospace; }
+                th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #222836; }
+                th { color: #8d97ab; font-weight: 600; }
+                .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: #222938; }
+                .pill.on { background: #1c3a2a; color: #6ee7b7; }
+                .pill.off { background: #3b2025; color: #fda4af; }
+              </style>
+            </head>
+            <body>
+              <div class="wrap">
+                <div class="top">
+                  <div>
+                    <h1>$safeName · Live Media &amp; Cover Flow Diagnostics</h1>
+                    <div id="sub" style="font-size:12px;color:#8d97ab;margin-top:4px;">Polling /api/media/diagnostics every 2s…</div>
+                  </div>
+                  <div class="btns">
+                    <button class="primary" onclick="postAction('/api/sonos/repoll')">Force Sonos Poll</button>
+                    <button class="danger" onclick="postAction('/api/media/clear')">Clear Stuck Media</button>
+                    <button onclick="copySnapshot()">Copy JSON</button>
+                  </div>
+                </div>
+                <div class="grid">
+                  <div class="card"><h2>Active MediaMonitor State</h2><div id="mediaKv" class="kv"></div></div>
+                  <div class="card"><h2>Sonos Coordinator &amp; Group</h2><div id="sonosKv" class="kv"></div></div>
+                  <div class="card"><h2>Cover Flow &amp; Counters</h2><div id="cfKv" class="kv"></div></div>
+                </div>
+                <div class="card" style="margin-bottom:14px;">
+                  <h2>Discovered Sonos Speakers</h2>
+                  <table><thead><tr><th>Room</th><th>IP</th><th>Role</th><th>State</th><th>Vol</th><th>Q#</th><th>Title / URI</th></tr></thead><tbody id="spkBody"></tbody></table>
+                </div>
+                <div class="card">
+                  <h2>Recent Arbitration &amp; Playback Trace (Newest First)</h2>
+                  <table><thead><tr><th>Seq</th><th>Time</th><th>Component</th><th>Action</th><th>Detail</th></tr></thead><tbody id="evBody"></tbody></table>
+                </div>
+              </div>
+              <script>
+                let latestData = null;
+                function esc(s) { return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+                function kvHtml(rows) {
+                  return rows.map(([k,v]) => '<div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div>').join('');
+                }
+                async function postAction(path) {
+                  await fetch(path, { method: 'POST' });
+                  setTimeout(refresh, 250);
+                }
+                function copySnapshot() {
+                  if (!latestData) return;
+                  navigator.clipboard?.writeText(JSON.stringify(latestData, null, 2));
+                }
+                async function refresh() {
+                  try {
+                    const r = await fetch('/api/media/diagnostics', { cache: 'no-store' });
+                    const d = await r.json();
+                    latestData = d;
+                    const m = d.mediaState || {}, s = d.sonos || {}, ss = d.sendspin || {}, cf = d.coverFlow || {}, c = d.counters || {};
+                    document.getElementById('sub').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · Sendspin: ' + (ss.state || '-') + (ss.host ? ' (' + ss.host + ')' : '') + (d.lastDeferReason ? ' · Defer: ' + d.lastDeferReason : '');
+                    document.getElementById('mediaKv').innerHTML = kvHtml([
+                      ['Playing', m.isPlaying],
+                      ['Source / Sub', (m.source || '-') + ' / ' + (m.subLabel || '-')],
+                      ['Title', m.title || '-'],
+                      ['Artist', m.artist || '-'],
+                      ['Quality', m.audioQuality || '-'],
+                      ['Origin', m.origin || '-'],
+                      ['Controller', (m.activeControllerPkg || 'none') + ' (' + m.activeControllerState + ')'],
+                      ['Volume', m.volume + '%'],
+                      ['TrackURI', m.trackUri || '-']
+                    ]);
+                    document.getElementById('sonosKv').innerHTML = kvHtml([
+                      ['Active IP', s.activeSpeakerIp || '-'],
+                      ['Group', s.groupLabel || '-'],
+                      ['Was Playing', s.wasPlayingSonos],
+                      ['Stopped Streak', s.stoppedPollStreak],
+                      ['Group Muted', s.groupMuted],
+                      ['Queue Track #', s.queueTrackNumber]
+                    ]);
+                    const w = cf.visibleWings || {};
+                    document.getElementById('cfKv').innerHTML = kvHtml([
+                      ['Allow Right', cf.allowRightQueue],
+                      ['Epoch / Loading', (cf.epoch || 0) + ' / ' + !!cf.loading + ' (retries=' + (cf.retries || 0) + ')'],
+                      ['Right Queue', (cf.nextTitles || []).join(' | ') || '(empty)'],
+                      ['Wings L/R', 'L[' + [w.left1,w.left2,w.left3].map(x=>x?1:0).join(',') + '] R[' + [w.right1,w.right2,w.right3].map(x=>x?1:0).join(',') + ']'],
+                      ['Polls / Defers', (c.sonosPolls || 0) + ' / ' + (c.sonosDefers || 0)],
+                      ['Q Fetch / Err', (c.sonosQueueFetches || 0) + ' / ' + (c.sonosQueueErrors || 0)],
+                      ['CF Drops', c.coverFlowStaleDrops || 0]
+                    ]);
+                    document.getElementById('spkBody').innerHTML = (s.speakers || []).map(sp =>
+                      '<tr><td>' + esc(sp.roomName) + '</td><td>' + esc(sp.ip) + '</td><td>' + (sp.isCoordinator ? 'Coord' : 'Joined') +
+                      '</td><td><span class="pill ' + (sp.isPlaying ? 'on' : 'off') + '">' + (sp.isPlaying ? 'PLAYING' : 'IDLE') + '</span></td><td>' +
+                      sp.volume + '%</td><td>' + sp.queueTrackNumber + '</td><td>' + esc(sp.title || '-') + ' <span style="color:#8d97ab">' + esc(sp.trackUri) + '</span></td></tr>'
+                    ).join('');
+                    document.getElementById('evBody').innerHTML = (d.events || []).slice(0, 50).map(ev =>
+                      '<tr><td>' + ev.seq + '</td><td>' + esc(ev.time) + '</td><td>' + esc(ev.component) + '</td><td>' + esc(ev.action) + '</td><td>' + esc(ev.detail) + '</td></tr>'
+                    ).join('');
+                  } catch (e) {
+                    document.getElementById('sub').textContent = 'Poll error: ' + e;
+                  }
+                }
+                refresh();
+                setInterval(refresh, 2000);
+              </script>
             </body>
             </html>
         """.trimIndent()

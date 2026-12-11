@@ -43,6 +43,15 @@ class RotaryVolumeDialView(context: Context) : View(context) {
             }
             return (((clamped - START_DEG) / SWEEP_DEG) * 100f).roundToInt().coerceIn(0, 100)
         }
+
+        /** Computes the (x, y) center of the glowing outer thumb dot on the arc radius [arcR]. */
+        internal fun thumbPointForVolume(cx: Float, cy: Float, arcR: Float, volume: Int): Pair<Float, Float> {
+            val curDeg = volumeToAngleDeg(volume)
+            val dotRad = ((curDeg - 90f) * PI / 180.0)
+            val dx = cx + (arcR * cos(dotRad)).toFloat()
+            val dy = cy + (arcR * sin(dotRad)).toFloat()
+            return dx to dy
+        }
     }
 
     var onVolumeScrub: ((Int) -> Unit)? = null
@@ -174,19 +183,7 @@ class RotaryVolumeDialView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, coreR, coreFillPaint)
         canvas.drawCircle(cx, cy, coreR, coreRimPaint)
 
-        // Rotating thumb dot near outer edge of core
-        val curDeg = volumeToAngleDeg(effectiveVol)
-        val dotRad = ((curDeg - 90f) * PI / 180.0)
-        val dotOrbitR = coreR * 0.80f
-        val dx = cx + (dotOrbitR * cos(dotRad)).toFloat()
-        val dy = cy + (dotOrbitR * sin(dotRad)).toFloat()
-        dotGlowPaint.color = (activeCol and 0x00FFFFFF) or 0x55000000
-        dotPaint.color = activeCol
-        canvas.drawCircle(dx, dy, 13f * density, dotGlowPaint)
-        canvas.drawCircle(dx, dy, 7.5f * density, dotPaint)
-        canvas.drawCircle(dx, dy, 7.5f * density, dotRimPaint)
-
-        // Centered volume percentage + state label
+        // Centered volume percentage + state label (unobstructed inside core)
         val pctText = if (muted) "Mute" else "$volume%"
         pctPaint.color = if (muted) 0xFFFF8A80.toInt() else Color.WHITE
         val textMetrics = pctPaint.fontMetrics
@@ -195,6 +192,14 @@ class RotaryVolumeDialView(context: Context) : View(context) {
 
         labelPaint.color = if (muted) 0xFFFF8A80.toInt() else ((activeCol and 0x00FFFFFF) or 0xEE000000.toInt())
         canvas.drawText(if (muted) "MUTED" else "SONOS DIAL", cx, textBaseY + 24f * density, labelPaint)
+
+        // Rotating thumb dot rides directly on the outer glowing progress arc so it never overlaps text
+        val (dx, dy) = thumbPointForVolume(cx, cy, arcR, effectiveVol)
+        dotGlowPaint.color = (activeCol and 0x00FFFFFF) or 0x66000000
+        dotPaint.color = activeCol
+        canvas.drawCircle(dx, dy, 14f * density, dotGlowPaint)
+        canvas.drawCircle(dx, dy, 8.2f * density, dotPaint)
+        canvas.drawCircle(dx, dy, 8.2f * density, dotRimPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

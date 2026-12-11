@@ -54,7 +54,8 @@ object MediaMonitor {
         val repeatEnabled: Boolean = false,
         val sleepTimerSec: Int = 0,
         val canSeek: Boolean = false,
-        val trackUri: String = ""
+        val trackUri: String = "",
+        val audioQuality: String = ""
     )
 
     data class RecentTrack(
@@ -141,7 +142,8 @@ object MediaMonitor {
         sleepTimerSec: Int = -1,
         canSeek: Boolean? = null,
         trackUri: String = "",
-        sonosMeta: String = ""
+        sonosMeta: String = "",
+        audioQuality: String = ""
     ) {
         val isSonos = source.contains("Sonos", ignoreCase = true)
         val cleanTitle = SonosMonitor.cleanMetadataText(title)
@@ -203,9 +205,23 @@ object MediaMonitor {
             repeatEnabled = repeatEnabled ?: if (isSonos) false else currentState.repeatEnabled,
             sleepTimerSec = if (sleepTimerSec >= 0) sleepTimerSec else 0,
             canSeek = canSeek ?: (effectiveDuration > 0 && (isSonos || activeController != null)),
-            trackUri = trackUri.ifEmpty { if (safeTitle == currentState.title) currentState.trackUri else "" }
+            trackUri = trackUri.ifEmpty {
+                if (safeTitle == currentState.title && subLabel.trim().equals(currentState.subLabel, ignoreCase = true)) {
+                    currentState.trackUri
+                } else {
+                    ""
+                }
+            },
+            audioQuality = audioQuality.trim().ifEmpty {
+                if (safeTitle == currentState.title && subLabel.trim().equals(currentState.subLabel, ignoreCase = true)) {
+                    currentState.audioQuality
+                } else {
+                    ""
+                }
+            }
         )
         currentState = newState
+        MediaDiagnostics.recordMediaStateTransition(newState, classifySource(source, packageName))
         if (effectiveIsPlaying && safeTitle.isNotEmpty() && !isDummySonos) {
             recordHistory(newState, sonosMeta)
         }
@@ -475,11 +491,20 @@ object MediaMonitor {
 
     fun clear() {
         currentState = State()
+        MediaDiagnostics.recordMediaClear("clear_called")
         mainHandler.post {
             for (l in listeners) {
                 l.onMediaStateChanged(currentState)
             }
         }
+    }
+
+    internal fun resetForTest() {
+        activeController = null
+        lastExternalArtUrl = ""
+        isListenerConnected = false
+        clearHistoryAndThumbs()
+        currentState = State()
     }
 
     fun playPause(context: Context? = null) {
@@ -585,6 +610,15 @@ object MediaMonitor {
         }
         currentState = currentState.copy(volume = safeVol)
         notifyListeners()
+    }
+
+    fun setMute(muted: Boolean, context: Context? = null) {
+        if (currentState.source.contains("Sonos", ignoreCase = true)) {
+            sonosActionCallback?.invoke("mute_set", muted)
+            return
+        }
+        val targetVol = if (muted) 0 else currentState.volume.takeIf { it > 0 } ?: 30
+        setVolume(targetVol, context)
     }
 
     fun getStreamVolumePercent(context: Context): Int {

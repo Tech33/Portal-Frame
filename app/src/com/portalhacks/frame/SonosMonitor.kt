@@ -18,9 +18,13 @@ import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 /**
  * Direct native local Wi-Fi Sonos discovery and playback controller for Portal-Frame.
@@ -37,6 +41,7 @@ object SonosMonitor {
     private const val SONOS_PORT = 1400
 
     private const val STALE_SPEAKER_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+    private const val LIBRARY_CACHE_TTL_MS = 45_000L
     private const val MAX_ART_DIM_PX = 512
 
     data class Speaker(
@@ -54,6 +59,8 @@ object SonosMonitor {
         var volume: Int = 50,
         var trackUri: String = "",
         var trackMetaXml: String = "",
+        var audioQuality: String = "",
+        var queueTrackNumber: Int = 0,
         var elapsedSec: Int = 0,
         var durationSec: Int = 0,
         var playMode: String = "NORMAL",
@@ -102,6 +109,8 @@ object SonosMonitor {
     private var wasPlayingSonos: Boolean = false
     @Volatile
     private var pollCycleCount: Int = 0
+    @Volatile
+    private var stoppedPollStreak: Int = 0
 
     private val actionExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "Sonos-Action").apply { isDaemon = true }
@@ -109,7 +118,24 @@ object SonosMonitor {
     private val resolveExecutor = Executors.newFixedThreadPool(2) { r ->
         Thread(r, "Sonos-Resolve").apply { isDaemon = true }
     }
+    private val volumePool = Executors.newFixedThreadPool(6) { r ->
+        Thread(r, "Sonos-Volume").apply { isDaemon = true }
+    }
+    private val pendingGroupVolume = AtomicInteger(-1)
+    private val volumeWorkerRunning = AtomicBoolean(false)
+    private val groupVolumeSnapshot = ConcurrentHashMap<String, Int>()
+    @Volatile
+    private var snapshotGroupKey: String = ""
+    @Volatile
+    private var groupMuted: Boolean = false
+    private val needUnmuteOnNextVol = AtomicBoolean(false)
     private val artCache = LruCache<String, Bitmap>(10)
+    @Volatile
+    private var cachedFavorites: List<BrowseItem> = emptyList()
+    @Volatile
+    private var cachedQueue: List<BrowseItem> = emptyList()
+    @Volatile
+    private var lastLibraryWarmMs: Long = 0L
 
     fun clearActiveSpeaker() {
         activeSpeakerIp = null
@@ -138,19 +164,24 @@ object SonosMonitor {
         MediaMonitor.sonosActionCallback = { action, arg ->
             val ip = activeSpeakerIp ?: speakers.keys.firstOrNull()
             if (ip != null) {
-                actionExecutor.execute {
-                    when (action) {
-                        "play_pause" -> {
-                            val spk = speakers[ip]
-                            if (spk?.isPlaying == true) pause(ip) else play(ip)
+                when (action) {
+                    "volume" -> if (arg is Int) scheduleActiveGroupVolume(arg)
+                    "mute_set" -> if (arg is Boolean) {
+                        volumePool.execute { setActiveGroupMute(arg) }
+                    }
+                    else -> actionExecutor.execute {
+                        when (action) {
+                            "play_pause" -> {
+                                val spk = speakers[ip]
+                                if (spk?.isPlaying == true) pause(ip) else play(ip)
+                            }
+                            "next" -> next(ip)
+                            "prev" -> prev(ip)
+                            "seek" -> if (arg is Int) seekToSeconds(ip, arg)
+                            "toggle_shuffle" -> toggleShuffle(ip)
+                            "toggle_repeat" -> toggleRepeat(ip)
+                            "cycle_sleep" -> cycleSleepTimer(ip)
                         }
-                        "next" -> next(ip)
-                        "prev" -> prev(ip)
-                        "volume" -> if (arg is Int) setActiveGroupVolume(arg)
-                        "seek" -> if (arg is Int) seekToSeconds(ip, arg)
-                        "toggle_shuffle" -> toggleShuffle(ip)
-                        "toggle_repeat" -> toggleRepeat(ip)
-                        "cycle_sleep" -> cycleSleepTimer(ip)
                     }
                 }
             }
@@ -171,6 +202,7 @@ object SonosMonitor {
 
                 // Poll active and known speakers
                 pollSpeakers()
+                warmLibraryCachesSync(force = false)
 
                 try {
                     Thread.sleep(3000L)
@@ -188,6 +220,9 @@ object SonosMonitor {
         } catch (_: Exception) {}
         multicastLock = null
         artCache.evictAll()
+        cachedFavorites = emptyList()
+        cachedQueue = emptyList()
+        lastLibraryWarmMs = 0L
     }
 
     private fun pruneStaleSpeakers(nowMs: Long) {
@@ -243,11 +278,14 @@ object SonosMonitor {
         }
     }
 
+    internal fun httpBaseForIp(ip: String): String =
+        if (ip.contains(':')) "http://$ip" else "http://$ip:$SONOS_PORT"
+
     private fun resolveSpeakerRoomName(speaker: Speaker) {
         resolveExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
-                val url = URL("http://${speaker.ip}:$SONOS_PORT/xml/device_description.xml")
+                val url = URL("${httpBaseForIp(speaker.ip)}/xml/device_description.xml")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3000
                     readTimeout = 3000
@@ -274,13 +312,16 @@ object SonosMonitor {
 
     private fun pollSpeakers() {
         if (speakers.isEmpty()) return
+        MediaDiagnostics.recordSonosPoll()
 
         if (pollCycleCount++ % 2 == 0) {
             refreshTopologyInternal()
         }
 
         // If local player on Portal is actively playing, don't override with Sonos
-        if (MediaMonitor.activeController?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING) {
+        val earlyCtrl = MediaMonitor.activeController
+        if (earlyCtrl?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING) {
+            MediaDiagnostics.recordSonosDefer("early_local_ctrl:${earlyCtrl.packageName}")
             return
         }
 
@@ -293,7 +334,8 @@ object SonosMonitor {
                 endpoint = "/MediaRenderer/AVTransport/Control",
                 service = "AVTransport:1",
                 action = "GetTransportInfo",
-                bodyXml = "<InstanceID>0</InstanceID>"
+                bodyXml = "<InstanceID>0</InstanceID>",
+                timeoutMs = 800
             )
             if (stateXml == null) {
                 speaker.isPlaying = false
@@ -314,6 +356,8 @@ object SonosMonitor {
                 speaker.artUrl = ""
                 speaker.trackUri = ""
                 speaker.trackMetaXml = ""
+                speaker.audioQuality = ""
+                speaker.queueTrackNumber = 0
                 speaker.elapsedSec = 0
                 speaker.durationSec = 0
                 continue
@@ -337,6 +381,8 @@ object SonosMonitor {
                 speaker.artUrl = ""
                 speaker.trackUri = ""
                 speaker.trackMetaXml = ""
+                speaker.audioQuality = ""
+                speaker.queueTrackNumber = 0
                 speaker.elapsedSec = 0
                 speaker.durationSec = 0
                 continue
@@ -357,6 +403,8 @@ object SonosMonitor {
                 speaker.artUrl = ""
                 speaker.trackUri = ""
                 speaker.trackMetaXml = ""
+                speaker.audioQuality = ""
+                speaker.queueTrackNumber = 0
                 speaker.elapsedSec = 0
                 speaker.durationSec = 0
                 continue
@@ -366,6 +414,8 @@ object SonosMonitor {
             speaker.isPlaying = isTransportPlaying
             speaker.trackUri = trackUri
             speaker.trackMetaXml = decodedMeta
+            speaker.audioQuality = extractAudioQualityBadge(decodedMeta, trackUri)
+            speaker.queueTrackNumber = extractTag(posXml, "Track").toIntOrNull() ?: 0
             speaker.title = trackTitle
             speaker.artist = extractMetadataTag(decodedMeta, "dc:creator").ifEmpty {
                 extractMetadataTag(decodedMeta, "r:albumArtist")
@@ -379,7 +429,7 @@ object SonosMonitor {
             }
             val artPath = unescapeXml(rawArtPath).replace("&amp;", "&")
             if (artPath.isNotEmpty()) {
-                val fullArtUrl = if (artPath.startsWith("http")) artPath else "http://${speaker.ip}:$SONOS_PORT$artPath"
+                val fullArtUrl = if (artPath.startsWith("http")) artPath else "${httpBaseForIp(speaker.ip)}$artPath"
                 if (fullArtUrl != speaker.artUrl || speaker.artBitmap == null) {
                     speaker.artUrl = fullArtUrl
                     speaker.artBitmap = fetchBitmap(fullArtUrl)
@@ -412,14 +462,38 @@ object SonosMonitor {
 
         if (foundPlayingSpeaker != null) {
             val current = MediaMonitor.currentState
-            val localIsPlaying = current.isPlaying && !current.source.contains("Sonos", ignoreCase = true)
-            if (localIsPlaying) {
-                // Do not hijack active local playback (e.g. Spotify playing on Portal)
+            val ctrlPlaying = MediaMonitor.activeController?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+            val isSendspinActive = current.isPlaying &&
+                MediaMonitor.classifySource(current.source, current.packageName) == MediaMonitor.PlaybackOrigin.SENDSPIN
+            if (ctrlPlaying || isSendspinActive) {
+                // Do not hijack active local playback (Spotify/AirPlay MediaController or Sendspin on Portal)
+                val reason = if (ctrlPlaying) "playing_ctrl:${MediaMonitor.activeController?.packageName}" else "active_sendspin:${current.source}"
+                MediaDiagnostics.recordSonosDefer(reason)
                 return
             }
+            MediaDiagnostics.clearSonosDefer()
             activeSpeakerIp = foundPlayingSpeaker.ip
             wasPlayingSonos = true
+            stoppedPollStreak = 0
             fetchPlayModeAndSleepTimer(foundPlayingSpeaker)
+            if (pendingGroupVolume.get() < 0) {
+                for (m in getActiveGroupMembers()) {
+                    if (m.ip != foundPlayingSpeaker.ip) {
+                        val mVolXml = sendSoap(
+                            ip = m.ip,
+                            endpoint = "/MediaRenderer/RenderingControl/Control",
+                            service = "RenderingControl:1",
+                            action = "GetVolume",
+                            bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel>",
+                            timeoutMs = 1000
+                        )
+                        if (mVolXml != null) {
+                            m.volume = extractTag(mVolXml, "CurrentVolume").toIntOrNull() ?: m.volume
+                        }
+                    }
+                }
+            }
+            val groupAvgVol = getActiveGroupAverageVolume()
             val isShuffle = foundPlayingSpeaker.playMode.contains("SHUFFLE", ignoreCase = true)
             val isRepeat = foundPlayingSpeaker.playMode.contains("REPEAT", ignoreCase = true)
             MediaMonitor.update(
@@ -430,7 +504,7 @@ object SonosMonitor {
                 art = foundPlayingSpeaker.artBitmap,
                 source = "Sonos",
                 deviceName = "${foundPlayingSpeaker.roomName} Sonos",
-                volume = foundPlayingSpeaker.volume,
+                volume = groupAvgVol,
                 elapsedSec = foundPlayingSpeaker.elapsedSec,
                 durationSec = foundPlayingSpeaker.durationSec,
                 subLabel = detectSourceSubLabel(foundPlayingSpeaker.trackUri),
@@ -440,11 +514,13 @@ object SonosMonitor {
                 sleepTimerSec = foundPlayingSpeaker.sleepTimerSec,
                 canSeek = foundPlayingSpeaker.durationSec > 0 && !isVirtualLineInUri(foundPlayingSpeaker.trackUri),
                 trackUri = foundPlayingSpeaker.trackUri,
-                sonosMeta = foundPlayingSpeaker.trackMetaXml
+                sonosMeta = foundPlayingSpeaker.trackMetaXml,
+                audioQuality = foundPlayingSpeaker.audioQuality
             )
         } else if (wasPlayingSonos && activeSpeakerIp != null && foundPausedSpeaker != null && foundPausedSpeaker.title.isNotEmpty()) {
             // Sonos was actively streaming and just transitioned to paused; report once
             wasPlayingSonos = false
+            stoppedPollStreak = 0
             val isShuffle = foundPausedSpeaker.playMode.contains("SHUFFLE", ignoreCase = true)
             val isRepeat = foundPausedSpeaker.playMode.contains("REPEAT", ignoreCase = true)
             MediaMonitor.update(
@@ -455,7 +531,7 @@ object SonosMonitor {
                 art = foundPausedSpeaker.artBitmap,
                 source = "Sonos",
                 deviceName = "${foundPausedSpeaker.roomName} Sonos",
-                volume = foundPausedSpeaker.volume,
+                volume = getActiveGroupAverageVolume(),
                 elapsedSec = foundPausedSpeaker.elapsedSec,
                 durationSec = foundPausedSpeaker.durationSec,
                 subLabel = detectSourceSubLabel(foundPausedSpeaker.trackUri),
@@ -465,33 +541,53 @@ object SonosMonitor {
                 sleepTimerSec = foundPausedSpeaker.sleepTimerSec,
                 canSeek = foundPausedSpeaker.durationSec > 0 && !isVirtualLineInUri(foundPausedSpeaker.trackUri),
                 trackUri = foundPausedSpeaker.trackUri,
-                sonosMeta = foundPausedSpeaker.trackMetaXml
+                sonosMeta = foundPausedSpeaker.trackMetaXml,
+                audioQuality = foundPausedSpeaker.audioQuality
             )
-        } else if (wasPlayingSonos && activeSpeakerIp != null) {
-            // Sonos was playing, but now stopped completely / empty track
-            wasPlayingSonos = false
-            val lastState = MediaMonitor.currentState
-            if (lastState.isPlaying && lastState.source.contains("Sonos", ignoreCase = true)) {
-                MediaMonitor.update(
-                    isPlaying = false,
-                    title = lastState.title,
-                    artist = lastState.artist,
-                    album = lastState.album,
-                    art = lastState.art,
-                    source = lastState.source,
-                    deviceName = lastState.deviceName,
-                    volume = lastState.volume,
-                    elapsedSec = lastState.elapsedSec,
-                    durationSec = lastState.durationSec,
-                    subLabel = lastState.subLabel,
-                    groupLabel = lastState.groupLabel,
-                    shuffleEnabled = lastState.shuffleEnabled,
-                    repeatEnabled = lastState.repeatEnabled,
-                    sleepTimerSec = 0,
-                    canSeek = lastState.canSeek,
-                    trackUri = lastState.trackUri
-                )
+        } else if (foundPausedSpeaker == null) {
+            // Sonos stopped completely, AirPlay disconnected, or all speakers idle
+            val current = MediaMonitor.currentState
+            if (current.source.contains("Sonos", ignoreCase = true) && (current.isPlaying || current.title.isNotEmpty())) {
+                if (wasPlayingSonos) {
+                    wasPlayingSonos = false
+                    stoppedPollStreak = 1
+                    if (current.isPlaying) {
+                        MediaMonitor.update(
+                            isPlaying = false,
+                            title = current.title,
+                            artist = current.artist,
+                            album = current.album,
+                            art = current.art,
+                            source = current.source,
+                            deviceName = current.deviceName,
+                            volume = current.volume,
+                            elapsedSec = current.elapsedSec,
+                            durationSec = current.durationSec,
+                            subLabel = current.subLabel,
+                            groupLabel = current.groupLabel,
+                            shuffleEnabled = current.shuffleEnabled,
+                            repeatEnabled = current.repeatEnabled,
+                            sleepTimerSec = 0,
+                            canSeek = current.canSeek,
+                            trackUri = current.trackUri
+                        )
+                    }
+                } else {
+                    stoppedPollStreak++
+                    MediaDiagnostics.record("SonosMonitor", "stopped_streak", "streak=$stoppedPollStreak title='${current.title}'")
+                    if (stoppedPollStreak >= 2) {
+                        stoppedPollStreak = 0
+                        activeSpeakerIp = null
+                        MediaDiagnostics.record("SonosMonitor", "stopped_clear", "cleared stale Sonos playback")
+                        MediaMonitor.clear()
+                    }
+                }
+            } else {
+                wasPlayingSonos = false
+                stoppedPollStreak = 0
             }
+        } else {
+            stoppedPollStreak = 0
         }
     }
 
@@ -568,31 +664,180 @@ object SonosMonitor {
             endpoint = "/MediaRenderer/RenderingControl/Control",
             service = "RenderingControl:1",
             action = "SetVolume",
-            bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>$safe</DesiredVolume>"
+            bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>$safe</DesiredVolume>",
+            timeoutMs = 900
+        )
+    }
+
+    fun setMute(ip: String, muted: Boolean) {
+        val desired = if (muted) "1" else "0"
+        sendSoap(
+            ip = ip,
+            endpoint = "/MediaRenderer/RenderingControl/Control",
+            service = "RenderingControl:1",
+            action = "SetMute",
+            bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>$desired</DesiredMute>",
+            timeoutMs = 900
         )
     }
 
     fun setSpeakerVolumeAsync(ip: String, volume: Int) {
-        actionExecutor.execute { setVolume(ip, volume) }
+        val safe = volume.coerceIn(0, 100)
+        speakers[ip]?.volume = safe
+        groupVolumeSnapshot[ip] = safe
+        groupMuted = false
+        volumePool.execute {
+            if (safe > 0) setMute(ip, false)
+            setVolume(ip, safe)
+        }
     }
 
-    private fun setActiveGroupVolume(volume: Int) {
-        val ip = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return
-        val safe = volume.coerceIn(0, 100)
-        val spk = speakers[ip]
-        val hasMembers = spk != null && spk.uuid.isNotEmpty() &&
-            speakers.values.count { !it.coordinatorUuid.isEmpty() && it.coordinatorUuid == spk.coordinatorUuid } > 1
-        if (hasMembers) {
-            val res = sendSoap(
-                ip = ip,
-                endpoint = "/MediaRenderer/GroupRenderingControl/Control",
-                service = "GroupRenderingControl:1",
-                action = "SetGroupVolume",
-                bodyXml = "<InstanceID>0</InstanceID><DesiredVolume>$safe</DesiredVolume>"
-            )
-            if (res != null) return
+    fun getActiveGroupMembers(): List<Speaker> {
+        val activeIp = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return emptyList()
+        val active = speakers[activeIp] ?: return emptyList()
+        val coord = active.coordinatorUuid.ifEmpty { active.uuid }
+        if (coord.isEmpty()) return listOf(active)
+        val joined = speakers.values.filter { it.coordinatorUuid == coord || it.uuid == coord }
+        return if (joined.isNotEmpty()) joined else listOf(active)
+    }
+
+    fun getActiveGroupAverageVolume(): Int {
+        val members = getActiveGroupMembers()
+        if (members.isEmpty()) return 0
+        return members.map { it.volume }.average().roundToInt().coerceIn(0, 100)
+    }
+
+    fun isGroupMutedNow(): Boolean = groupMuted
+
+    private fun ensureGroupSnapshot(members: List<Speaker>): Map<String, Int> {
+        val key = members.map { it.ip }.sorted().joinToString("|")
+        if (key != snapshotGroupKey || groupVolumeSnapshot.size != members.size) {
+            snapshotGroupKey = key
+            groupVolumeSnapshot.clear()
+            for (m in members) {
+                groupVolumeSnapshot[m.ip] = m.volume.coerceIn(0, 100)
+            }
         }
-        setVolume(ip, safe)
+        return LinkedHashMap(groupVolumeSnapshot)
+    }
+
+    private fun scheduleActiveGroupVolume(volume: Int) {
+        val safe = volume.coerceIn(0, 100)
+        val members = getActiveGroupMembers()
+        val snap = ensureGroupSnapshot(members)
+        val targets = scaleGroupVolumes(snap, safe)
+        for ((ip, target) in targets) {
+            speakers[ip]?.volume = target
+        }
+        if (safe > 0 && groupMuted) {
+            groupMuted = false
+        }
+        pendingGroupVolume.set(safe)
+        if (volumeWorkerRunning.compareAndSet(false, true)) {
+            volumePool.execute { drainPendingGroupVolume() }
+        }
+    }
+
+    private fun drainPendingGroupVolume() {
+        try {
+            while (true) {
+                val targetAvg = pendingGroupVolume.getAndSet(-1)
+                if (targetAvg < 0) break
+                val members = getActiveGroupMembers()
+                val snap = ensureGroupSnapshot(members)
+                val targets = scaleGroupVolumes(snap, targetAvg)
+                val unmuteAll = targetAvg > 0 && needUnmuteOnNextVol.getAndSet(false)
+                val latch = CountDownLatch(targets.size)
+                for ((memberIp, memberVol) in targets) {
+                    volumePool.execute {
+                        try {
+                            if (unmuteAll) setMute(memberIp, false)
+                            setVolume(memberIp, memberVol)
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await(1100, TimeUnit.MILLISECONDS)
+            }
+        } finally {
+            volumeWorkerRunning.set(false)
+            if (pendingGroupVolume.get() >= 0 && volumeWorkerRunning.compareAndSet(false, true)) {
+                volumePool.execute { drainPendingGroupVolume() }
+            }
+        }
+    }
+
+    private fun setActiveGroupMute(muted: Boolean) {
+        groupMuted = muted
+        needUnmuteOnNextVol.set(muted)
+        val members = getActiveGroupMembers()
+        if (members.isEmpty()) return
+        if (muted) {
+            ensureGroupSnapshot(members)
+        }
+        val latch = CountDownLatch(members.size)
+        for (m in members) {
+            volumePool.execute {
+                try {
+                    setMute(m.ip, muted)
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
+        latch.await(1100, TimeUnit.MILLISECONDS)
+    }
+
+    fun normalizeGroupVolumeAsync(targetVolume: Int, onDone: ((List<SpeakerSummary>) -> Unit)? = null) {
+        val safe = targetVolume.coerceIn(0, 100)
+        groupMuted = safe == 0
+        val members = getActiveGroupMembers()
+        snapshotGroupKey = members.map { it.ip }.sorted().joinToString("|")
+        groupVolumeSnapshot.clear()
+        for (m in members) {
+            m.volume = safe
+            groupVolumeSnapshot[m.ip] = safe
+        }
+        volumePool.execute {
+            val latch = CountDownLatch(members.size)
+            for (m in members) {
+                volumePool.execute {
+                    try {
+                        if (safe > 0) setMute(m.ip, false)
+                        setVolume(m.ip, safe)
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            latch.await(1200, TimeUnit.MILLISECONDS)
+            val snap = getSpeakersSnapshot()
+            mainHandler.post { onDone?.invoke(snap) }
+        }
+    }
+
+    internal fun scaleGroupVolumes(snapshot: Map<String, Int>, targetAvg: Int): Map<String, Int> {
+        if (snapshot.isEmpty()) return emptyMap()
+        val safeTarget = targetAvg.coerceIn(0, 100)
+        if (safeTarget == 0) return snapshot.mapValues { 0 }
+        if (safeTarget == 100) return snapshot.mapValues { 100 }
+        val snapAvg = snapshot.values.average()
+        if (snapAvg <= 0.0) return snapshot.mapValues { safeTarget }
+        val out = LinkedHashMap<String, Int>(snapshot.size)
+        if (safeTarget <= snapAvg) {
+            val ratio = safeTarget / snapAvg
+            for ((ip, v) in snapshot) {
+                out[ip] = (v * ratio).roundToInt().coerceIn(0, 100)
+            }
+        } else {
+            val denom = (100.0 - snapAvg).coerceAtLeast(1.0)
+            val t = ((safeTarget - snapAvg) / denom).coerceIn(0.0, 1.0)
+            for ((ip, v) in snapshot) {
+                out[ip] = (v + (100 - v) * t).roundToInt().coerceIn(0, 100)
+            }
+        }
+        return out
     }
 
     fun seekToSeconds(ip: String, seconds: Int) {
@@ -801,32 +1046,99 @@ object SonosMonitor {
         }
     }
 
+    private fun preferredBrowseIp(): String? =
+        activeSpeakerIp ?: speakers.values.firstOrNull { it.isCoordinator }?.ip ?: speakers.keys.firstOrNull()
+
+    fun getCachedFavorites(): List<BrowseItem> = cachedFavorites
+
+    fun getCachedQueue(): List<BrowseItem> = cachedQueue
+
+    internal fun warmLibraryCachesSync(force: Boolean = false) {
+        val ip = preferredBrowseIp() ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastLibraryWarmMs < LIBRARY_CACHE_TTL_MS) return
+        lastLibraryWarmMs = now
+        val q = browseContentDirectorySync(ip, "Q:0", 25, 0)
+        if (q.isNotEmpty()) cachedQueue = q
+        val favs = browseContentDirectorySync(ip, "FV:2", 25, 0)
+            .ifEmpty { browseContentDirectorySync(ip, "SQ:", 25, 0) }
+        if (favs.isNotEmpty()) cachedFavorites = favs
+    }
+
+    fun getActiveQueueTrackNumber(): Int {
+        val ip = activeSpeakerIp ?: return 0
+        return speakers[ip]?.queueTrackNumber ?: 0
+    }
+
     fun browseQueue(count: Int = 25, onResult: (List<BrowseItem>) -> Unit) {
-        browseContentDirectory("Q:0", count.coerceIn(1, 25), onResult)
+        actionExecutor.execute {
+            val ip = preferredBrowseIp()
+            val items = if (ip != null) browseContentDirectorySync(ip, "Q:0", count.coerceIn(1, 25), 0) else emptyList()
+            if (items.isNotEmpty()) cachedQueue = items
+            mainHandler.post { onResult(items) }
+        }
+    }
+
+    fun browseUpcomingQueue(count: Int = 6, onResult: (List<BrowseItem>) -> Unit) {
+        actionExecutor.execute {
+            val items = browseUpcomingQueueSync(count)
+            mainHandler.post { onResult(items) }
+        }
+    }
+
+    internal fun browseUpcomingQueueSync(count: Int = 6): List<BrowseItem> {
+        val ip = preferredBrowseIp() ?: return emptyList()
+        val curTrack = (speakers[ip]?.queueTrackNumber ?: 0).coerceAtLeast(0)
+        val startIdx = (curTrack - 1).coerceAtLeast(0)
+        val items = browseContentDirectorySync(ip, "Q:0", count.coerceIn(1, 25), startIdx)
+        MediaDiagnostics.recordSonosQueueFetch(items.size, curTrack, error = items.isEmpty() && curTrack > 0)
+        return items
+    }
+
+    fun forcePollNow() {
+        actionExecutor.execute {
+            MediaDiagnostics.record("SonosMonitor", "manual_repoll", "triggered via diagnostics/remote")
+            pollSpeakers()
+            warmLibraryCachesSync(force = true)
+        }
     }
 
     fun browseFavorites(count: Int = 25, onResult: (List<BrowseItem>) -> Unit) {
         actionExecutor.execute {
-            val ip = activeSpeakerIp ?: speakers.keys.firstOrNull()
+            val ip = preferredBrowseIp()
             if (ip == null) {
                 mainHandler.post { onResult(emptyList()) }
                 return@execute
             }
             val favs = browseContentDirectorySync(ip, "FV:2", count.coerceIn(1, 25))
             val combined = if (favs.isNotEmpty()) favs else browseContentDirectorySync(ip, "SQ:", count.coerceIn(1, 25))
+            if (combined.isNotEmpty()) cachedFavorites = combined
             mainHandler.post { onResult(combined) }
         }
     }
 
-    private fun browseContentDirectory(objectId: String, count: Int, onResult: (List<BrowseItem>) -> Unit) {
+    fun resumeOrPlayDefaultAsync() {
         actionExecutor.execute {
-            val ip = activeSpeakerIp ?: speakers.keys.firstOrNull()
-            val items = if (ip != null) browseContentDirectorySync(ip, objectId, count) else emptyList()
-            mainHandler.post { onResult(items) }
+            val ip = preferredBrowseIp() ?: return@execute
+            activeSpeakerIp = ip
+            warmLibraryCachesSync(force = cachedQueue.isEmpty() && cachedFavorites.isEmpty())
+            val firstFav = cachedFavorites.firstOrNull()
+            if (cachedQueue.isNotEmpty() || firstFav == null) {
+                MediaDiagnostics.record("SonosMonitor", "quick_resume_queue", "ip=$ip q=${cachedQueue.size}")
+                play(ip)
+            } else {
+                MediaDiagnostics.record("SonosMonitor", "quick_play_fav", "ip=$ip title='${firstFav.title}'")
+                playUriSync(ip, firstFav.uri, firstFav.metaXml)
+            }
         }
     }
 
-    private fun browseContentDirectorySync(ip: String, objectId: String, count: Int): List<BrowseItem> {
+    private fun browseContentDirectorySync(
+        ip: String,
+        objectId: String,
+        count: Int,
+        startIndex: Int = 0,
+    ): List<BrowseItem> {
         val resp = sendSoap(
             ip = ip,
             endpoint = "/MediaServer/ContentDirectory/Control",
@@ -835,13 +1147,13 @@ object SonosMonitor {
             bodyXml = "<ObjectID>${escapeXml(objectId)}</ObjectID>" +
                 "<BrowseFlag>BrowseDirectChildren</BrowseFlag>" +
                 "<Filter>*</Filter>" +
-                "<StartingIndex>0</StartingIndex>" +
+                "<StartingIndex>${startIndex.coerceAtLeast(0)}</StartingIndex>" +
                 "<RequestedCount>$count</RequestedCount>" +
                 "<SortCriteria></SortCriteria>"
         ) ?: return emptyList()
         val rawResult = extractTag(resp, "Result")
         if (rawResult.isEmpty()) return emptyList()
-        return parseDidlBrowseItems(unescapeXml(rawResult), ip)
+        return parseDidlBrowseItems(unescapeXml(rawResult), ip, startIndex)
     }
 
     fun jumpToQueueTrackAsync(trackNumber1Based: Int) {
@@ -861,51 +1173,56 @@ object SonosMonitor {
     fun playUriAsync(uri: String, metaXml: String = "") {
         if (uri.isBlank()) return
         actionExecutor.execute {
-            val ip = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return@execute
-            val spk = speakers[ip]
-            if (isQueueableFavoriteUri(uri) && spk != null && spk.uuid.isNotEmpty()) {
-                val addRes = sendSoap(
-                    ip = ip,
-                    endpoint = "/MediaRenderer/AVTransport/Control",
-                    service = "AVTransport:1",
-                    action = "AddURIToQueue",
-                    bodyXml = "<InstanceID>0</InstanceID>" +
-                        "<EnqueuedURI>${escapeXml(uri)}</EnqueuedURI>" +
-                        "<EnqueuedURIMetaData>${escapeXml(metaXml)}</EnqueuedURIMetaData>" +
-                        "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>" +
-                        "<EnqueueAsNext>1</EnqueueAsNext>"
-                )
-                val firstTrack = addRes?.let { extractTag(it, "FirstTrackNumberEnqueued").toIntOrNull() } ?: 0
-                val coordUuid = spk.coordinatorUuid.ifEmpty { spk.uuid }
+            val ip = preferredBrowseIp() ?: return@execute
+            playUriSync(ip, uri, metaXml)
+        }
+    }
+
+    private fun playUriSync(ip: String, uri: String, metaXml: String = "") {
+        if (uri.isBlank()) return
+        val spk = speakers[ip]
+        if (isQueueableFavoriteUri(uri) && spk != null && spk.uuid.isNotEmpty()) {
+            val addRes = sendSoap(
+                ip = ip,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "AddURIToQueue",
+                bodyXml = "<InstanceID>0</InstanceID>" +
+                    "<EnqueuedURI>${escapeXml(uri)}</EnqueuedURI>" +
+                    "<EnqueuedURIMetaData>${escapeXml(metaXml)}</EnqueuedURIMetaData>" +
+                    "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>" +
+                    "<EnqueueAsNext>1</EnqueueAsNext>"
+            )
+            val firstTrack = addRes?.let { extractTag(it, "FirstTrackNumberEnqueued").toIntOrNull() } ?: 0
+            val coordUuid = spk.coordinatorUuid.ifEmpty { spk.uuid }
+            sendSoap(
+                ip = ip,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "SetAVTransportURI",
+                bodyXml = "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:${escapeXml(coordUuid)}#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
+            )
+            if (firstTrack > 0) {
                 sendSoap(
                     ip = ip,
                     endpoint = "/MediaRenderer/AVTransport/Control",
                     service = "AVTransport:1",
-                    action = "SetAVTransportURI",
-                    bodyXml = "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:${escapeXml(coordUuid)}#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
+                    action = "Seek",
+                    bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>$firstTrack</Target>"
                 )
-                if (firstTrack > 0) {
-                    sendSoap(
-                        ip = ip,
-                        endpoint = "/MediaRenderer/AVTransport/Control",
-                        service = "AVTransport:1",
-                        action = "Seek",
-                        bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>$firstTrack</Target>"
-                    )
-                }
-                play(ip)
-            } else {
-                sendSoap(
-                    ip = ip,
-                    endpoint = "/MediaRenderer/AVTransport/Control",
-                    service = "AVTransport:1",
-                    action = "SetAVTransportURI",
-                    bodyXml = "<InstanceID>0</InstanceID>" +
-                        "<CurrentURI>${escapeXml(uri)}</CurrentURI>" +
-                        "<CurrentURIMetaData>${escapeXml(metaXml)}</CurrentURIMetaData>"
-                )
-                play(ip)
             }
+            play(ip)
+        } else {
+            sendSoap(
+                ip = ip,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "SetAVTransportURI",
+                bodyXml = "<InstanceID>0</InstanceID>" +
+                    "<CurrentURI>${escapeXml(uri)}</CurrentURI>" +
+                    "<CurrentURIMetaData>${escapeXml(metaXml)}</CurrentURIMetaData>"
+            )
+            play(ip)
         }
     }
 
@@ -924,7 +1241,13 @@ object SonosMonitor {
         for (g in groups) {
             for (m in g.members) {
                 if (m.invisible || m.ip.isEmpty()) continue
-                val existing = speakers[m.ip] ?: Speaker(ip = m.ip).also { speakers[m.ip] = it }
+                val existingKey = (if (m.uuid.isNotEmpty()) speakers.values.firstOrNull { it.uuid == m.uuid } else null)?.ip
+                    ?: speakers.values.firstOrNull { it.ip == m.ip }?.ip
+                    ?: speakers.values.firstOrNull {
+                        it.ip.substringBefore(':') == m.ip && (it.uuid.isEmpty() || m.uuid.isEmpty())
+                    }?.ip
+                    ?: m.ip
+                val existing = speakers[existingKey] ?: Speaker(ip = existingKey).also { speakers[existingKey] = it }
                 if (m.zoneName.isNotEmpty()) existing.roomName = m.zoneName
                 if (m.uuid.isNotEmpty()) existing.uuid = m.uuid
                 existing.coordinatorUuid = g.coordinatorUuid
@@ -939,15 +1262,16 @@ object SonosMonitor {
         endpoint: String,
         service: String,
         action: String,
-        bodyXml: String
+        bodyXml: String,
+        timeoutMs: Int = 2500,
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("http://$ip:$SONOS_PORT$endpoint")
+            val url = URL("${httpBaseForIp(ip)}$endpoint")
             conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
-            conn.connectTimeout = 2500
-            conn.readTimeout = 2500
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
             conn.setRequestProperty("SOAPACTION", "\"urn:schemas-upnp-org:service:$service#$action\"")
@@ -1024,6 +1348,51 @@ object SonosMonitor {
         }
     }
 
+    /**
+     * Extracts real audio format/bitrate/sample-rate telemetry from DIDL-Lite `<res ...>` attributes
+     * (never fabricates bitrates when the upstream stream omits them).
+     */
+    internal fun extractAudioQualityBadge(trackMetaXml: String, trackUri: String): String {
+        val resAttrs = Regex("""<res\b([^>]*)>""", RegexOption.IGNORE_CASE).find(trackMetaXml)?.groupValues?.get(1).orEmpty()
+        val proto = extractXmlAttr(resAttrs, "protocolInfo").lowercase()
+        val uriLower = trackUri.lowercase()
+
+        val codec = when {
+            proto.contains("flac") || uriLower.endsWith(".flac") -> "FLAC"
+            proto.contains("alac") || uriLower.endsWith(".m4a") && proto.contains("alac") -> "ALAC"
+            proto.contains("wav") || proto.contains("l16") || uriLower.endsWith(".wav") -> "PCM"
+            proto.contains("aac") || proto.contains("mp4") || uriLower.endsWith(".aac") -> "AAC"
+            proto.contains("mpeg") || proto.contains("mp3") || uriLower.endsWith(".mp3") -> "MP3"
+            proto.contains("ogg") || proto.contains("vorbis") || uriLower.endsWith(".ogg") -> "OGG"
+            proto.contains("opus") || uriLower.endsWith(".opus") -> "OPUS"
+            else -> ""
+        }
+
+        val sampleFreq = extractXmlAttr(resAttrs, "sampleFrequency").toIntOrNull() ?: 0
+        val bitDepth = extractXmlAttr(resAttrs, "bitsPerSample").toIntOrNull() ?: 0
+        val rawBitrate = extractXmlAttr(resAttrs, "bitrate").toIntOrNull() ?: 0
+        val kbps = when {
+            rawBitrate > 4000 -> ((rawBitrate * 8L) / 1000L).toInt()
+            rawBitrate in 32..4000 -> rawBitrate
+            else -> 0
+        }
+
+        val sampleSpec = if (sampleFreq > 0) {
+            val khz = if (sampleFreq % 1000 == 0) {
+                "${sampleFreq / 1000}kHz"
+            } else {
+                String.format(java.util.Locale.US, "%.1fkHz", sampleFreq / 1000f)
+            }
+            if (bitDepth > 0) "$bitDepth-bit/$khz" else khz
+        } else ""
+
+        val parts = ArrayList<String>(3)
+        if (codec.isNotEmpty()) parts.add(codec)
+        if (sampleSpec.isNotEmpty()) parts.add(sampleSpec)
+        if (kbps > 0) parts.add("$kbps kbps")
+        return parts.joinToString(" · ")
+    }
+
     internal fun isQueueableFavoriteUri(uri: String): Boolean {
         val lower = uri.trim().lowercase()
         if (lower.isEmpty()) return false
@@ -1094,10 +1463,10 @@ object SonosMonitor {
         return groups
     }
 
-    internal fun parseDidlBrowseItems(didlXml: String, speakerIp: String): List<BrowseItem> {
+    internal fun parseDidlBrowseItems(didlXml: String, speakerIp: String, startIndex: Int = 0): List<BrowseItem> {
         val items = ArrayList<BrowseItem>()
         val nodeRegex = Regex("""<(item|container)\b([^>]*)>(.*?)</\1>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        var idx = 1
+        var idx = startIndex.coerceAtLeast(0) + 1
         for (m in nodeRegex.findAll(didlXml)) {
             val attrs = m.groupValues[2]
             val body = m.groupValues[3]
@@ -1114,7 +1483,7 @@ object SonosMonitor {
             val fullArt = when {
                 rawArt.isEmpty() -> ""
                 rawArt.startsWith("http", ignoreCase = true) -> rawArt
-                speakerIp.isNotEmpty() -> "http://$speakerIp:$SONOS_PORT$rawArt"
+                speakerIp.isNotEmpty() -> "${httpBaseForIp(speakerIp)}$rawArt"
                 else -> rawArt
             }
             val fullMeta = resMd.ifEmpty { "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">${m.value}</DIDL-Lite>" }
@@ -1247,5 +1616,87 @@ object SonosMonitor {
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
+    }
+
+    fun buildDiagnosticsJson(): org.json.JSONObject {
+        val spkArr = org.json.JSONArray()
+        for (s in speakers.values.sortedBy { it.roomName.lowercase() }) {
+            spkArr.put(
+                org.json.JSONObject()
+                    .put("ip", s.ip)
+                    .put("roomName", s.roomName)
+                    .put("uuid", s.uuid)
+                    .put("isCoordinator", s.isCoordinator)
+                    .put("isPlaying", s.isPlaying)
+                    .put("volume", s.volume)
+                    .put("title", s.title)
+                    .put("queueTrackNumber", s.queueTrackNumber)
+                    .put("trackUri", s.trackUri)
+                    .put("playMode", s.playMode)
+            )
+        }
+        return org.json.JSONObject()
+            .put("activeSpeakerIp", activeSpeakerIp ?: "")
+            .put("wasPlayingSonos", wasPlayingSonos)
+            .put("stoppedPollStreak", stoppedPollStreak)
+            .put("groupMuted", groupMuted)
+            .put("groupLabel", getActiveGroupLabel())
+            .put("queueTrackNumber", getActiveQueueTrackNumber())
+            .put("speakers", spkArr)
+    }
+
+    internal fun drainExecutorsForTest(timeoutMs: Long = 2000L) {
+        val latch = CountDownLatch(1)
+        actionExecutor.execute { latch.countDown() }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    internal fun resetForTest() {
+        speakers.clear()
+        activeSpeakerIp = null
+        wasPlayingSonos = false
+        pollCycleCount = 0
+        stoppedPollStreak = 0
+        pendingGroupVolume.set(-1)
+        groupVolumeSnapshot.clear()
+        snapshotGroupKey = ""
+        groupMuted = false
+        needUnmuteOnNextVol.set(false)
+        cachedFavorites = emptyList()
+        cachedQueue = emptyList()
+        lastLibraryWarmMs = 0L
+    }
+
+    internal fun registerTestSpeaker(
+        ip: String,
+        roomName: String,
+        uuid: String,
+        coordinatorUuid: String = uuid,
+        isCoordinator: Boolean = (uuid == coordinatorUuid),
+        volume: Int = 50,
+    ) {
+        speakers[ip] = Speaker(
+            ip = ip,
+            roomName = roomName,
+            uuid = uuid,
+            coordinatorUuid = coordinatorUuid,
+            isCoordinator = isCoordinator,
+            volume = volume,
+        )
+    }
+
+    internal fun pollSpeakersForTest() = pollSpeakers()
+
+    internal fun setActiveGroupMuteForTest(muted: Boolean) = setActiveGroupMute(muted)
+
+    internal fun applyAndSendGroupVolumeForTest(targetAvg: Int) {
+        val safe = targetAvg.coerceIn(0, 100)
+        val members = getActiveGroupMembers()
+        val snap = ensureGroupSnapshot(members)
+        val targets = scaleGroupVolumes(snap, safe)
+        for ((ip, v) in targets) {
+            speakers[ip]?.volume = v
+            setVolume(ip, v)
+        }
     }
 }
