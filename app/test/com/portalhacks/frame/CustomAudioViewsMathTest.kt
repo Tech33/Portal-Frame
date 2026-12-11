@@ -63,4 +63,13 @@ class CustomAudioViewsMathTest {
         assertEquals("3:45", SquigglySeekBarView.formatMmSs(225))
         assertEquals("1:02:05", SquigglySeekBarView.formatMmSs(3725))
     }
+
+    @Test
+    fun rotaryDialLabelAdaptsToActivePlaybackSource() {
+        assertEquals("SONOS DIAL", RotaryVolumeDialView.formatDialLabel(MediaMonitor.PlaybackOrigin.SONOS))
+        assertEquals("MA VOLUME", RotaryVolumeDialView.formatDialLabel(MediaMonitor.PlaybackOrigin.SENDSPIN))
+        assertEquals("AIRPLAY VOL", RotaryVolumeDialView.formatDialLabel(MediaMonitor.PlaybackOrigin.AIRPLAY))
+        assertEquals("SPOTIFY VOL", RotaryVolumeDialView.formatDialLabel(MediaMonitor.PlaybackOrigin.SPOTIFY))
+        assertEquals("PORTAL VOL", RotaryVolumeDialView.formatDialLabel(MediaMonitor.PlaybackOrigin.OTHER))
+    }
 }

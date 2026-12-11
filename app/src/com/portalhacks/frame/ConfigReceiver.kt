@@ -191,6 +191,7 @@ class ConfigReceiver : BroadcastReceiver() {
         // Slideshow settings (written by PhotosActivity, read by SlideshowController).
         const val KEY_DELAY_MS = "delay_ms"     // ms each photo is held
         const val KEY_SHUFFLE = "shuffle"       // boolean: random order
+        const val KEY_SYNC_PORTALS = "sync_slideshow_portals" // boolean: wall-clock sync across Portals
         const val KEY_FADE_MS = "fade_ms"       // ms auto crossfade duration
         const val KEY_TRANSITION = "transition" // string: slideshow transition mode
         const val KEY_PAIRS = "pairs"           // boolean: pair two photos to fill the screen
@@ -380,10 +381,11 @@ class ConfigReceiver : BroadcastReceiver() {
         const val MAX_MEDIA_WIDGET_SCALE = 1.6f
         const val DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT = 15_000L // 15 seconds default
         const val DEFAULT_MEDIA_WIDGET_SHOW_VISUALIZER = true
+        const val DEFAULT_SYNC_PORTALS = false
 
         // ADB-settable boolean extras (extra name -> pref key) for quick testing
         private val BOOL_EXTRAS = arrayOf(
-            arrayOf("shuffle", KEY_SHUFFLE), arrayOf("pairs", KEY_PAIRS), arrayOf("ken_burns", KEY_KEN_BURNS),
+            arrayOf("shuffle", KEY_SHUFFLE), arrayOf("sync_slideshow_portals", KEY_SYNC_PORTALS), arrayOf("pairs", KEY_PAIRS), arrayOf("ken_burns", KEY_KEN_BURNS),
             arrayOf("clock", KEY_CLOCK), arrayOf("weather_fahrenheit", KEY_WEATHER_FAHRENHEIT),
             arrayOf("clock_low_light", KEY_CLOCK_LOW_LIGHT), arrayOf("night_clock", KEY_NIGHT_CLOCK),
             arrayOf("night", KEY_NIGHT), arrayOf("on_this_day", KEY_ON_THIS_DAY),

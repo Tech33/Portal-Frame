@@ -1358,13 +1358,15 @@ class SettingsActivity : ComponentActivity() {
                 Divider()
                 ToggleRow("Shuffle photos", ConfigReceiver.KEY_SHUFFLE, false, iconRes = R.drawable.ic_shuffle, iconBg = Color(0xFF007AFF))
                 Divider()
+                ToggleRow("Sync photos across Portals", ConfigReceiver.KEY_SYNC_PORTALS, ConfigReceiver.DEFAULT_SYNC_PORTALS, iconRes = R.drawable.ic_speaker_group, iconBg = Color(0xFF30B0C7))
+                Divider()
                 ToggleRow("Smart photo pairing", ConfigReceiver.KEY_PAIRS, true, iconRes = R.drawable.ic_pairs, iconBg = Color(0xFFFF9500))
                 Divider()
                 ToggleRow("Photo captions & location", ConfigReceiver.KEY_CAPTIONS, true, iconRes = R.drawable.ic_captions, iconBg = Color(0xFF5AC8FA))
                 Divider()
                 ToggleRow("On This Day memories", ConfigReceiver.KEY_ON_THIS_DAY, true, iconRes = R.drawable.ic_memories, iconBg = Color(0xFF34C759))
             }
-            CardFooter("Smart pairing places two portrait photos side-by-side to fill wide displays. Fill Blur softens letterbox margins.")
+            CardFooter("Smart pairing places two portrait photos side-by-side. Sync keeps all Portals on the exact same photo using clock alignment with zero extra network load.")
         }
 
         val cardDisplayAccessibility: @Composable () -> Unit = {

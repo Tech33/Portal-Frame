@@ -184,4 +184,49 @@ class CloudRelayPollerTest {
         assertTrue(CloudRelayPoller.parseCompanionInstallCommand("#install:apk:abc123") == null)
         assertTrue(CloudRelayPoller.parseCompanionInstallCommand("Happy Birthday!") == null)
     }
+
+    @Test
+    fun controlCommandsAreNeverDisplayedAsPersistentBanners() {
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#install:sonos:CA80"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#install:spotify:AB12"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#update:CA80"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#sendspin:CA80"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#rename:CA80:Kitchen"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#syncphotos:on"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("__CLEAR__"))
+
+        assertFalse(CloudRelayPoller.isControlCommandMessage("Happy Birthday Mom!"))
+        assertFalse(CloudRelayPoller.isControlCommandMessage("Dinner at 7pm #family"))
+        assertFalse(CloudRelayPoller.isControlCommandMessage(""))
+    }
+
+    @Test
+    fun syncedSlideshowPermutationAndSlotsMatchAcrossPortalsWithDifferentInputOrders() {
+        val portalASlides = (1..12).map { Slide(id = "photo_$it", caption = null) }
+        val portalBSlides = portalASlides.reversed()
+
+        // Same day + shuffled: exact same permutation on both Portals despite reversed fetch order
+        val orderA = SlideshowController.computeSyncedPermutation(portalASlides, shuffle = true, epochDay = 20100L)
+        val orderB = SlideshowController.computeSyncedPermutation(portalBSlides, shuffle = true, epochDay = 20100L)
+        assertEquals(orderA.map { it.id }, orderB.map { it.id })
+
+        // Different day produces a fresh permutation
+        val nextDayOrder = SlideshowController.computeSyncedPermutation(portalASlides, shuffle = true, epochDay = 20101L)
+        assertTrue(orderA.map { it.id } != nextDayOrder.map { it.id })
+
+        // Unshuffled falls back to canonical ID order
+        val sortedA = SlideshowController.computeSyncedPermutation(portalBSlides, shuffle = false, epochDay = 20100L)
+        assertEquals(portalASlides.sortedBy { it.id }.map { it.id }, sortedA.map { it.id })
+
+        // Wall-clock slot + alignment delay matches across Portals booting mid-interval
+        val intervalMs = 15_000L
+        val slotStartMs = 1_765_000_005_000L // exact multiple of 15,000 ms
+        val slot1 = SlideshowController.computeSyncedSlideSlotIndex(nowMs = slotStartMs + 2_000L, intervalMs = intervalMs, itemCount = 12)
+        val slot2 = SlideshowController.computeSyncedSlideSlotIndex(nowMs = slotStartMs + 14_500L, intervalMs = intervalMs, itemCount = 12)
+        val nextSlot = SlideshowController.computeSyncedSlideSlotIndex(nowMs = slotStartMs + 15_000L, intervalMs = intervalMs, itemCount = 12)
+        assertEquals(slot1, slot2)
+        assertEquals((slot1 + 1) % 12, nextSlot)
+        assertEquals(13_000L, SlideshowController.computeSyncedNextDelayMs(nowMs = slotStartMs + 2_000L, intervalMs = intervalMs))
+        assertEquals(500L, SlideshowController.computeSyncedNextDelayMs(nowMs = slotStartMs + 14_500L, intervalMs = intervalMs))
+    }
 }

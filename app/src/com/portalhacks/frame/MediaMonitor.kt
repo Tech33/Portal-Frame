@@ -735,6 +735,12 @@ object MediaMonitor {
             notifyListeners()
             return
         }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN && sendspinActionCallback != null) {
+            sendspinActionCallback?.invoke("seek", sec)
+            currentState = currentState.copy(elapsedSec = sec)
+            notifyListeners()
+            return
+        }
         try {
             activeController?.transportControls?.seekTo(posMs)
         } catch (e: Exception) {

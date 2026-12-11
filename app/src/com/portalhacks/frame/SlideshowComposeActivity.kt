@@ -169,13 +169,17 @@ class SlideshowComposeActivity : ComponentActivity() {
         val trimmed = msg.trim()
         if (trimmed.isEmpty()) return
 
-        // 0. Remote Update Command: #update or #ota
+        // 0. Remote Update Command: #update, #ota, or #update:<targetId>
         if (trimmed.equals("#update", ignoreCase = true) || trimmed.equals("#ota", ignoreCase = true) ||
-            trimmed.contains("#update") || trimmed.contains("#ota")) {
-            controller.showTemporaryBanner("⬇️ Checking and downloading update in background...")
-            if (!fromPoller) {
-                AutoUpdateWorker.triggerNow(this) { status ->
-                    controller.showTemporaryBanner(status)
+            trimmed.startsWith("#update:", ignoreCase = true) || trimmed.startsWith("#ota:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2) parts[1].trim() else "all"
+            if (CloudRelayPoller.matchesDevice(this, targetId)) {
+                controller.showTemporaryBanner("⬇️ Checking and downloading update in background...")
+                if (!fromPoller) {
+                    AutoUpdateWorker.triggerNow(this) { status ->
+                        controller.showTemporaryBanner(status)
+                    }
                 }
             }
             return
@@ -193,7 +197,19 @@ class SlideshowComposeActivity : ComponentActivity() {
             return
         }
 
-        // 0.2 Remote Companion App Install Command: #install:spotify, #install:sonos, #install:apk|url
+        // 0.15 Remote Multi-Portal Photo Sync Toggle: #syncphotos:on / #syncphotos:off
+        if (trimmed.startsWith("#syncphotos", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val enable = parts.getOrNull(1)?.trim()?.lowercase(Locale.US)?.let {
+                it == "on" || it == "true" || it == "1"
+            } ?: true
+            prefs.edit().putBoolean(ConfigReceiver.KEY_SYNC_PORTALS, enable).apply()
+            controller.reloadSettings()
+            controller.showTemporaryBanner(if (enable) "🔄 Synced slideshow enabled across Portals" else "Synced slideshow turned off")
+            return
+        }
+
+        // 0.2 Remote Companion App Install Command: #install:spotify, #install:sonos[:targetId], #install:apk:targetId|url
         CloudRelayPoller.parseCompanionInstallCommand(trimmed)?.let { req ->
             if (CloudRelayPoller.matchesDevice(this, req.targetId)) {
                 val label = when (req.appSlug) {
@@ -217,8 +233,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                         }
                     }
                 }
-                return
             }
+            return
         }
 
         // 0.3 Remote Sendspin Reconnect Command: #reconnect:sendspin or #sendspin
@@ -235,8 +251,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                 if (!fromPoller) {
                     SendspinManager.restart(this)
                 }
-                return
             }
+            return
         }
 
         // 0.5 Remote Channel Switch Command: #channel:<name>, #setchannel:<name>, or #family:<name>
@@ -265,8 +281,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                     sendBroadcast(Intent(ConfigReceiver.ACTION_SET_NICKNAME).putExtra("nickname", newName))
                 }
                 controller.showTemporaryBanner("✏️ Portal renamed to: $newName")
-                return
             }
+            return
         }
 
         // 0.9 Remote Enable All Albums: #enableallalbums, #enableall, #enablealbums

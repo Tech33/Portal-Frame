@@ -100,6 +100,10 @@ object SendspinManager {
         private set
     @Volatile var currentAudioQuality: String = ""
         private set
+    @Volatile var currentElapsedSec: Int = 0
+        private set
+    @Volatile var currentDurationSec: Int = 0
+        private set
     @Volatile private var currentArtwork: Bitmap? = null
 
     interface StateListener {
@@ -287,6 +291,9 @@ object SendspinManager {
             .put("inCall", wasInCall)
             .put("resumePending", resumePlaybackAfterCall)
 
+    internal fun progressMsToSec(ms: Long): Int =
+        if (ms > 0L) (ms / 1000L).toInt().coerceAtLeast(0) else 0
+
     internal fun formatAudioQuality(codec: String, sampleRate: Int, bitDepth: Int, channels: Int): String {
         if (sampleRate <= 0 || bitDepth <= 0 || channels <= 0) return ""
         val kbps = ((sampleRate.toLong() * bitDepth * channels) / 1000L).toInt().coerceAtLeast(1)
@@ -417,6 +424,8 @@ object SendspinManager {
         multicastLock = null
         currentClientState = ClientState.IDLE
         connectedServerName = ""
+        currentElapsedSec = 0
+        currentDurationSec = 0
         clearSendspinMediaIfActive()
         notifyStateChanged()
     }
@@ -499,6 +508,11 @@ object SendspinManager {
                 "volume" -> {
                     val vol = (arg as? Int)?.coerceIn(0, 100)
                     if (vol != null) c.sendControllerCommand("volume", volume = vol)
+                }
+                "seek" -> {
+                    val sec = (arg as? Int)?.coerceAtLeast(0) ?: 0
+                    currentElapsedSec = sec
+                    c.sendSeek(sec * 1000L)
                 }
             }
         }
@@ -636,6 +650,14 @@ object SendspinManager {
                     ?: md.albumArtist.orFallback(currentArtist)
                     ?: "").trim()
                 currentAlbum = (md.album.orFallback(currentAlbum) ?: "").trim()
+                val prog = md.progress
+                if (prog != null) {
+                    currentElapsedSec = progressMsToSec(prog.trackProgress)
+                    currentDurationSec = progressMsToSec(prog.trackDuration)
+                } else if (currentTitle != prevTitle) {
+                    currentElapsedSec = 0
+                    currentDurationSec = 0
+                }
                 if (currentTitle != prevTitle && currentTitle.isNotEmpty()) {
                     // Preserve fresh artwork if server sent artwork first, else await new binary frame
                 }
@@ -678,6 +700,8 @@ object SendspinManager {
                         currentTitle = ""
                         currentArtist = ""
                         currentAlbum = ""
+                        currentElapsedSec = 0
+                        currentDurationSec = 0
                         currentArtwork = null
                         if (MediaMonitor.classifySource(MediaMonitor.currentState.source) == MediaMonitor.PlaybackOrigin.SENDSPIN) {
                             MediaMonitor.clear()
@@ -699,6 +723,9 @@ object SendspinManager {
             packageName = ctx.packageName,
             deviceName = ConfigReceiver.getDeviceDisplayName(ctx),
             volume = MediaMonitor.getStreamVolumePercent(ctx),
+            elapsedSec = currentElapsedSec,
+            durationSec = currentDurationSec,
+            canSeek = currentDurationSec > 0,
             audioQuality = currentAudioQuality
         )
     }

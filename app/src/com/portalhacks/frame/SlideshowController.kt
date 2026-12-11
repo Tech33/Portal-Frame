@@ -228,16 +228,25 @@ class SlideshowController(
     private var lastUserVolumeChangeMs: Long = 0L
     private var lastSentVolumeMs: Long = 0L
     private var lastAccentColor: Int = 0xFF1DB954.toInt()
+    private var lastLaunchedMusicId: String = ""
+    private var lastLaunchedMusicAtMs: Long = 0L
     private val volumeDrawerAutoCollapseRunnable = Runnable { setVolumeDrawerExpanded(false) }
     private lateinit var pauseHaIconBtn: ImageView
     private lateinit var pauseRemoteQrOverlay: FrameLayout
     private lateinit var pauseRemoteQrImage: ImageView
     private lateinit var pauseRemoteQrIpText: TextView
     private lateinit var pauseRemoteQrPortalText: TextView
-    private lateinit var spotifyShortcutButton: LinearLayout
-    private lateinit var maShortcutButton: LinearLayout
-    private lateinit var sonosShortcutButton: LinearLayout
+    private lateinit var musicShortcutButton: LinearLayout
     private lateinit var musicShortcutsContainer: LinearLayout
+    private lateinit var musicPickerOverlay: FrameLayout
+    private lateinit var musicPickerList: LinearLayout
+    private var musicPickerOpen: Boolean = false
+    private val musicPickerAutoDismissRunnable = Runnable { dismissMusicPicker() }
+    private val sendspinShortcutListener = object : SendspinManager.StateListener {
+        override fun onSendspinStateChanged(connected: Boolean, state: com.sendspin.protocol.ClientState, serverName: String) {
+            handler.post { updateOverlayShortcuts() }
+        }
+    }
     private lateinit var actionMenuExit: TextView
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
     private val stageProgressTick: Runnable = object : Runnable {
@@ -454,6 +463,8 @@ class SlideshowController(
     private var transitionMode: String = ConfigReceiver.DEFAULT_TRANSITION // single selected slideshow transition mode
     private var use24Hour: Boolean = ConfigReceiver.DEFAULT_CLOCK_24H
     private var shuffle: Boolean = false // play photos in random order
+    private var syncPortals: Boolean = ConfigReceiver.DEFAULT_SYNC_PORTALS // wall-clock sync across all Portals
+    private var lastSyncEpochDay: Long = -1L
     private var recentFirst: Boolean = ConfigReceiver.DEFAULT_RECENT_FIRST // sort newest photos first
     private var forceDescending: Boolean = false // override shuffle to enforce strict reverse-chronological playback
     private var forceAddedOrder: Boolean = false // override shuffle to play newest-added slides first
@@ -872,10 +883,8 @@ class SlideshowController(
         root.addView(clockEditHint)
         root.addView(buildTouchOverlay())
         initPlayButton()
-        initSpotifyShortcut()
-        initMusicAssistantShortcut()
-        initSonosShortcut()
         initMusicShortcutsContainer()
+        initMusicPickerOverlay()
         initNowPlaying()
         initNowPlayingStage()
         root.addView(clockExit)
@@ -884,7 +893,10 @@ class SlideshowController(
         root.addView(playButtonOverlay)
         root.addView(actionMenuBackdrop)
         root.addView(actionMenuCard)
+        root.addView(musicPickerOverlay)
         root.addView(nowPlayingStageBackdrop)
+        SendspinManager.addStateListener(sendspinShortcutListener)
+        SonosMonitor.onSpeakersDiscovered = { handler.post { updateOverlayShortcuts() } }
         clockBox.post { applyClockTransformNow() } // apply saved position/size once laid out
         dateLine.post { applyDateTransformNow() } // apply saved date position/size once laid out
         clockOnlyBox.post { applyClockOnlyTransformNow() }
@@ -946,14 +958,6 @@ class SlideshowController(
         setOnClickListener { onClickAction() }
     }
 
-    private fun initSpotifyShortcut() {
-        spotifyShortcutButton = createMusicShortcutButton(R.drawable.ic_spotify, "Spotify") {
-            if (!CompanionAppInstaller.launchSpotify(context)) {
-                MediaMonitor.launchApp(context)
-            }
-        }
-    }
-
     private fun createAccentShortcutPill(
         iconRes: Int,
         labelText: String,
@@ -967,28 +971,6 @@ class SlideshowController(
         (getChildAt(0) as? ImageView)?.setColorFilter(iconTint)
     }
 
-    private fun initMusicAssistantShortcut() {
-        maShortcutButton = createAccentShortcutPill(
-            iconRes = R.drawable.ic_music,
-            labelText = "Music Assistant",
-            strokeColor = 0x80FF6B35.toInt(),
-            iconTint = 0xFFFF6B35.toInt(),
-        ) {
-            launchMusicAssistantUi()
-        }
-    }
-
-    private fun initSonosShortcut() {
-        sonosShortcutButton = createAccentShortcutPill(
-            iconRes = R.drawable.ic_sonos,
-            labelText = "Sonos",
-            strokeColor = 0x80E87722.toInt(),
-            iconTint = 0xFFE87722.toInt(),
-        ) {
-            launchSonosUi()
-        }
-    }
-
     private fun dispatchWebShortcut(callback: (() -> Unit)?, fallbackAction: String) {
         if (callback != null) {
             callback()
@@ -997,10 +979,15 @@ class SlideshowController(
         }
     }
 
-    private fun launchMusicAssistantUi() =
+    private fun launchMusicAssistantUi() {
+        lastLaunchedMusicId = "ma"
+        lastLaunchedMusicAtMs = System.currentTimeMillis()
         dispatchWebShortcut(onLaunchMusicAssistant, ConfigReceiver.ACTION_SHOW_MUSIC_ASSISTANT)
+    }
 
     private fun launchSonosUi() {
+        lastLaunchedMusicId = "sonos"
+        lastLaunchedMusicAtMs = System.currentTimeMillis()
         if (SonosMonitor.hasDiscoveredSpeakers()) {
             openSonosQuickLauncher()
         } else {
@@ -1027,6 +1014,14 @@ class SlideshowController(
     }
 
     private fun initMusicShortcutsContainer() {
+        musicShortcutButton = createAccentShortcutPill(
+            iconRes = R.drawable.ic_music,
+            labelText = "Music",
+            strokeColor = 0x52FFFFFF,
+            iconTint = Color.WHITE,
+        ) {
+            openMusicPickerPopup()
+        }
         musicShortcutsContainer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1041,86 +1036,213 @@ class SlideshowController(
                 rightMargin = Ui.dp(context, 24f)
             }
             layoutParams = scLp
-            addView(maShortcutButton)
-            addView(sonosShortcutButton)
-            addView(spotifyShortcutButton)
+            addView(musicShortcutButton)
+        }
+    }
+
+    private fun initMusicPickerOverlay() {
+        musicPickerOverlay = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(0x99000000.toInt())
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dismissMusicPicker() }
+        }
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val w = min((reqW * 0.78f).toInt().coerceAtLeast(Ui.dp(context, 320f)), Ui.dp(context, 440f))
+            layoutParams = FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            background = Ui.roundRect(0xEE161922.toInt(), Ui.dp(context, 26f)).apply {
+                setStroke(Ui.dp(context, 1.2f), 0x33FFFFFF)
+            }
+            setPadding(Ui.dp(context, 20f), Ui.dp(context, 18f), Ui.dp(context, 20f), Ui.dp(context, 20f))
+            elevation = Ui.dp(context, 18f).toFloat()
+            isClickable = true
+        }
+        val hdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(context, 14f)
+            }
+            addView(TextView(context).apply {
+                text = "Play Music With"
+                setTextColor(Color.WHITE)
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(TextView(context).apply {
+                text = "✕"
+                setTextColor(0xCCFFFFFF.toInt())
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                gravity = Gravity.CENTER
+                background = Ui.roundRect(0x26FFFFFF, Ui.dp(context, 16f))
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 32f), Ui.dp(context, 32f))
+                isClickable = true
+                setOnClickListener { dismissMusicPicker() }
+            })
+        }
+        musicPickerList = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        card.addView(hdr)
+        card.addView(musicPickerList)
+        musicPickerOverlay.addView(card)
+    }
+
+    private fun currentMusicSources(): List<MusicSourceOption> {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val hasExplicitMaUrl = !(prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL).isNullOrBlank())
+        val sendspinHost = SendspinManager.activeServerHost()
+            ?: prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST)
+        val haUrl = prefs.getString(ConfigReceiver.KEY_HA_URL, ConfigReceiver.DEFAULT_HA_URL)
+        val maEndpointResolved = SendspinManager.resolveMusicAssistantWebUrl(
+            explicitMaUrl = prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL),
+            sendspinHostOrUrl = sendspinHost,
+            haUrl = haUrl
+        )
+        return resolveAvailableMusicSources(
+            sonosEnabled = prefs.getBoolean(ConfigReceiver.KEY_SONOS_SHORTCUT, ConfigReceiver.DEFAULT_SONOS_SHORTCUT),
+            sonosSpeakerCount = SonosMonitor.getSpeakersSnapshot().size,
+            sonosGroupLabel = SonosMonitor.getActiveGroupLabel(),
+            maEnabled = prefs.getBoolean(ConfigReceiver.KEY_MA_SHORTCUT, ConfigReceiver.DEFAULT_MA_SHORTCUT),
+            sendspinConnected = SendspinManager.isConnected,
+            sendspinServerName = SendspinManager.connectedServerName,
+            hasMaEndpoint = hasExplicitMaUrl || !maEndpointResolved.isNullOrBlank(),
+            spotifyEnabled = prefs.getBoolean(ConfigReceiver.KEY_SPOTIFY_SHORTCUT, ConfigReceiver.DEFAULT_SPOTIFY_SHORTCUT),
+            spotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(context),
+        )
+    }
+
+    private fun openMusicPickerPopup() {
+        if (!::musicPickerOverlay.isInitialized || clockOnly) return
+        val sources = currentMusicSources()
+        if (sources.isEmpty()) {
+            updateOverlayShortcuts()
+            return
+        }
+        musicPickerList.removeAllViews()
+        sources.forEachIndexed { idx, opt ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.roundRect(0x1EFFFFFF, Ui.dp(context, 16f)).apply {
+                    setStroke(Ui.dp(context, 1f), (opt.accentColor and 0x00FFFFFF) or 0x55000000)
+                }
+                setPadding(Ui.dp(context, 14f), Ui.dp(context, 12f), Ui.dp(context, 16f), Ui.dp(context, 12f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx < sources.lastIndex) bottomMargin = Ui.dp(context, 10f)
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dismissMusicPicker()
+                    lastLaunchedMusicId = opt.id
+                    lastLaunchedMusicAtMs = System.currentTimeMillis()
+                    when (opt.id) {
+                        "sonos" -> launchSonosUi()
+                        "ma" -> launchMusicAssistantUi()
+                        "spotify" -> if (!CompanionAppInstaller.launchSpotify(context)) {
+                            MediaMonitor.launchApp(context)
+                        }
+                    }
+                }
+            }
+            val iconBox = FrameLayout(context).apply {
+                val boxSize = Ui.dp(context, 42f)
+                layoutParams = LinearLayout.LayoutParams(boxSize, boxSize).apply {
+                    marginEnd = Ui.dp(context, 14f)
+                    rightMargin = Ui.dp(context, 14f)
+                }
+                background = Ui.roundRect((opt.accentColor and 0x00FFFFFF) or 0x29000000, Ui.dp(context, 12f))
+                addView(ImageView(context).apply {
+                    setImageResource(opt.iconRes)
+                    setColorFilter(opt.accentColor)
+                    layoutParams = FrameLayout.LayoutParams(Ui.dp(context, 22f), Ui.dp(context, 22f), Gravity.CENTER)
+                })
+            }
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(context).apply {
+                    text = opt.title
+                    setTextColor(Color.WHITE)
+                    typeface = Ui.bold(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+                })
+                addView(TextView(context).apply {
+                    text = opt.subtitle
+                    setTextColor(0xB8FFFFFF.toInt())
+                    typeface = Ui.medium(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+            val chevron = TextView(context).apply {
+                text = "›"
+                setTextColor(0x88FFFFFF.toInt())
+                typeface = Ui.bold(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            }
+            row.addView(iconBox)
+            row.addView(textCol)
+            row.addView(chevron)
+            applySpringTouch(row)
+            musicPickerList.addView(row)
+        }
+        musicPickerOpen = true
+        musicPickerOverlay.bringToFront()
+        musicPickerOverlay.alpha = 0f
+        musicPickerOverlay.visibility = View.VISIBLE
+        musicPickerOverlay.animate().alpha(1f).setDuration(180).start()
+        handler.removeCallbacks(musicPickerAutoDismissRunnable)
+        handler.postDelayed(musicPickerAutoDismissRunnable, 20_000L)
+    }
+
+    private fun dismissMusicPicker() {
+        handler.removeCallbacks(musicPickerAutoDismissRunnable)
+        musicPickerOpen = false
+        if (::musicPickerOverlay.isInitialized && musicPickerOverlay.visibility == View.VISIBLE) {
+            musicPickerOverlay.animate().alpha(0f).setDuration(150).withEndAction {
+                musicPickerOverlay.visibility = View.GONE
+                musicPickerOverlay.alpha = 1f
+            }.start()
         }
     }
 
     /**
-     * Updates visibility of corner overlay shortcuts:
-     * - Bottom-right Music Assistant, Sonos, and Spotify pills: visible when enabled,
-     *   slideshow is not in clock-only mode, and no media pill is active.
+     * Updates visibility of the unified bottom-right "Music" pill:
+     * visible whenever at least one music source is available on the network / device,
+     * slideshow is not in clock-only mode, and no media pill is active.
      */
     fun updateOverlayShortcuts() {
-        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-
         val isMediaActive = (lastMediaState?.isPlaying == true) ||
             (::nowPlayingCard.isInitialized && nowPlayingCard.visibility == View.VISIBLE)
 
-        val spotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(context)
-        val spotifyPrefEnabled = prefs.getBoolean(
-            ConfigReceiver.KEY_SPOTIFY_SHORTCUT,
-            ConfigReceiver.DEFAULT_SPOTIFY_SHORTCUT
-        )
-        val shouldShowSpotify = spotifyInstalled && spotifyPrefEnabled && !clockOnly && !isMediaActive
-
-        val maPrefEnabled = prefs.getBoolean(
-            ConfigReceiver.KEY_MA_SHORTCUT,
-            ConfigReceiver.DEFAULT_MA_SHORTCUT
-        )
-        val sendspinEnabled = prefs.getBoolean(
-            ConfigReceiver.KEY_SENDSPIN_ENABLED,
-            ConfigReceiver.DEFAULT_SENDSPIN_ENABLED
-        )
-        val hasExplicitMaUrl = !(prefs.getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL).isNullOrBlank())
-        val shouldShowMa = maPrefEnabled && (sendspinEnabled || hasExplicitMaUrl) && !clockOnly && !isMediaActive
-
-        val sonosPrefEnabled = prefs.getBoolean(
-            ConfigReceiver.KEY_SONOS_SHORTCUT,
-            ConfigReceiver.DEFAULT_SONOS_SHORTCUT
-        )
-        val shouldShowSonos = sonosPrefEnabled && !clockOnly && !isMediaActive
-
-        val visiblePills = mutableListOf<LinearLayout>()
-        if (::maShortcutButton.isInitialized) {
-            maShortcutButton.visibility = if (shouldShowMa) View.VISIBLE else View.GONE
-            if (shouldShowMa) {
-                maShortcutButton.alpha = 0.94f
-                visiblePills.add(maShortcutButton)
-            }
+        val shouldShowMusic = !clockOnly && !isMediaActive && currentMusicSources().isNotEmpty()
+        if (::musicShortcutButton.isInitialized) {
+            musicShortcutButton.visibility = if (shouldShowMusic) View.VISIBLE else View.GONE
+            musicShortcutButton.alpha = 0.94f
         }
-        if (::sonosShortcutButton.isInitialized) {
-            sonosShortcutButton.visibility = if (shouldShowSonos) View.VISIBLE else View.GONE
-            if (shouldShowSonos) {
-                sonosShortcutButton.alpha = 0.94f
-                visiblePills.add(sonosShortcutButton)
-            }
-        }
-        if (::spotifyShortcutButton.isInitialized) {
-            spotifyShortcutButton.visibility = if (shouldShowSpotify) View.VISIBLE else View.GONE
-            if (shouldShowSpotify) {
-                spotifyShortcutButton.alpha = 0.90f
-                visiblePills.add(spotifyShortcutButton)
-            }
-        }
-
-        val gap = Ui.dp(context, 10f)
-        visiblePills.forEachIndexed { idx, pill ->
-            val endMargin = if (idx < visiblePills.lastIndex) gap else 0
-            val lp = pill.layoutParams as? LinearLayout.LayoutParams
-            if (lp != null && lp.marginEnd != endMargin) {
-                lp.marginEnd = endMargin
-                lp.rightMargin = endMargin
-                pill.layoutParams = lp
-            }
-        }
-
         if (::musicShortcutsContainer.isInitialized) {
-            musicShortcutsContainer.visibility = if (visiblePills.isNotEmpty()) View.VISIBLE else View.GONE
-            if (visiblePills.isNotEmpty()) {
+            musicShortcutsContainer.visibility = if (shouldShowMusic) View.VISIBLE else View.GONE
+            if (shouldShowMusic) {
                 musicShortcutsContainer.bringToFront()
             }
+        }
+        if (!shouldShowMusic && musicPickerOpen) {
+            dismissMusicPicker()
         }
     }
 
@@ -1345,15 +1467,25 @@ class SlideshowController(
         false
     }
 
-    private fun externalAppLabelForSource(source: String): String? =
-        when (MediaMonitor.classifySource(source, lastMediaState?.packageName ?: "")) {
-            MediaMonitor.PlaybackOrigin.SONOS ->
-                if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) "Sonos App" else "Sonos Web"
-            MediaMonitor.PlaybackOrigin.SENDSPIN -> "Music Assistant ↗"
-            MediaMonitor.PlaybackOrigin.AIRPLAY -> null
-            MediaMonitor.PlaybackOrigin.SPOTIFY,
-            MediaMonitor.PlaybackOrigin.OTHER -> "Open Spotify"
-        }
+    private fun currentExternalPlayerTarget(state: MediaMonitor.State? = lastMediaState): ExternalPlayerTarget? {
+        val src = state?.source ?: ""
+        val pkg = state?.packageName ?: ""
+        val sub = state?.subLabel ?: ""
+        val origin = MediaMonitor.classifySource(src, pkg)
+        val launcherValid = lastLaunchedMusicId.isNotEmpty() &&
+            (System.currentTimeMillis() - lastLaunchedMusicAtMs) <= LAUNCHER_CONTEXT_TTL_MS
+        val recentLauncher = if (launcherValid) lastLaunchedMusicId else ""
+        return resolveExternalPlayerTarget(
+            origin = origin,
+            subLabel = sub,
+            lastLaunchedMusicId = recentLauncher,
+            sonosAppInstalled = isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr"),
+            spotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(context),
+        )
+    }
+
+    private fun externalAppLabelForSource(state: MediaMonitor.State?): String? =
+        currentExternalPlayerTarget(state)?.label
 
     private fun launchExternalPlayerForSource() {
         if (stageLaunchedAsSonosHub) {
@@ -1365,16 +1497,18 @@ class SlideshowController(
             }
             return
         }
-        val origin = MediaMonitor.classifySource(
-            lastMediaState?.source ?: "",
-            lastMediaState?.packageName ?: ""
-        )
+        val target = currentExternalPlayerTarget(lastMediaState)
         dismissMediaStage(immediate = true)
-        when {
-            origin == MediaMonitor.PlaybackOrigin.SENDSPIN -> launchMusicAssistantUi()
-            origin == MediaMonitor.PlaybackOrigin.SONOS &&
-                !isPackageInstalled("com.sonos.acr2") &&
-                !isPackageInstalled("com.sonos.acr") -> dispatchWebShortcut(onLaunchSonos, ConfigReceiver.ACTION_SHOW_SONOS)
+        when (target?.id) {
+            "ma" -> launchMusicAssistantUi()
+            "sonos" -> if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) {
+                MediaMonitor.launchApp(context)
+            } else {
+                dispatchWebShortcut(onLaunchSonos, ConfigReceiver.ACTION_SHOW_SONOS)
+            }
+            "spotify" -> if (!CompanionAppInstaller.launchSpotify(context)) {
+                MediaMonitor.launchApp(context)
+            }
             else -> MediaMonitor.launchApp(context)
         }
     }
@@ -1826,10 +1960,16 @@ class SlideshowController(
             fullStageVolumeDialIcon.setColorFilter(if (mutedNow) Color.WHITE else 0xFF14161A.toInt())
         }
         if (::fullStageKnobDialView.isInitialized) {
+            val activeOrigin = if (stageLaunchedAsSonosHub) {
+                MediaMonitor.PlaybackOrigin.SONOS
+            } else {
+                MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
+            }
             fullStageKnobDialView.setState(
                 currentVolumePercent.coerceIn(0, 100),
                 mutedNow,
-                dialAccent
+                dialAccent,
+                RotaryVolumeDialView.formatDialLabel(activeOrigin)
             )
         }
         if (::fullStageKnobMuteBtn.isInitialized) {
@@ -3113,17 +3253,30 @@ class SlideshowController(
             fullStageKnobPanel.background = getPillMatchedDialPanelBg()
         }
         scheduleFullStageIdleDismissIfPaused(forceReset = true)
-        val roomLabel = lastMediaState?.groupLabel?.takeIf { it.isNotEmpty() }
-            ?: if (SonosMonitor.hasDiscoveredSpeakers()) {
-                SonosMonitor.getActiveGroupLabel()
-            } else {
-                lastMediaState?.deviceName?.ifEmpty { "Portal Speaker" } ?: "Portal Speaker"
-            }
+        val activeOrigin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
+        val isSonosKnobContext = stageLaunchedAsSonosHub ||
+            (activeOrigin == MediaMonitor.PlaybackOrigin.SONOS && SonosMonitor.hasDiscoveredSpeakers())
+        val roomLabel = when {
+            isSonosKnobContext -> lastMediaState?.groupLabel?.takeIf { it.isNotEmpty() }
+                ?: SonosMonitor.getActiveGroupLabel()
+            activeOrigin == MediaMonitor.PlaybackOrigin.SENDSPIN ->
+                lastMediaState?.deviceName?.takeIf { it.isNotEmpty() } ?: "Music Assistant"
+            else -> lastMediaState?.deviceName?.ifEmpty { "Portal Speaker" } ?: "Portal Speaker"
+        }
         fullStageKnobRoomTitle.text = roomLabel
         syncVolumeUi()
         fullStageKnobOverlay.visibility = View.VISIBLE
         fullStageKnobOverlay.bringToFront()
-        populateKnobRoomTrimmers()
+        if (isSonosKnobContext) {
+            populateKnobRoomTrimmers()
+        } else {
+            fullStageKnobNormalizeBtn = null
+            fullStageKnobRoomRows.clear()
+            if (::fullStageKnobRoomList.isInitialized) {
+                fullStageKnobRoomList.removeAllViews()
+                fullStageKnobRoomList.visibility = View.GONE
+            }
+        }
     }
 
     private fun closeFullStageKnobOverlay() {
@@ -3774,14 +3927,22 @@ class SlideshowController(
 
     private fun syncStageScrubberUi() {
         if (!::fullStageScrubberRow.isInitialized) return
+        val origin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
+        val isPlayingNow = lastMediaState?.isPlaying == true && mediaStageOpen && mediaStageFullScreen
         if (fullStageCurrentDurationSec <= 0) {
-            fullStageScrubberRow.visibility = View.GONE
-            fullStageWaveSeekBar.setProgressState(0, 0, isPlayingNow = false, seekEnabled = false)
+            if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN && isPlayingNow) {
+                fullStageScrubberRow.visibility = View.VISIBLE
+                fullStageWaveSeekBar.setProgressState(1, 2, isPlayingNow = true, seekEnabled = false)
+                fullStageElapsedText.text = formatMmSs(fullStageDisplayedElapsedSec)
+                fullStageDurationText.text = "LIVE"
+            } else {
+                fullStageScrubberRow.visibility = View.GONE
+                fullStageWaveSeekBar.setProgressState(0, 0, isPlayingNow = false, seekEnabled = false)
+            }
             return
         }
         fullStageScrubberRow.visibility = View.VISIBLE
         val safeEl = fullStageDisplayedElapsedSec.coerceIn(0, fullStageCurrentDurationSec)
-        val isPlayingNow = lastMediaState?.isPlaying == true && mediaStageOpen && mediaStageFullScreen
         fullStageWaveSeekBar.setProgressState(safeEl, fullStageCurrentDurationSec, isPlayingNow, fullStageCanSeek)
         fullStageElapsedText.text = formatMmSs(safeEl)
         fullStageDurationText.text = formatMmSs(fullStageCurrentDurationSec)
@@ -3979,7 +4140,7 @@ class SlideshowController(
             else -> 0xFF1DB954.toInt()
         }
         val playIconRes = if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-        val appLabel = externalAppLabelForSource(sourceLabel)
+        val appLabel = externalAppLabelForSource(state)
         val glowColor = if (state.art != null) (AmbientColor.extract(state.art) ?: accent) else accent
 
         // Pop-up Stage
@@ -4044,7 +4205,7 @@ class SlideshowController(
             fullStageVisualizer.setColor(accent)
             fullStageVisualizer.setPlaying(state.isPlaying)
             if (appLabel != null) {
-                fullStageOpenAppBtn.text = if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "Library ↗" else "$appLabel ↗"
+                fullStageOpenAppBtn.text = "$appLabel ↗"
                 fullStageOpenAppBtn.visibility = View.VISIBLE
             } else {
                 fullStageOpenAppBtn.visibility = View.GONE
@@ -4617,6 +4778,10 @@ class SlideshowController(
 
     fun checkCustomMessage() {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val rawCustom = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "")?.trim() ?: ""
+        if (CloudRelayPoller.isControlCommandMessage(rawCustom)) {
+            prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+        }
         val customMsg = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "")?.trim() ?: ""
         if (customMsg.isNotEmpty()) {
             broadcastBanner.text = customMsg
@@ -4625,6 +4790,11 @@ class SlideshowController(
             broadcastBanner.bringToFront()
         } else {
             val lastMsg = prefs.getString("last_broadcast_msg", "")?.trim() ?: ""
+            if (CloudRelayPoller.isControlCommandMessage(lastMsg)) {
+                prefs.edit().remove("last_broadcast_msg").apply()
+                broadcastBanner.visibility = View.GONE
+                return
+            }
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val lastDate = prefs.getString("last_broadcast_date", null)
             val dismissed = prefs.getBoolean("broadcast_dismissed_$todayStr", false)
@@ -5907,6 +6077,7 @@ class SlideshowController(
             batteryReceiverRegistered = false
         }
         dismissMediaStage(immediate = true)
+        dismissMusicPicker()
         hidePlayButtonOverlay()
     }
 
@@ -5918,6 +6089,8 @@ class SlideshowController(
         stop()
         handler.removeCallbacksAndMessages(null)
         MediaMonitor.removeListener(mediaListener)
+        SendspinManager.removeStateListener(sendspinShortcutListener)
+        SonosMonitor.onSpeakersDiscovered = null
         MediaDiagnostics.coverFlowDiagnosticsProvider = null
         coverFlowCoordinator.reset()
         if (::pillVisualizer.isInitialized) {
@@ -6034,7 +6207,9 @@ class SlideshowController(
         } else {
             android.text.format.DateFormat.is24HourFormat(context)
         }
+        val prevSync = syncPortals
         shuffle = prefs.getBoolean(ConfigReceiver.KEY_SHUFFLE, false)
+        syncPortals = prefs.getBoolean(ConfigReceiver.KEY_SYNC_PORTALS, ConfigReceiver.DEFAULT_SYNC_PORTALS)
         recentFirst = prefs.getBoolean(ConfigReceiver.KEY_RECENT_FIRST, ConfigReceiver.DEFAULT_RECENT_FIRST)
         pairs = prefs.getBoolean(ConfigReceiver.KEY_PAIRS, ConfigReceiver.DEFAULT_PAIRS)
         kenBurns = prefs.getBoolean(ConfigReceiver.KEY_KEN_BURNS, ConfigReceiver.DEFAULT_KEN_BURNS)
@@ -6059,6 +6234,19 @@ class SlideshowController(
         clockOnlyDx = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DX, ConfigReceiver.DEFAULT_CLOCK_ONLY_DX)
         clockOnlyDy = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DY, ConfigReceiver.DEFAULT_CLOCK_ONLY_DY)
         clockOnlyScale = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_SCALE, ConfigReceiver.DEFAULT_CLOCK_ONLY_SCALE)
+        if (syncPortals != prevSync && running && items.isNotEmpty()) {
+            if (syncPortals) {
+                val nowMs = System.currentTimeMillis()
+                lastSyncEpochDay = nowMs / 86_400_000L
+                items = ArrayList(computeSyncedPermutation(items, shuffle, lastSyncEpochDay))
+                val targetIdx = computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
+                if (!clockOnly && !isOverlayPauseActive()) {
+                    showImmediate(targetIdx)
+                }
+            } else {
+                scheduleAuto()
+            }
+        }
         return oldTransition != transitionMode
     }
 
@@ -6113,6 +6301,10 @@ class SlideshowController(
      */
     fun setBroadcastMessage(msg: String) {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val rawCustom = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "")?.trim() ?: ""
+        if (CloudRelayPoller.isControlCommandMessage(rawCustom)) {
+            prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+        }
         val customMsg = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "")?.trim() ?: ""
         if (customMsg.isNotEmpty()) {
             broadcastBanner.text = customMsg
@@ -6123,7 +6315,7 @@ class SlideshowController(
         }
 
         val message = msg.trim()
-        if (message.isEmpty()) {
+        if (message.isEmpty() || CloudRelayPoller.isControlCommandMessage(message)) {
             broadcastBanner.visibility = View.GONE
             return
         }
@@ -6270,7 +6462,11 @@ class SlideshowController(
         forwardHistory.clear()
         isNavigatingHistory = false
         transitionDirection = 0
-        if (forceAddedOrder) {
+        if (syncPortals) {
+            val nowMs = System.currentTimeMillis()
+            lastSyncEpochDay = nowMs / 86_400_000L
+            items = ArrayList(computeSyncedPermutation(items, shuffle, lastSyncEpochDay))
+        } else if (forceAddedOrder) {
             items = ArrayList(sortByAddedDescending(items))
         } else if (forceDescending) {
             items = ArrayList(sortByCaptureDescending(items))
@@ -6279,7 +6475,7 @@ class SlideshowController(
         } else if (shuffle) {
             smartShuffle(items)
         }
-        if (onThisDay && !forceDescending && !forceAddedOrder) {
+        if (onThisDay && !forceDescending && !forceAddedOrder && !syncPortals) {
             promoteOnThisDay(items)
         }
         remote = true
@@ -6297,14 +6493,19 @@ class SlideshowController(
         }
         front.animate().cancel()
         front.alpha = 0f
-        index = 0
+        val initialIndex = if (syncPortals) {
+            computeSyncedSlideSlotIndex(System.currentTimeMillis(), intervalMs, items.size)
+        } else {
+            0
+        }
+        index = initialIndex
         running = true
-        Log.i(TAG, "Source switched to " + items.size + " album photos")
+        Log.i(TAG, "Source switched to " + items.size + " album photos (syncPortals=$syncPortals start=$initialIndex)")
         if (isOverlayPauseActive()) {
             pendingDeferredSlideSync = true
             return
         }
-        showImmediate(0)
+        showImmediate(initialIndex)
     }
 
     fun showNext() {
@@ -6347,7 +6548,12 @@ class SlideshowController(
     private fun scheduleAuto() {
         handler.removeCallbacks(autoTick)
         if (running && !slideshowPaused && !isOverlayPauseActive() && items.size > 1) {
-            handler.postDelayed(autoTick, intervalMs)
+            val delay = if (syncPortals) {
+                computeSyncedNextDelayMs(System.currentTimeMillis(), intervalMs)
+            } else {
+                intervalMs
+            }
+            handler.postDelayed(autoTick, delay)
         }
     }
 
@@ -6363,6 +6569,17 @@ class SlideshowController(
 
     private val autoTick = Runnable {
         if (running && !isOverlayPauseActive() && items.isNotEmpty()) {
+            if (syncPortals) {
+                val nowMs = System.currentTimeMillis()
+                val today = nowMs / 86_400_000L
+                if (today != lastSyncEpochDay) {
+                    lastSyncEpochDay = today
+                    items = ArrayList(computeSyncedPermutation(items, shuffle, today))
+                }
+                val syncedIdx = computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
+                transitionTo(syncedIdx, transitionDurationMs)
+                return@Runnable
+            }
             val step = if (curIsPair) 2 else 1
             val next: Int
             if (index + step >= items.size) {
@@ -7759,6 +7976,141 @@ class SlideshowController(
             }
             if (prefTimeoutMs <= 0L) return -1L
             return prefTimeoutMs.coerceAtLeast(30_000L)
+        }
+
+        /**
+         * Produces a canonical, optionally daily-seeded deterministic slide order so every Portal
+         * sharing the same albums shows the exact same photo list order with zero network traffic.
+         */
+        internal fun computeSyncedPermutation(
+            source: List<Slide>,
+            shuffle: Boolean,
+            epochDay: Long,
+        ): List<Slide> {
+            val canonical = source.sortedBy { it.id }
+            if (!shuffle || canonical.size <= 1) return canonical
+            val rng = java.util.Random((epochDay + 1L) * 0x9E3779B97F4A7C15UL.toLong())
+            val mutable = canonical.toMutableList()
+            java.util.Collections.shuffle(mutable, rng)
+            return mutable
+        }
+
+        /** Computes the wall-clock synchronized slide index shared by all Portals at [nowMs]. */
+        internal fun computeSyncedSlideSlotIndex(nowMs: Long, intervalMs: Long, itemCount: Int): Int {
+            if (itemCount <= 0) return 0
+            val safeInterval = intervalMs.coerceAtLeast(1_000L)
+            val slot = (nowMs.coerceAtLeast(0L) / safeInterval)
+            return (slot % itemCount.toLong()).toInt()
+        }
+
+        /** Returns ms remaining until the next global wall-clock transition boundary. */
+        internal fun computeSyncedNextDelayMs(nowMs: Long, intervalMs: Long): Long {
+            val safeInterval = intervalMs.coerceAtLeast(1_000L)
+            val rem = safeInterval - (nowMs.coerceAtLeast(0L) % safeInterval)
+            return rem.coerceAtLeast(250L)
+        }
+
+        data class MusicSourceOption(
+            val id: String,
+            val title: String,
+            val subtitle: String,
+            val accentColor: Int,
+            val iconRes: Int,
+        )
+
+        data class ExternalPlayerTarget(
+            val id: String,
+            val label: String,
+        )
+
+        private const val LAUNCHER_CONTEXT_TTL_MS = 4L * 60L * 60L * 1000L // 4 hours
+
+        /**
+         * Resolves the external-player shortcut button label + target dynamically based on both
+         * playback origin/subLabel AND which music launcher (e.g. Music Assistant casting to Sonos)
+         * the user started playback from.
+         */
+        internal fun resolveExternalPlayerTarget(
+            origin: MediaMonitor.PlaybackOrigin,
+            subLabel: String,
+            lastLaunchedMusicId: String,
+            sonosAppInstalled: Boolean,
+            spotifyInstalled: Boolean,
+        ): ExternalPlayerTarget? {
+            if (origin == MediaMonitor.PlaybackOrigin.AIRPLAY || subLabel.contains("AirPlay", ignoreCase = true)) {
+                return null
+            }
+            return when (origin) {
+                MediaMonitor.PlaybackOrigin.SENDSPIN -> ExternalPlayerTarget("ma", "Music Assistant")
+                MediaMonitor.PlaybackOrigin.SPOTIFY -> ExternalPlayerTarget("spotify", "Open Spotify")
+                MediaMonitor.PlaybackOrigin.SONOS -> when {
+                    lastLaunchedMusicId == "ma" -> ExternalPlayerTarget("ma", "Music Assistant")
+                    (lastLaunchedMusicId == "spotify" || subLabel.contains("Spotify", ignoreCase = true)) && spotifyInstalled ->
+                        ExternalPlayerTarget("spotify", "Open Spotify")
+                    else -> ExternalPlayerTarget("sonos", if (sonosAppInstalled) "Sonos App" else "Sonos Web")
+                }
+                MediaMonitor.PlaybackOrigin.AIRPLAY -> null
+                MediaMonitor.PlaybackOrigin.OTHER -> ExternalPlayerTarget("spotify", "Open Spotify")
+            }
+        }
+
+        /**
+         * Dynamically builds the Music Picker options based on what is actually discovered
+         * on the home network (Sonos speakers, Music Assistant server) and installed APKs (Spotify).
+         */
+        internal fun resolveAvailableMusicSources(
+            sonosEnabled: Boolean,
+            sonosSpeakerCount: Int,
+            sonosGroupLabel: String,
+            maEnabled: Boolean,
+            sendspinConnected: Boolean,
+            sendspinServerName: String,
+            hasMaEndpoint: Boolean,
+            spotifyEnabled: Boolean,
+            spotifyInstalled: Boolean,
+        ): List<MusicSourceOption> {
+            val out = ArrayList<MusicSourceOption>(3)
+            if (sonosEnabled && sonosSpeakerCount > 0) {
+                val roomText = sonosGroupLabel.takeIf { it.isNotEmpty() && !it.equals("Sonos", ignoreCase = true) }
+                    ?: "$sonosSpeakerCount speaker${if (sonosSpeakerCount == 1) "" else "s"} on Wi-Fi"
+                out.add(
+                    MusicSourceOption(
+                        id = "sonos",
+                        title = "Sonos",
+                        subtitle = "$roomText · Favorites & Queue",
+                        accentColor = 0xFFE87722.toInt(),
+                        iconRes = R.drawable.ic_sonos,
+                    )
+                )
+            }
+            if (maEnabled && (sendspinConnected || hasMaEndpoint)) {
+                val maSub = when {
+                    sendspinConnected && sendspinServerName.isNotEmpty() -> "Connected · $sendspinServerName"
+                    sendspinConnected -> "Sendspin connected on LAN"
+                    else -> "Server ready on home network"
+                }
+                out.add(
+                    MusicSourceOption(
+                        id = "ma",
+                        title = "Music Assistant",
+                        subtitle = maSub,
+                        accentColor = 0xFFFF6B35.toInt(),
+                        iconRes = R.drawable.ic_music,
+                    )
+                )
+            }
+            if (spotifyEnabled && spotifyInstalled) {
+                out.add(
+                    MusicSourceOption(
+                        id = "spotify",
+                        title = "Spotify",
+                        subtitle = "Installed on Portal · Tap to launch",
+                        accentColor = 0xFF1DB954.toInt(),
+                        iconRes = R.drawable.ic_spotify,
+                    )
+                )
+            }
+            return out
         }
 
         @JvmStatic

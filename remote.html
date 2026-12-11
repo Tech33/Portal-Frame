@@ -1973,14 +1973,16 @@
         }
       }
 
-      // 2. Family Cloud Broadcast (works over HTTPS, zero mixed content, works globally)
-      try {
-        const suffix = cleanUrl ? `|${cleanUrl}` : '';
-        await broadcastChannelCommand(`#install:${appSlug}:${targetId}${suffix}`);
-        sent = true;
-        showToast(`✓ ${label} install command broadcast to ${targetName}! Check Portal screen in ~10s.`, 'success');
-      } catch (e) {
-        if (!sent) showToast('Failed to send install command: ' + e.message, 'error');
+      // 2. Family Cloud Broadcast only when direct LAN HTTP failed (prevents leaking #install to sibling Portals on older builds)
+      if (!sent) {
+        try {
+          const suffix = cleanUrl ? `|${cleanUrl}` : '';
+          await broadcastChannelCommand(`#install:${appSlug}:${targetId}${suffix}`);
+          sent = true;
+          showToast(`✓ ${label} install command broadcast to ${targetName}! Check Portal screen in ~10s.`, 'success');
+        } catch (e) {
+          showToast('Failed to send install command: ' + e.message, 'error');
+        }
       }
     }
 

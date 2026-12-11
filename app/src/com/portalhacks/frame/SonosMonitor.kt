@@ -131,6 +131,8 @@ object SonosMonitor {
     private val needUnmuteOnNextVol = AtomicBoolean(false)
     private val artCache = LruCache<String, Bitmap>(10)
     @Volatile
+    var onSpeakersDiscovered: (() -> Unit)? = null
+    @Volatile
     private var cachedFavorites: List<BrowseItem> = emptyList()
     @Volatile
     private var cachedQueue: List<BrowseItem> = emptyList()
@@ -220,6 +222,7 @@ object SonosMonitor {
         } catch (_: Exception) {}
         multicastLock = null
         artCache.evictAll()
+        onSpeakersDiscovered = null
         cachedFavorites = emptyList()
         cachedQueue = emptyList()
         lastLibraryWarmMs = 0L
@@ -265,6 +268,7 @@ object SonosMonitor {
                         val speaker = Speaker(ip = ip)
                         speakers[ip] = speaker
                         resolveSpeakerRoomName(speaker)
+                        onSpeakersDiscovered?.invoke()
                     }
                 } catch (_: java.net.SocketTimeoutException) {
                     break
@@ -302,6 +306,7 @@ object SonosMonitor {
                         speaker.uuid = cleanUuid
                     }
                     speaker.lastUpdated = System.currentTimeMillis()
+                    onSpeakersDiscovered?.invoke()
                 }
             } catch (_: Exception) {
             } finally {
@@ -1662,6 +1667,7 @@ object SonosMonitor {
         snapshotGroupKey = ""
         groupMuted = false
         needUnmuteOnNextVol.set(false)
+        onSpeakersDiscovered = null
         cachedFavorites = emptyList()
         cachedQueue = emptyList()
         lastLibraryWarmMs = 0L

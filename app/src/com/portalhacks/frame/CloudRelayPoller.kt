@@ -99,6 +99,12 @@ object CloudRelayPoller {
         if (trimmed.isEmpty()) return
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
 
+        // 0. Self-heal any previously leaked control command persisted as KEY_CUSTOM_MESSAGE
+        val existingCustom = prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: ""
+        if (existingCustom.isNotEmpty() && isControlCommandMessage(existingCustom)) {
+            prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+        }
+
         // 1. Clear Announcement Note
         if (trimmed == "__CLEAR__") {
             prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
@@ -172,6 +178,21 @@ object CloudRelayPoller {
                     doRefresh()
                 }
             }
+            return
+        }
+
+        // 2.7. Multi-Portal Synced Slideshow Toggle: #syncphotos:on or #syncphotos:off
+        if (trimmed.startsWith("#syncphotos", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val enable = parts.getOrNull(1)?.trim()?.lowercase(Locale.US)?.let {
+                it == "on" || it == "true" || it == "1"
+            } ?: true
+            prefs.edit().putBoolean(ConfigReceiver.KEY_SYNC_PORTALS, enable).apply()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS)
+                    .setPackage(context.packageName)
+            )
+            Log.i(TAG, "CloudRelayPoller: sync_slideshow_portals set to $enable")
             return
         }
 
@@ -349,6 +370,10 @@ object CloudRelayPoller {
         }
 
         // 8. Announcement Note & Showcase Tags (persisted immediately even if Slideshow is closed)
+        if (isControlCommandMessage(trimmed)) {
+            Log.d(TAG, "CloudRelayPoller: ignoring non-display control command '$trimmed'")
+            return
+        }
         val parsed = ShowcaseCommandParser.parse(trimmed)
         val displayMsg = parsed.displayMessage
         val editor = prefs.edit()
@@ -372,6 +397,32 @@ object CloudRelayPoller {
                 .putExtra("message", trimmed)
                 .putExtra("from_poller", true)
         )
+    }
+
+    internal fun isControlCommandMessage(rawMsg: String): Boolean {
+        val lower = rawMsg.trim().lowercase(Locale.US)
+        if (lower.isEmpty()) return false
+        if (lower == "__clear__") return true
+        return lower.startsWith("#install:") ||
+            lower == "#update" || lower.startsWith("#update:") ||
+            lower == "#ota" || lower.startsWith("#ota:") ||
+            lower == "#ping" || lower.startsWith("#ping:") ||
+            lower == "#status" || lower.startsWith("#status:") ||
+            lower == "#refresh" || lower.startsWith("#refresh:") ||
+            lower == "#sync" || lower.startsWith("#sync:") ||
+            lower == "#syncphotos" || lower.startsWith("#syncphotos:") ||
+            lower == "#sendspin" || lower.startsWith("#sendspin:") ||
+            lower.startsWith("#reconnect:") ||
+            lower.startsWith("#channel:") ||
+            lower.startsWith("#setchannel:") ||
+            lower.startsWith("#family:") ||
+            lower.startsWith("#rename:") ||
+            lower.startsWith("#setname:") ||
+            lower == "#enableall" || lower == "#enableallalbums" || lower == "#enablealbums" ||
+            lower == "#spotify" || lower.startsWith("#spotify:") ||
+            lower == "#sonos" || lower.startsWith("#sonos:") ||
+            lower == "#wake" || lower.startsWith("#wake:") ||
+            lower == "#sleep" || lower.startsWith("#sleep:")
     }
 
     data class CompanionInstallRequest(

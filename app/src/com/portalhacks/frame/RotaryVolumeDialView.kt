@@ -52,6 +52,14 @@ class RotaryVolumeDialView(context: Context) : View(context) {
             val dy = cy + (arcR * sin(dotRad)).toFloat()
             return dx to dy
         }
+
+        internal fun formatDialLabel(origin: MediaMonitor.PlaybackOrigin): String = when (origin) {
+            MediaMonitor.PlaybackOrigin.SONOS -> "SONOS DIAL"
+            MediaMonitor.PlaybackOrigin.SENDSPIN -> "MA VOLUME"
+            MediaMonitor.PlaybackOrigin.AIRPLAY -> "AIRPLAY VOL"
+            MediaMonitor.PlaybackOrigin.SPOTIFY -> "SPOTIFY VOL"
+            MediaMonitor.PlaybackOrigin.OTHER -> "PORTAL VOL"
+        }
     }
 
     var onVolumeScrub: ((Int) -> Unit)? = null
@@ -60,6 +68,7 @@ class RotaryVolumeDialView(context: Context) : View(context) {
     private var volume: Int = 30
     private var muted: Boolean = false
     private var accentColor: Int = 0xFFFF9F43.toInt()
+    private var dialLabel: String = "PORTAL VOL"
     private var dragging: Boolean = false
 
     private val density = context.resources.displayMetrics.density
@@ -126,9 +135,10 @@ class RotaryVolumeDialView(context: Context) : View(context) {
         letterSpacing = 0.08f
     }
 
-    fun setState(vol: Int, isMuted: Boolean, accent: Int = accentColor) {
+    fun setState(vol: Int, isMuted: Boolean, accent: Int = accentColor, label: String = dialLabel) {
         val clamped = vol.coerceIn(0, 100)
         accentColor = accent
+        dialLabel = label
         if (volume != clamped || muted != isMuted) {
             volume = clamped
             muted = isMuted
@@ -191,7 +201,7 @@ class RotaryVolumeDialView(context: Context) : View(context) {
         canvas.drawText(pctText, cx, textBaseY, pctPaint)
 
         labelPaint.color = if (muted) 0xFFFF8A80.toInt() else ((activeCol and 0x00FFFFFF) or 0xEE000000.toInt())
-        canvas.drawText(if (muted) "MUTED" else "SONOS DIAL", cx, textBaseY + 24f * density, labelPaint)
+        canvas.drawText(if (muted) "MUTED" else dialLabel, cx, textBaseY + 24f * density, labelPaint)
 
         // Rotating thumb dot rides directly on the outer glowing progress arc so it never overlaps text
         val (dx, dy) = thumbPointForVolume(cx, cy, arcR, effectiveVol)

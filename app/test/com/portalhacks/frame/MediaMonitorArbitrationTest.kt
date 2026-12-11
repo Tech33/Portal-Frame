@@ -201,4 +201,128 @@ class MediaMonitorArbitrationTest {
         assertEquals(300_000L, SlideshowController.computeFullStageIdleTimeoutMs(300_000L, isSonosHub = false))
         assertEquals(-1L, SlideshowController.computeFullStageIdleTimeoutMs(-1L, isSonosHub = false))
     }
+
+    @Test
+    fun sendspinProgressMsConversionAndSeekCallbackWorkProperly() {
+        assertEquals(0, SendspinManager.progressMsToSec(-500L))
+        assertEquals(0, SendspinManager.progressMsToSec(0L))
+        assertEquals(42, SendspinManager.progressMsToSec(42_800L))
+        assertEquals(215, SendspinManager.progressMsToSec(215_000L))
+
+        var seekAction = ""
+        var seekSec = -1
+        MediaMonitor.sendspinActionCallback = { action, arg ->
+            seekAction = action
+            seekSec = (arg as? Int) ?: -1
+        }
+        try {
+            MediaMonitor.update(
+                isPlaying = true,
+                title = "MA Track",
+                artist = "Artist",
+                source = "Sendspin",
+                elapsedSec = 10,
+                durationSec = 200
+            )
+            MediaMonitor.seekTo(65_000L)
+            assertEquals("seek", seekAction)
+            assertEquals(65, seekSec)
+            assertEquals(65, MediaMonitor.currentState.elapsedSec)
+        } finally {
+            MediaMonitor.sendspinActionCallback = null
+        }
+    }
+
+    @Test
+    fun musicPickerDynamicallyDetectsAvailableNetworkAndInstalledSources() {
+        // Nothing discovered & Spotify not installed -> empty (Music pill hidden)
+        val none = SlideshowController.resolveAvailableMusicSources(
+            sonosEnabled = true,
+            sonosSpeakerCount = 0,
+            sonosGroupLabel = "",
+            maEnabled = true,
+            sendspinConnected = false,
+            sendspinServerName = "",
+            hasMaEndpoint = false,
+            spotifyEnabled = true,
+            spotifyInstalled = false,
+        )
+        assertTrue(none.isEmpty())
+
+        // All 3 available -> Sonos, Music Assistant, and Spotify appear with live subtitles
+        val all = SlideshowController.resolveAvailableMusicSources(
+            sonosEnabled = true,
+            sonosSpeakerCount = 2,
+            sonosGroupLabel = "Kitchen + Roam 2 (2)",
+            maEnabled = true,
+            sendspinConnected = true,
+            sendspinServerName = "Home MA",
+            hasMaEndpoint = true,
+            spotifyEnabled = true,
+            spotifyInstalled = true,
+        )
+        assertEquals(listOf("sonos", "ma", "spotify"), all.map { it.id })
+        assertTrue(all[0].subtitle.contains("Kitchen + Roam 2 (2)"))
+        assertTrue(all[1].subtitle.contains("Home MA"))
+
+        // Only Spotify installed on Portal -> only Spotify appears
+        val spotifyOnly = SlideshowController.resolveAvailableMusicSources(
+            sonosEnabled = true,
+            sonosSpeakerCount = 0,
+            sonosGroupLabel = "",
+            maEnabled = true,
+            sendspinConnected = false,
+            sendspinServerName = "",
+            hasMaEndpoint = false,
+            spotifyEnabled = true,
+            spotifyInstalled = true,
+        )
+        assertEquals(listOf("spotify"), spotifyOnly.map { it.id })
+    }
+
+    @Test
+    fun expandedStageAppButtonFollowsActiveLauncherEvenWhenCastingToSonos() {
+        // User launched Music Assistant and cast playback to Sonos -> button shows Music Assistant (not Sonos Web!)
+        val maCastingToSonos = SlideshowController.resolveExternalPlayerTarget(
+            origin = MediaMonitor.PlaybackOrigin.SONOS,
+            subLabel = "Sonos",
+            lastLaunchedMusicId = "ma",
+            sonosAppInstalled = false,
+            spotifyInstalled = true,
+        )
+        assertEquals("ma", maCastingToSonos?.id)
+        assertEquals("Music Assistant", maCastingToSonos?.label)
+
+        // AirPlay -> Sonos stays null regardless of previous launcher
+        val airPlayOnSonos = SlideshowController.resolveExternalPlayerTarget(
+            origin = MediaMonitor.PlaybackOrigin.SONOS,
+            subLabel = "AirPlay → Sonos",
+            lastLaunchedMusicId = "ma",
+            sonosAppInstalled = false,
+            spotifyInstalled = true,
+        )
+        assertEquals(null, airPlayOnSonos)
+
+        // Native Sonos launcher without MA -> Sonos App or Sonos Web
+        val sonosWeb = SlideshowController.resolveExternalPlayerTarget(
+            origin = MediaMonitor.PlaybackOrigin.SONOS,
+            subLabel = "Sonos",
+            lastLaunchedMusicId = "sonos",
+            sonosAppInstalled = false,
+            spotifyInstalled = false,
+        )
+        assertEquals("sonos", sonosWeb?.id)
+        assertEquals("Sonos Web", sonosWeb?.label)
+
+        // Direct Sendspin -> Music Assistant
+        val sendspinDirect = SlideshowController.resolveExternalPlayerTarget(
+            origin = MediaMonitor.PlaybackOrigin.SENDSPIN,
+            subLabel = "Music Assistant",
+            lastLaunchedMusicId = "",
+            sonosAppInstalled = false,
+            spotifyInstalled = false,
+        )
+        assertEquals("ma", sendspinDirect?.id)
+        assertEquals("Music Assistant", sendspinDirect?.label)
+    }
 }
