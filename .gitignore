@@ -14,7 +14,7 @@ captures/
 *.keystore
 *.jks
 *.apk
-!spotify.apk
+provisioning/platform-tools/
 keystore.properties
 
 # macOS

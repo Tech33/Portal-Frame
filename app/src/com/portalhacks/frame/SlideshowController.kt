@@ -2629,25 +2629,61 @@ class SlideshowController(
                 rightMargin = Ui.dp(context, 10f)
             }
         }
-        val exitStageBtn = TextView(context).apply {
-            text = "✕ Exit"
-            setTextColor(Color.WHITE)
+        val keepOpenTimerState = NowPlayingStageController.KeepOpenTimerState()
+        val keepOpenTimerBtn = TextView(context).apply {
+            text = keepOpenTimerState.label()
+            setTextColor(0xB3FFFFFF.toInt())
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
-            setPadding(Ui.dp(context, 22f), Ui.dp(context, 11f), Ui.dp(context, 22f), Ui.dp(context, 11f))
-            background = Ui.roundRect(0xCCFF3B30.toInt(), Ui.dp(context, 26f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x8CFF736B.toInt())
+            minWidth = Ui.dp(context, 48f)
+            minHeight = Ui.dp(context, 48f)
+            setPadding(Ui.dp(context, 14f), Ui.dp(context, 10f), Ui.dp(context, 14f), Ui.dp(context, 10f))
+            background = Ui.roundRect(0x2EFFFFFF, Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1.1f), 0x42FFFFFF)
             }
-            elevation = Ui.dp(context, 6f).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = Ui.dp(context, 10f)
+                rightMargin = Ui.dp(context, 10f)
+            }
             isClickable = true
             isFocusable = true
-            setOnClickListener { dismissMediaStage() }
+            setOnClickListener {
+                val nextMode = keepOpenTimerState.cycleMode()
+                text = keepOpenTimerState.label()
+                setTextColor(if (nextMode == NowPlayingStageController.KeepOpenMode.AUTO) 0xB3FFFFFF.toInt() else Color.WHITE)
+            }
+        }
+        applySpringTouch(keepOpenTimerBtn)
+        val exitStageBtn = TextView(context).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER
+            minWidth = Ui.dp(context, 48f)
+            minHeight = Ui.dp(context, 48f)
+            setPadding(Ui.dp(context, 16f), Ui.dp(context, 10f), Ui.dp(context, 16f), Ui.dp(context, 10f))
+            background = Ui.roundRect(0x2EFFFFFF, Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1.1f), 0x42FFFFFF)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                keepOpenTimerState.resetToAuto()
+                keepOpenTimerBtn.text = keepOpenTimerState.label()
+                keepOpenTimerBtn.setTextColor(0xB3FFFFFF.toInt())
+                dismissMediaStage()
+            }
         }
         applySpringTouch(exitStageBtn)
         topBar.addView(fullStageSourcePill)
         topBar.addView(topSpacer)
         topBar.addView(fullStageOpenAppBtn)
+        topBar.addView(keepOpenTimerBtn)
         topBar.addView(exitStageBtn)
 
         // Hero Center Stage: 5-Card 3D Cover Flow + Metadata/Quick Actions + Scrubber + Transport + Volume
@@ -3724,15 +3760,28 @@ class SlideshowController(
                 }
             }
             "favorites" -> {
-                val cached = SonosMonitor.getCachedFavorites()
+                val cached = SonosMonitor.getCachedFavorites() + MaLibraryClient.getCachedFavorites()
                 if (cached.isNotEmpty()) {
                     renderSonosBrowseRows(cached, isQueue = false)
                 } else {
-                    renderRightLoading("Loading Sonos favorites…")
+                    renderRightLoading("Loading Favorites…")
+                }
+                val maUrl = context.getSharedPreferences("portalframe", Context.MODE_PRIVATE)
+                    .getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL)
+                if (!maUrl.isNullOrBlank()) {
+                    Thread {
+                        val maItems = MaLibraryClient.fetchFavorites(maUrl)
+                        if (maItems.isNotEmpty()) {
+                            handler.post {
+                                if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@post
+                                renderSonosBrowseRows(SonosMonitor.getCachedFavorites() + maItems, isQueue = false)
+                            }
+                        }
+                    }.start()
                 }
                 SonosMonitor.browseFavorites(25) { items ->
                     if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@browseFavorites
-                    renderSonosBrowseRows(items, isQueue = false)
+                    renderSonosBrowseRows(items + MaLibraryClient.getCachedFavorites(), isQueue = false)
                 }
             }
         }
@@ -6567,6 +6616,26 @@ class SlideshowController(
         showPrevious()
     }
 
+    /**
+     * Snooze/hide the currently displayed photo for [durationDays] days (or permanently if <= 0),
+     * remove it from the active deck, and advance to the next photo.
+     */
+    fun hideCurrentPhoto(durationDays: Int = 30): String? {
+        if (items.isEmpty()) return null
+        val safeIdx = index.coerceIn(0, items.lastIndex)
+        val current = items[safeIdx]
+        val durationMs = if (durationDays <= 0) 0L else durationDays.toLong() * 86_400_000L
+        SnoozedPhotosStore.snooze(context, current.id, durationMs)
+        val mutable = items.toMutableList()
+        if (mutable.size > 1) {
+            mutable.removeAt(safeIdx)
+            items = mutable
+            index = safeIdx % items.size
+            showNext()
+        }
+        return current.id
+    }
+
     private val autoTick = Runnable {
         if (running && !isOverlayPauseActive() && items.isNotEmpty()) {
             if (syncPortals) {
@@ -6791,25 +6860,12 @@ class SlideshowController(
      * on a landscape screen, landscape photos stacked top/bottom on a vertical screen. A photo that
      * matches the screen orientation already fills it, so it's shown alone (full-screen).
      */
-    private fun pairWith(start: Int): Int {
-        if (!pairs || items.size < 2 || start < 0 || start >= items.size) {
-            return -1
-        }
-        if (items[start].portrait == screenPortrait) {
-            return -1 // already fills the screen on its own
-        }
-        val j = start + 1
-        if (j >= items.size || items[j].portrait == screenPortrait) {
-            return -1 // next can't pair (fills screen alone, or loop wrap)
-        }
-        return j
-    }
+    private fun pairWith(start: Int): Int =
+        PhotoPairMatcher.findPairIndex(items, start, pairs, screenPortrait)
 
     /** The start index after this one, stepping over a pair, wrapping to 0. */
-    private fun nextStart(start: Int, isPair: Boolean): Int {
-        val n = start + if (isPair) 2 else 1
-        return if (n >= items.size) 0 else n
-    }
+    private fun nextStart(start: Int, isPair: Boolean): Int =
+        PhotoPairMatcher.nextStartIndex(start, items.size, isPair)
 
     private fun prefetchNext(startIndex: Int) {
         if (items.size > 1 && startIndex >= 0 && startIndex < items.size) {
@@ -8224,6 +8280,7 @@ class SlideshowController(
             }
 
             return when (mode) {
+                "fresh_mix" -> buildFreshMixPool(allSlides)
                 "date_descending" -> sortByCaptureDescending(allSlides)
                 "recently_added" -> sortByAddedDescending(allSlides).take(30)
                 "recent_trip" -> extractRecentTrip(allSlides)
@@ -8255,6 +8312,102 @@ class SlideshowController(
             val dated = slides.filter { effectiveAdded(it) != Slide.NO_DATE }.sortedByDescending { effectiveAdded(it) }
             val undated = slides.filter { effectiveAdded(it) == Slide.NO_DATE }
             return dated + undated
+        }
+
+        /**
+         * Build a weighted "fresh_mix" composite pool:
+         * - 50% Deep Archive: deck-shuffled photos from the full enabled album set
+         * - 35% Recent Cluster: photos from the last 60 days (fallback: extractRecentTrip)
+         * - 15% "On This Day" / Seasonal: photos matching currentMonth or +/- 14 days of dayOfYear across prior years
+         */
+        @JvmStatic
+        fun buildFreshMixPool(
+            allSlides: List<Slide>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): List<Slide> {
+            if (allSlides.size <= 1) return allSlides
+
+            val deepArchive = allSlides.shuffled()
+            val recentCutoff = nowMs - 60L * 86400000L
+            val recentRaw = allSlides.filter { it.timeMs != Slide.NO_DATE && it.timeMs >= recentCutoff }
+            val recentCluster = (if (recentRaw.isNotEmpty()) recentRaw else extractRecentTrip(allSlides)).shuffled()
+
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.timeInMillis = nowMs
+            val currentYear = cal.get(Calendar.YEAR)
+            val currentMonth = cal.get(Calendar.MONTH)
+            val currentDayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+
+            val seasonal = allSlides.filter { slide ->
+                if (slide.timeMs == Slide.NO_DATE) return@filter false
+                cal.timeInMillis = slide.timeMs
+                val y = cal.get(Calendar.YEAR)
+                if (y >= currentYear) return@filter false
+                val m = cal.get(Calendar.MONTH)
+                val doy = cal.get(Calendar.DAY_OF_YEAR)
+                val diff = kotlin.math.abs(doy - currentDayOfYear)
+                m == currentMonth || diff <= 14 || diff >= 351
+            }.shuffled()
+
+            // 20-slot weighted pattern: 10 Deep (50%), 7 Recent (35%), 3 Seasonal (15%)
+            // 0=Deep, 1=Recent, 2=Deep, 3=Recent, 4=Seasonal, ...
+            val pattern = intArrayOf(
+                0, 1, 0, 1, 2,
+                0, 1, 0, 1, 0,
+                1, 0, 2, 0, 1,
+                0, 1, 0, 2, 0
+            )
+            val seenIds = HashSet<String>(allSlides.size)
+            val result = ArrayList<Slide>(allSlides.size)
+            var deepIdx = 0
+            var recentIdx = 0
+            var seasonalIdx = 0
+
+            fun nextUnused(pool: List<Slide>, startIdx: Int): Pair<Slide?, Int> {
+                var idx = startIdx
+                while (idx < pool.size) {
+                    val candidate = pool[idx++]
+                    if (seenIds.add(candidate.id)) return candidate to idx
+                }
+                return null to idx
+            }
+
+            var step = 0
+            val maxSteps = allSlides.size * 3
+            while (result.size < allSlides.size && step < maxSteps) {
+                val bucket = pattern[step % pattern.size]
+                step++
+                val picked: Slide? = when (bucket) {
+                    1 -> {
+                        val (s, nextI) = nextUnused(recentCluster, recentIdx)
+                        recentIdx = nextI
+                        s
+                    }
+                    2 -> {
+                        val (s, nextI) = nextUnused(seasonal, seasonalIdx)
+                        seasonalIdx = nextI
+                        s
+                    }
+                    else -> {
+                        val (s, nextI) = nextUnused(deepArchive, deepIdx)
+                        deepIdx = nextI
+                        s
+                    }
+                }
+                if (picked != null) {
+                    result.add(picked)
+                } else {
+                    val (fallback, nextI) = nextUnused(deepArchive, deepIdx)
+                    deepIdx = nextI
+                    if (fallback != null) result.add(fallback)
+                }
+            }
+            if (result.size < allSlides.size) {
+                for (s in deepArchive) {
+                    if (seenIds.add(s.id)) result.add(s)
+                }
+            }
+            return result
         }
 
         /**

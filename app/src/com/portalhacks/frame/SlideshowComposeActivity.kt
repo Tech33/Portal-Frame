@@ -464,6 +464,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     effectiveMode == "location" -> "📍 $effectiveLoc Showcase (${updated.size} photos)"
                     effectiveMode == "date_descending" -> "📍 Recent Photos Showcase (${updated.size} photos)"
                     effectiveMode == "recently_added" -> "🆕 Recently Added Showcase (${updated.size} photos)"
+                    effectiveMode == "fresh_mix" -> "✨ Fresh Mix (${updated.size} photos)"
                     effectiveMode == "recent_trip" -> "📍 Recent Visit Showcase (${updated.size} photos)"
                     effectiveMode == "last_7_days" -> "📍 Last 7 Days Showcase (${updated.size} photos)"
                     effectiveMode == "last_30_days" -> "📍 Last 30 Days Showcase (${updated.size} photos)"
@@ -1302,9 +1303,10 @@ class SlideshowComposeActivity : ComponentActivity() {
             "album_priority" -> buckets.flatten()
             else -> interleaveSlides(buckets)
         }
+        val unsnoozed = SnoozedPhotosStore.filterUnsnoozed(this, base).ifEmpty { base }
         val mode = prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE) ?: ConfigReceiver.DEFAULT_SHOWCASE_MODE
         val loc = prefs.getString(ConfigReceiver.KEY_SHOWCASE_LOCATION, ConfigReceiver.DEFAULT_SHOWCASE_LOCATION) ?: ConfigReceiver.DEFAULT_SHOWCASE_LOCATION
-        return SlideshowController.filterForShowcase(base, mode, loc)
+        return SlideshowController.filterForShowcase(unsnoozed, mode, loc)
     }
 
     companion object {

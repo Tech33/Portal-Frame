@@ -337,7 +337,17 @@ class AlbumServer(
                         val baos = ByteArrayOutputStream()
                         art.compress(Bitmap.CompressFormat.JPEG, 90, baos)
                         val bytes = baos.toByteArray()
-                        sendResponse(socket, 200, "OK", "image/jpeg", bytes)
+                        val headers = "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: image/jpeg\r\n" +
+                            "Content-Length: ${bytes.size}\r\n" +
+                            "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n" +
+                            "Access-Control-Allow-Origin: *\r\n" +
+                            "Connection: close\r\n\r\n"
+                        socket.getOutputStream().apply {
+                            write(headers.toByteArray(Charsets.UTF_8))
+                            write(bytes)
+                            flush()
+                        }
                     } else {
                         sendResponse(socket, 404, "Not Found", "text/plain", "No art available".toByteArray())
                     }
@@ -581,6 +591,35 @@ class AlbumServer(
                     val enabledCount = Albums.enabled(prefs).size
                     val json = """{"status":"ok","enabled_albums":$enabledCount}"""
                     sendResponse(socket, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8))
+                }
+
+                method == "POST" && rawPath == "/api/display_mode" -> {
+                    val bodyStr = readBodyString(input, contentLength)
+                    val reqObj = try { org.json.JSONObject(bodyStr) } catch (_: Exception) { org.json.JSONObject() }
+                    val mode = reqObj.optString("mode", "").trim().lowercase(java.util.Locale.US)
+                    if (mode !in listOf("photos", "wallpaper", "clock_only", "sleep")) {
+                        sendResponse(socket, 400, "Bad Request", "application/json", """{"error":"invalid mode"}""".toByteArray(Charsets.UTF_8))
+                    } else {
+                        prefs.edit().putString(ConfigReceiver.KEY_DISPLAY_MODE, mode).apply()
+                        context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
+                        val respJson = """{"status":"ok","mode":"$mode"}"""
+                        sendResponse(socket, 200, "OK", "application/json", respJson.toByteArray(Charsets.UTF_8))
+                    }
+                }
+
+                method == "POST" && rawPath == "/api/photo/hide" -> {
+                    val bodyStr = readBodyString(input, contentLength)
+                    val reqObj = try { org.json.JSONObject(bodyStr) } catch (_: Exception) { org.json.JSONObject() }
+                    val photoId = reqObj.optString("photoId", "").trim()
+                    val days = reqObj.optInt("days", 30)
+                    if (photoId.isEmpty()) {
+                        sendResponse(socket, 400, "Bad Request", "application/json", """{"error":"photoId required"}""".toByteArray(Charsets.UTF_8))
+                    } else {
+                        val durationMs = if (days <= 0) 0L else days.toLong() * 86_400_000L
+                        SnoozedPhotosStore.snooze(context, photoId, durationMs)
+                        val respJson = """{"status":"ok","photoId":${org.json.JSONObject.quote(photoId)},"days":$days}"""
+                        sendResponse(socket, 200, "OK", "application/json", respJson.toByteArray(Charsets.UTF_8))
+                    }
                 }
 
                 else -> {

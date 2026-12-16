@@ -86,6 +86,17 @@ class MqttManager private constructor(context: Context) {
     companion object {
         private const val TAG = "PortalFrame-MQTT"
 
+        @JvmStatic
+        fun buildDisplayModeDiscoveryPayload(prefix: String, deviceId: String): JSONObject {
+            return JSONObject()
+                .put("name", "Display Mode")
+                .put("unique_id", "${deviceId}_display_mode")
+                .put("state_topic", "$prefix/display_mode/state")
+                .put("command_topic", "$prefix/display_mode/set")
+                .put("options", JSONArray(listOf("photos", "wallpaper", "clock_only", "sleep")))
+                .put("icon", "mdi:monitor-dashboard")
+        }
+
         @Volatile
         private var instance: MqttManager? = null
 
@@ -585,7 +596,7 @@ class MqttManager private constructor(context: Context) {
                 .put("name", "Photo Showcase")
                 .put("state_topic", "$prefix/showcase/state")
                 .put("command_topic", "$prefix/showcase/set")
-                .put("options", JSONArray(listOf("all", "recently_added", "recent_trip", "last_7_days", "last_30_days")))
+                .put("options", JSONArray(listOf("fresh_mix", "all", "recently_added", "recent_trip", "last_7_days", "last_30_days")))
                 .put("icon", "mdi:image-filter-frames")
         )
         publishEntity(
@@ -769,6 +780,14 @@ class MqttManager private constructor(context: Context) {
                     Intent(ConfigReceiver.ACTION_SET_SHOWCASE).setPackage(appContext.packageName).putExtra("mode", mode)
                 )
                 publishState("$prefix/showcase/state", mode)
+            }
+            "$prefix/display_mode/set" -> {
+                val mode = msg.lowercase(Locale.US)
+                if (mode in listOf("photos", "wallpaper", "clock_only", "sleep")) {
+                    prefs.edit().putString(ConfigReceiver.KEY_DISPLAY_MODE, mode).apply()
+                    appContext.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(appContext.packageName))
+                    publishState("$prefix/display_mode/state", mode)
+                }
             }
             "$prefix/media/opacity/set" -> {
                 val op = msg.toIntOrNull()?.coerceIn(2, 100) ?: ConfigReceiver.DEFAULT_NOW_PLAYING_OPACITY

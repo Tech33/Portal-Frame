@@ -118,8 +118,9 @@ object SonosMonitor {
     private val resolveExecutor = Executors.newFixedThreadPool(2) { r ->
         Thread(r, "Sonos-Resolve").apply { isDaemon = true }
     }
+    private val volumeThreadIdx = AtomicInteger(1)
     private val volumePool = Executors.newFixedThreadPool(6) { r ->
-        Thread(r, "Sonos-Volume").apply { isDaemon = true }
+        Thread(r, "sonos-vol-${volumeThreadIdx.getAndIncrement()}").apply { isDaemon = true }
     }
     private val pendingGroupVolume = AtomicInteger(-1)
     private val volumeWorkerRunning = AtomicBoolean(false)

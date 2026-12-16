@@ -87,19 +87,134 @@ internal object GooglePhotosSource : PhotoProvider {
         var html = httpGet(shareUrl)
         var title = parseTitle(html)
         var slides = parse(html, title)
+        var resolvedShareUrl = shareUrl
         if (slides.isEmpty()) {
             val sm = SHARE_URL.matcher(html)
             if (sm.find()) {
                 val longUrl = sm.group(1)!!.replace("\\u003d", "=").replace("\\/", "/")
                 Log.i(TAG, "following embedded share url: $longUrl")
+                resolvedShareUrl = longUrl
                 html = httpGet(longUrl)
                 if (title.isEmpty()) title = parseTitle(html)
                 slides = parse(html, title)
             }
+        } else {
+            val sm = SHARE_URL.matcher(html)
+            if (sm.find()) {
+                resolvedShareUrl = sm.group(1)!!.replace("\\u003d", "=").replace("\\/", "/")
+            }
         }
-        val sortedSlides = SlideshowController.sortByCaptureDescending(slides)
+
+        // Paginate beyond the initial ~300-photo HTML limit via batchexecute
+        val allById = LinkedHashMap<String, Slide>(slides.size)
+        for (s in slides) allById[s.id] = s
+        paginateBatchexecute(resolvedShareUrl, html, title, allById)
+
+        val sortedSlides = SlideshowController.sortByCaptureDescending(allById.values.toList())
         Log.i(TAG, "Google Photos album: ${sortedSlides.size} photos, title='$title'")
         return Album(title, sortedSlides)
+    }
+
+    private const val MAX_BATCHEXECUTE_PAGES = 20
+    private val SHARE_ID_AND_KEY: Pattern = Pattern.compile(
+        "https://photos\\.google\\.com/share/([A-Za-z0-9_\\-]+)(?:\\?key=([A-Za-z0-9_\\-]+))?",
+    )
+    private val CONTINUATION_TOKEN: Pattern = Pattern.compile(
+        ",\"([A-Za-z0-9_\\-+=]{24,})\"(?:,null|,\\[|\\])",
+    )
+
+    private fun paginateBatchexecute(
+        resolvedShareUrl: String,
+        initialHtml: String,
+        title: String,
+        allById: LinkedHashMap<String, Slide>,
+    ) {
+        val m = SHARE_ID_AND_KEY.matcher(resolvedShareUrl)
+        if (!m.find()) return
+        val albumId = m.group(1) ?: return
+        val authKey = m.group(2) ?: ""
+
+        var token = extractContinuationToken(initialHtml) ?: return
+        val seenTokens = HashSet<String>()
+        var page = 0
+        while (page < MAX_BATCHEXECUTE_PAGES && seenTokens.add(token)) {
+            page++
+            try {
+                val rawResp = postBatchexecute(albumId, authKey, token)
+                val unescaped = unescapeBatchexecutePayload(rawResp)
+                val pageSlides = parse(unescaped, title)
+                var added = 0
+                for (s in pageSlides) {
+                    if (!allById.containsKey(s.id)) {
+                        allById[s.id] = s
+                        added++
+                    }
+                }
+                Log.i(TAG, "batchexecute page $page: +$added photos (total=${allById.size})")
+                if (added == 0) break
+                token = extractContinuationToken(unescaped) ?: break
+            } catch (e: Exception) {
+                Log.w(TAG, "batchexecute pagination stopped at page $page: ${e.message}")
+                break
+            }
+        }
+    }
+
+    internal fun extractContinuationToken(payload: String): String? {
+        // Look for the last plausible continuation token in the payload (after media items).
+        val searchStart = maxOf(0, payload.length - 16_384)
+        val tail = payload.substring(searchStart)
+        val m = CONTINUATION_TOKEN.matcher(tail)
+        var last: String? = null
+        while (m.find()) {
+            val candidate = m.group(1) ?: continue
+            if (!candidate.startsWith("AF1Qip") && !candidate.startsWith("https")) {
+                last = candidate
+            }
+        }
+        return last
+    }
+
+    internal fun unescapeBatchexecutePayload(raw: String): String {
+        return raw
+            .replace("\\\"", "\"")
+            .replace("\\\\/", "/")
+            .replace("\\/", "/")
+            .replace("\\u003d", "=")
+            .replace("\\u0026", "&")
+    }
+
+    @Throws(IOException::class)
+    private fun postBatchexecute(albumId: String, authKey: String, pageToken: String): String {
+        val innerArg = "[\"$albumId\",\"$pageToken\",null,\"$authKey\"]"
+        val escapedInner = innerArg.replace("\"", "\\\"")
+        val fReq = "[[[\"snDdAe\",\"$escapedInner\",null,\"generic\"]]]"
+        val body = "f.req=" + java.net.URLEncoder.encode(fReq, "UTF-8")
+        val url = "https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=snDdAe&source-path=/share/$albumId"
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        }
+        try {
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            val bis = BufferedInputStream(c.inputStream)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = bis.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+            return out.toString("UTF-8")
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun parseTitle(html: String): String {

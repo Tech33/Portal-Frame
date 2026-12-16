@@ -169,7 +169,7 @@ class ShowcaseFilterTest {
 
     @Test
     fun testDefaultShowcaseMode() {
-        assertEquals("recent_trip", ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+        assertEquals("fresh_mix", ConfigReceiver.DEFAULT_SHOWCASE_MODE)
         assertTrue(ConfigReceiver.DEFAULT_RECENT_FIRST)
     }
 

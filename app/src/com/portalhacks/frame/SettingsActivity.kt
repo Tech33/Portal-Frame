@@ -686,6 +686,7 @@ class SettingsActivity : ComponentActivity() {
 
             val modes = listOf(
                 "all" to ("All Album Photos" to "Display all photos from selected albums in normal rotation"),
+                "fresh_mix" to ("Fresh Mix (50/35/15)" to "50% deep archive, 35% recent cluster, 15% seasonal memories"),
                 "recent_trip" to ("Recent Trip / Event (Auto-Cluster)" to "Highlight auto-clustered recent trips and events"),
                 "recently_added" to ("Recently Added to Album" to "Photos most recently uploaded to albums, regardless of date taken"),
                 "last_7_days" to ("Photos from Last 7 Days" to "Showing photos taken within the last 7 days"),
@@ -1328,6 +1329,7 @@ class SettingsActivity : ComponentActivity() {
                 val modeVal = showcaseMode.value ?: ConfigReceiver.DEFAULT_SHOWCASE_MODE
                 val displayLabel = when (modeVal) {
                     "all" -> "All Photos"
+                    "fresh_mix" -> "Fresh Mix"
                     "recent_trip" -> "Recent Trip"
                     "recently_added" -> "Recently Added"
                     "last_7_days" -> "Last 7 Days"
@@ -2541,6 +2543,7 @@ class SettingsActivity : ComponentActivity() {
 
                     val modes = listOf(
                         "all" to "All Album Photos",
+                        "fresh_mix" to "Fresh Mix (50/35/15 Weighted)",
                         "recent_trip" to "Recent Trip / Event (Auto-Cluster)",
                         "recently_added" to "Recently Added to Album",
                         "last_7_days" to "Photos from Last 7 Days",

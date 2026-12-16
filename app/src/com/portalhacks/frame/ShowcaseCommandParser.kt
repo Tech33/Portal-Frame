@@ -19,7 +19,7 @@ internal object ShowcaseCommandParser {
         RegexOption.IGNORE_CASE,
     )
     private val HASH_PRESET_REGEX = Regex(
-        """#(all|recent_trip|recently_added|last_7_days|last_30_days|7days|30days)\b""",
+        """#(fresh_mix|all|recent_trip|recently_added|last_7_days|last_30_days|7days|30days)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -46,6 +46,9 @@ internal object ShowcaseCommandParser {
                 lowerTag in listOf("recently_added", "added") -> {
                     targetMode = "recently_added"
                     targetLoc = ""
+                }
+                lowerTag in listOf("fresh_mix", "fresh", "mix") -> {
+                    targetMode = "fresh_mix"
                 }
                 lowerTag in listOf("recent", "recent_trip", "trip") -> {
                     targetMode = "recent_trip"
@@ -93,6 +96,7 @@ internal object ShowcaseCommandParser {
         mode in listOf(
             "last_7_days",
             "last_30_days",
+            "fresh_mix",
             "recent_trip",
             "recently_added",
             "date_descending",

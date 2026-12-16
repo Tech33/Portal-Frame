@@ -184,15 +184,29 @@ object CloudRelayPoller {
         // 2.7. Multi-Portal Synced Slideshow Toggle: #syncphotos:on or #syncphotos:off
         if (trimmed.startsWith("#syncphotos", ignoreCase = true)) {
             val parts = trimmed.split(":")
-            val enable = parts.getOrNull(1)?.trim()?.lowercase(Locale.US)?.let {
+            val enable = parts.getOrNull(1)?.substringBefore("|")?.trim()?.lowercase(Locale.US)?.let {
                 it == "on" || it == "true" || it == "1"
             } ?: true
-            prefs.edit().putBoolean(ConfigReceiver.KEY_SYNC_PORTALS, enable).apply()
+            val ed = prefs.edit().putBoolean(ConfigReceiver.KEY_SYNC_PORTALS, enable)
+            applySyncConfigParams(ed, trimmed)
+            ed.apply()
             context.sendBroadcast(
                 Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS)
                     .setPackage(context.packageName)
             )
             Log.i(TAG, "CloudRelayPoller: sync_slideshow_portals set to $enable")
+            return
+        }
+
+        if (trimmed.startsWith("#syncconfig", ignoreCase = true)) {
+            val ed = prefs.edit()
+            applySyncConfigParams(ed, trimmed)
+            ed.apply()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS)
+                    .setPackage(context.packageName)
+            )
+            Log.i(TAG, "CloudRelayPoller: applied #syncconfig")
             return
         }
 
@@ -457,6 +471,39 @@ object CloudRelayPoller {
             return CompanionInstallRequest(appSlug = "sonos", targetId = target, customUrl = customUrl)
         }
         return null
+    }
+
+    data class SyncConfigParams(
+        val delayMs: Long? = null,
+        val showcaseMode: String? = null,
+        val pairs: Boolean? = null,
+    )
+
+    @JvmStatic
+    fun parseSyncConfigParams(raw: String): SyncConfigParams {
+        var delayMs: Long? = null
+        var showcaseMode: String? = null
+        var pairs: Boolean? = null
+        val segments = raw.split("|", "&", ";")
+        for (seg in segments) {
+            val idx = seg.indexOf('=')
+            if (idx <= 0) continue
+            val key = seg.substring(0, idx).trim().lowercase(Locale.US)
+            val valStr = seg.substring(idx + 1).trim()
+            when (key) {
+                "delay", "delay_ms" -> delayMs = valStr.toLongOrNull()?.coerceIn(2000L, 300_000L)
+                "mode", "showcase_mode" -> if (valStr.isNotEmpty()) showcaseMode = valStr
+                "pairs" -> pairs = valStr.equals("true", ignoreCase = true) || valStr == "1" || valStr.equals("on", ignoreCase = true)
+            }
+        }
+        return SyncConfigParams(delayMs, showcaseMode, pairs)
+    }
+
+    private fun applySyncConfigParams(ed: android.content.SharedPreferences.Editor, raw: String) {
+        val params = parseSyncConfigParams(raw)
+        params.delayMs?.let { ed.putLong(ConfigReceiver.KEY_DELAY_MS, it) }
+        params.showcaseMode?.let { ed.putString(ConfigReceiver.KEY_SHOWCASE_MODE, it) }
+        params.pairs?.let { ed.putBoolean(ConfigReceiver.KEY_PAIRS, it) }
     }
 
     fun matchesDevice(context: Context, targetId: String): Boolean {

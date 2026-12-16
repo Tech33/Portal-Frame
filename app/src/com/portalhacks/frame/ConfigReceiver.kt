@@ -220,8 +220,20 @@ class ConfigReceiver : BroadcastReceiver() {
                                                 // photo over a blurred fill). Pairs always fill.
         const val KEY_BLUR_RADIUS = "blur_radius" // int: background fill blur radius (1..8)
         const val KEY_RECENT_FIRST = "recent_first" // boolean: sort slideshow newest photos first
-        const val KEY_SHOWCASE_MODE = "showcase_mode" // string: "all", "recent_trip", "recently_added", "last_7_days", "last_30_days", "location", "date_range"
-        const val DEFAULT_SHOWCASE_MODE = "recent_trip"
+        const val KEY_LOCK_CLOCK_POSITION = "lock_clock_position"
+        const val DEFAULT_LOCK_CLOCK_POSITION = false
+        const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+        const val DEFAULT_QUIET_HOURS_ENABLED = false
+        const val KEY_QUIET_HOURS_START_MIN = "quiet_hours_start_min"
+        const val DEFAULT_QUIET_HOURS_START_MIN = 9 * 60 // 09:00
+        const val KEY_QUIET_HOURS_END_MIN = "quiet_hours_end_min"
+        const val DEFAULT_QUIET_HOURS_END_MIN = 17 * 60 + 30 // 17:30
+        const val KEY_QUIET_HOURS_MODE = "quiet_hours_mode" // "clock_only" or "sleep"
+        const val DEFAULT_QUIET_HOURS_MODE = "clock_only"
+        const val KEY_DISPLAY_MODE = "display_mode" // "photos", "clock_only", "sleep"
+        const val DEFAULT_DISPLAY_MODE = "photos"
+        const val KEY_SHOWCASE_MODE = "showcase_mode" // string: "fresh_mix", "all", "recent_trip", "recently_added", "last_7_days", "last_30_days", "location", "date_range"
+        const val DEFAULT_SHOWCASE_MODE = "fresh_mix"
         const val KEY_SHOWCASE_LOCATION = "showcase_location" // string: filter location/city query or date string
         const val DEFAULT_SHOWCASE_LOCATION = ""
         const val KEY_SHOWCASE_DATE = "showcase_date" // string: target date e.g. "2024-06-14"
