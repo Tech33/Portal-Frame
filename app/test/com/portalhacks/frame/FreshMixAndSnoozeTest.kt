@@ -52,6 +52,14 @@ class FreshMixAndSnoozeTest {
     }
 
     @Test
+    fun `extractContinuationToken returns null for real ds1 tail without continuation token`() {
+        val realDs1Tail = """
+            key: 'ds:1', hash: '2', data:[null,[["AF1QipN2jgj7",["https://lh3.googleusercontent.com/pw/xyz",1000,800],"101428965":[0,"0ialv0lj06vv00000000004a"]}]],0], sideChannel: {}});</script>
+        """.trimIndent()
+        assertEquals(null, GooglePhotosSource.extractContinuationToken(realDs1Tail))
+    }
+
+    @Test
     fun `SnoozedPhotosStore prunes expired entries and filters unsnoozed slides`() {
         val now = 1_700_000_000_000L
         val map = mutableMapOf(

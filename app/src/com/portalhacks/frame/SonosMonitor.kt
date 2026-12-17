@@ -974,6 +974,21 @@ object SonosMonitor {
         return if (others.isNotEmpty()) "${active.roomName} + $others (${members.size})" else active.roomName
     }
 
+    @JvmStatic
+    fun deduplicateSpeakers(list: List<SpeakerSummary>): List<SpeakerSummary> {
+        val seenUuids = HashSet<String>()
+        val seenRooms = HashSet<String>()
+        val out = ArrayList<SpeakerSummary>(list.size)
+        for (s in list) {
+            val uKey = s.uuid.trim()
+            val rKey = s.roomName.trim().lowercase()
+            if (uKey.isNotEmpty() && !seenUuids.add(uKey)) continue
+            if (rKey.isNotEmpty() && !seenRooms.add(rKey)) continue
+            out.add(s)
+        }
+        return out
+    }
+
     fun getSpeakersSnapshot(): List<SpeakerSummary> {
         val activeIp = activeSpeakerIp
         val active = activeIp?.let { speakers[it] } ?: speakers.values.firstOrNull { it.isPlaying }

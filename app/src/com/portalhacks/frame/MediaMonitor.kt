@@ -435,8 +435,16 @@ object MediaMonitor {
         }
     }
 
+    @JvmStatic
+    fun isPlaceholderRecentTitle(title: String): Boolean {
+        val clean = title.trim()
+        return clean.isEmpty() ||
+            clean.equals("Music Assistant", ignoreCase = true) ||
+            clean.equals("Sendspin", ignoreCase = true)
+    }
+
     fun getRecentTracks(): List<RecentTrack> = synchronized(historyLock) {
-        recentTracks.toList()
+        recentTracks.filterNot { isPlaceholderRecentTitle(it.title) }
     }
 
     fun getCachedThumb(thumbKey: String): Bitmap? = if (thumbKey.isBlank()) null else thumbCache.get(thumbKey)

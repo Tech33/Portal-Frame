@@ -49,6 +49,8 @@ class AlbumServer(
     private var isRunning = false
     private val cacheDir = File(context.cacheDir, "photos")
 
+    fun actualPort(): Int = serverSocket?.localPort ?: port
+
     fun setOnUrlReceived(callback: ((String) -> Boolean)?) {
         this.onUrlReceived = callback
     }
@@ -349,7 +351,17 @@ class AlbumServer(
                             flush()
                         }
                     } else {
-                        sendResponse(socket, 404, "Not Found", "text/plain", "No art available".toByteArray())
+                        val bytes = "No art available".toByteArray()
+                        val headers = "HTTP/1.1 404 Not Found\r\n" +
+                            "Content-Type: text/plain\r\n" +
+                            "Content-Length: ${bytes.size}\r\n" +
+                            "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n" +
+                            "Connection: close\r\n\r\n"
+                        socket.getOutputStream().apply {
+                            write(headers.toByteArray(Charsets.UTF_8))
+                            write(bytes)
+                            flush()
+                        }
                     }
                 }
 
@@ -593,6 +605,11 @@ class AlbumServer(
                     sendResponse(socket, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8))
                 }
 
+                method == "POST" && rawPath == "/api/reclaim" -> {
+                    IdleReclaimCoordinator.reclaimSlideshow(context)
+                    sendResponse(socket, 200, "OK", "application/json", """{"status":"ok"}""".toByteArray(Charsets.UTF_8))
+                }
+
                 method == "POST" && rawPath == "/api/display_mode" -> {
                     val bodyStr = readBodyString(input, contentLength)
                     val reqObj = try { org.json.JSONObject(bodyStr) } catch (_: Exception) { org.json.JSONObject() }
@@ -604,6 +621,50 @@ class AlbumServer(
                         context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
                         val respJson = """{"status":"ok","mode":"$mode"}"""
                         sendResponse(socket, 200, "OK", "application/json", respJson.toByteArray(Charsets.UTF_8))
+                    }
+                }
+
+                method == "GET" && rawPath == "/api/debug/logs" -> {
+                    val pkgInfo = try {
+                        context.packageManager.getPackageInfo(context.packageName, 0)
+                    } catch (_: Exception) { null }
+                    val versionName = pkgInfo?.versionName ?: "unknown"
+                    @Suppress("DEPRECATION")
+                    val versionCode = pkgInfo?.versionCode ?: 0
+                    val pid = android.os.Process.myPid()
+                    val uptimeMs = if (PortalFrameApplication.processStartElapsedMs > 0L) {
+                        android.os.SystemClock.elapsedRealtime() - PortalFrameApplication.processStartElapsedMs
+                    } else 0L
+                    val lastCrash = readLastCrash(context)
+                    val logcat = readAppLogcat(pid)
+                    val jsonBytes = buildDebugLogsJson(pid, versionName, versionCode, uptimeMs, lastCrash, logcat)
+                        .toString().toByteArray(Charsets.UTF_8)
+                    val headers = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: ${jsonBytes.size}\r\n" +
+                        "Cache-Control: no-store\r\n" +
+                        "Access-Control-Allow-Origin: *\r\n" +
+                        "Connection: close\r\n\r\n"
+                    socket.getOutputStream().apply {
+                        write(headers.toByteArray(Charsets.UTF_8))
+                        write(jsonBytes)
+                        flush()
+                    }
+                }
+
+                method == "POST" && rawPath == "/api/debug/clear_crash" -> {
+                    val cleared = clearLastCrash(context)
+                    val jsonBytes = """{"status":"ok","cleared":$cleared}""".toByteArray(Charsets.UTF_8)
+                    val headers = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: ${jsonBytes.size}\r\n" +
+                        "Cache-Control: no-store\r\n" +
+                        "Access-Control-Allow-Origin: *\r\n" +
+                        "Connection: close\r\n\r\n"
+                    socket.getOutputStream().apply {
+                        write(headers.toByteArray(Charsets.UTF_8))
+                        write(jsonBytes)
+                        flush()
                     }
                 }
 
@@ -645,8 +706,7 @@ class AlbumServer(
                 Albums.setExclusive(prefs, listOf(url))
                 Log.i(TAG, "Album set exclusive (overwrite) via local web form: $url")
             } else {
-                Albums.add(prefs, url)
-                Albums.setEnabled(prefs, url, true)
+                Albums.addAndEnable(context, url)
                 Log.i(TAG, "Album added (append) via local web form: $url")
             }
             context.sendBroadcast(
@@ -829,6 +889,7 @@ class AlbumServer(
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
     html, body {
+      padding-top: max(16px, env(safe-area-inset-top));
       width: 100%; height: 100%; overflow: hidden;
       background-color: #000000;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Inter, Arial, sans-serif;
@@ -2434,6 +2495,61 @@ class AlbumServer(
     }
 
     companion object {
+        @JvmStatic
+        fun redactSensitiveText(raw: String): String {
+            return raw
+                .replace(Regex("(?i)(bearer\\s+)[^\\s,;\"']+"), "$1[REDACTED]")
+                .replace(Regex("(?i)(password|pass|token|secret|authorization)[=:\\s]+[^\\s,;\"']+"), "$1=[REDACTED]")
+        }
+
+        @JvmStatic
+        fun readLastCrash(context: Context): String? {
+            val f = File(context.filesDir, "last_crash.txt")
+            return if (f.exists() && f.length() > 0L) redactSensitiveText(f.readText().take(16 * 1024)) else null
+        }
+
+        @JvmStatic
+        fun clearLastCrash(context: Context): Boolean {
+            val f = File(context.filesDir, "last_crash.txt")
+            return if (f.exists()) f.delete() else false
+        }
+
+        @JvmStatic
+        fun readAppLogcat(pid: Int): String {
+            val cmds = listOf(
+                arrayOf("logcat", "-d", "-v", "time", "--pid=$pid"),
+                arrayOf("logcat", "-d", "-t", "150", "-v", "time"),
+            )
+            for (cmd in cmds) {
+                try {
+                    val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+                    val lines = proc.inputStream.bufferedReader().readLines()
+                    proc.waitFor()
+                    if (lines.isNotEmpty()) {
+                        return redactSensitiveText(lines.takeLast(150).joinToString("\n"))
+                    }
+                } catch (_: Exception) {}
+            }
+            return ""
+        }
+
+        @JvmStatic
+        fun buildDebugLogsJson(
+            pid: Int,
+            versionName: String,
+            versionCode: Int,
+            uptimeMs: Long,
+            lastCrash: String?,
+            logcat: String,
+        ): org.json.JSONObject {
+            return org.json.JSONObject()
+                .put("pid", pid)
+                .put("versionName", versionName)
+                .put("versionCode", versionCode)
+                .put("uptimeMs", uptimeMs)
+                .put("lastCrash", lastCrash ?: org.json.JSONObject.NULL)
+                .put("logcat", logcat)
+        }
         const val DEFAULT_PORT = 8080
         private const val TAG = "PortalFrameServer"
 

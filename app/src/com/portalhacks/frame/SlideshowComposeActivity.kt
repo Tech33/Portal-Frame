@@ -105,7 +105,21 @@ class SlideshowComposeActivity : ComponentActivity() {
     private var activeOverlayUrl: String = ""
     private var activeOverlayTitle: String = "Home Assistant"
     private val haIdleHandler = Handler(Looper.getMainLooper())
-    private val haIdleRunnable = Runnable { hideHomeAssistant() }
+    val webOverlayKeepOpenTimer = NowPlayingStageController.KeepOpenTimerState()
+
+    fun canAutoCloseWebOverlay(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (webOverlayKeepOpenTimer.mode == NowPlayingStageController.KeepOpenMode.PIN) return false
+        return webOverlayKeepOpenTimer.shouldAutoClose(nowMs) ||
+            webOverlayKeepOpenTimer.mode == NowPlayingStageController.KeepOpenMode.AUTO
+    }
+
+    private val haIdleRunnable: Runnable = Runnable {
+        if (!canAutoCloseWebOverlay()) {
+            haIdleHandler.postDelayed(haIdleRunnable, 15_000L)
+            return@Runnable
+        }
+        hideHomeAssistant()
+    }
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -698,7 +712,12 @@ class SlideshowComposeActivity : ComponentActivity() {
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    haLoadingView?.visibility = View.GONE
+                    if (url == "about:blank") {
+                        haLoadingView?.visibility = View.GONE
+                        return
+                    }
+                    haIdleHandler.removeCallbacks(loadingSettleRunnable)
+                    haIdleHandler.postDelayed(loadingSettleRunnable, 500L)
                 }
 
                 override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
@@ -759,8 +778,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                 Ui.dp(this@SlideshowComposeActivity, 12f)
             )
             val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.TOP or Gravity.END
-                topMargin = Ui.dp(this@SlideshowComposeActivity, 24f)
+                gravity = Gravity.BOTTOM or Gravity.END
+                bottomMargin = Ui.dp(this@SlideshowComposeActivity, 24f)
                 rightMargin = Ui.dp(this@SlideshowComposeActivity, 24f)
             }
             layoutParams = lp
@@ -861,7 +880,12 @@ class SlideshowComposeActivity : ComponentActivity() {
         haErrorView?.visibility = View.GONE
 
         if (!isSameWebAppOrigin(webView.url, targetUrl)) {
+            cancelLoadingHideCallbacks()
+            haLoadingView?.animate()?.cancel()
+            haLoadingView?.alpha = 1f
             haLoadingView?.visibility = View.VISIBLE
+            haLoadingView?.bringToFront()
+            haIdleHandler.postDelayed(loadingSafetyTimeoutRunnable, 8_000L)
             webView.loadUrl(targetUrl)
         } else {
             haLoadingView?.visibility = View.GONE
@@ -872,12 +896,57 @@ class SlideshowComposeActivity : ComponentActivity() {
         resetHaIdleTimer()
     }
 
+    private val loadingSettleRunnable = Runnable { fadeOutLoadingOverlay() }
+    private val loadingSafetyTimeoutRunnable = Runnable { fadeOutLoadingOverlay() }
+
+    private fun cancelLoadingHideCallbacks() {
+        haIdleHandler.removeCallbacks(loadingSettleRunnable)
+        haIdleHandler.removeCallbacks(loadingSafetyTimeoutRunnable)
+    }
+
+    private fun fadeOutLoadingOverlay() {
+        cancelLoadingHideCallbacks()
+        val loading = haLoadingView ?: return
+        if (loading.visibility != View.VISIBLE) return
+        loading.animate().alpha(0f).setDuration(200).withEndAction {
+            loading.visibility = View.GONE
+            loading.alpha = 1f
+        }.start()
+    }
+
+    fun flushHeavyMemory() {
+        cancelLoadingHideCallbacks()
+        haIdleHandler.removeCallbacks(haIdleRunnable)
+        haWebView?.let { wv ->
+            try {
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                wv.destroy()
+            } catch (_: Exception) {}
+        }
+        haWebView = null
+        System.gc()
+    }
+
+    fun yieldToLauncher() {
+        flushHeavyMemory()
+        IdleReclaimCoordinator.setYieldWindow()
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(homeIntent)
+    }
+
     private fun hideHomeAssistant() {
+        cancelLoadingHideCallbacks()
         haIdleHandler.removeCallbacks(haIdleRunnable)
         haContainer?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
             haContainer?.visibility = View.GONE
             if (::controller.isInitialized) {
                 controller.setWebOverlayPaused(false)
+                controller.replayCachedMediaState()
             }
         }?.start()
     }

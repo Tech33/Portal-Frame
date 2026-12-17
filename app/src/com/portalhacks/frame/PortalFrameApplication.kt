@@ -17,8 +17,15 @@ import kotlin.system.exitProcess
  */
 class PortalFrameApplication : Application() {
 
+    companion object {
+        @Volatile
+        var processStartElapsedMs: Long = 0L
+            private set
+    }
+
     override fun onCreate() {
         super.onCreate()
+        processStartElapsedMs = SystemClock.elapsedRealtime()
         AlbumCache.setContext(this)
         ScreensaverGuardService.startIfEnabled(this)
         setupCrashWatchdog()
@@ -30,8 +37,9 @@ class PortalFrameApplication : Application() {
             try {
                 Log.e("PortalFrameWatchdog", "Uncaught exception on ${thread.name} — auto-recovering", throwable)
                 try {
-                    val logFile = File(cacheDir, "last_crash.txt")
-                    logFile.writeText("Time: ${System.currentTimeMillis()}\nThread: ${thread.name}\n${Log.getStackTraceString(throwable)}")
+                    val logFile = File(filesDir, "last_crash.txt")
+                    val text = "Time: ${System.currentTimeMillis()}\nThread: ${thread.name}\n${Log.getStackTraceString(throwable)}"
+                    logFile.writeText(text.take(16 * 1024))
                 } catch (_: Exception) {}
 
                 val restartIntent = Intent(this, SlideshowComposeActivity::class.java).apply {

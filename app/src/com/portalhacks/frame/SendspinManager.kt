@@ -132,6 +132,23 @@ object SendspinManager {
         }
     }
 
+    @Volatile
+    var suppressIdleClear: Boolean = false
+
+    @Volatile
+    private var lastActivePlaybackMs: Long = 0L
+
+    @JvmStatic
+    fun sanitizeServerName(raw: String): String {
+        return raw.replace(Regex("\\s*\\([^)]*\\)"), "").trim()
+    }
+
+    @JvmStatic
+    fun shouldDebounceDisconnect(lastActiveMs: Long, nowMs: Long, graceMs: Long = 9_000L): Boolean {
+        if (lastActiveMs <= 0L) return false
+        return (nowMs - lastActiveMs) < graceMs
+    }
+
     private fun clearSendspinMediaIfActive() {
         idleClearJob?.cancel()
         idleClearJob = null
@@ -548,7 +565,7 @@ object SendspinManager {
         s.launch {
             c.state.collect { st ->
                 currentClientState = st
-                connectedServerName = c.serverName.value
+                connectedServerName = sanitizeServerName(c.serverName.value)
                 if (st == ClientState.CLOCK_SYNCING || st == ClientState.STREAMING) {
                     lightweightReconnectTried = false
                     if (resumePlaybackAfterCall && !isDeviceInVoiceCall(ctx)) {
@@ -620,7 +637,7 @@ object SendspinManager {
 
         s.launch {
             c.serverName.collect { name ->
-                connectedServerName = name
+                connectedServerName = sanitizeServerName(name)
                 notifyStateChanged()
             }
         }
@@ -636,7 +653,7 @@ object SendspinManager {
                         }
                     }
                 } else {
-                    currentArtwork = null
+                    // Preserve currentArtwork during transient empty binary frames for the same track
                 }
             }
         }
@@ -662,7 +679,7 @@ object SendspinManager {
                     // Preserve fresh artwork if server sent artwork first, else await new binary frame
                 }
                 if (currentTitle.isBlank() && currentArtist.isBlank()) {
-                    currentArtwork = null
+                    // Preserve currentArtwork during transient empty binary frames for the same track
                     if (MediaMonitor.classifySource(MediaMonitor.currentState.source) == MediaMonitor.PlaybackOrigin.SENDSPIN) {
                         MediaMonitor.clear()
                     }
@@ -697,12 +714,13 @@ object SendspinManager {
                 if (gs == GroupPlaybackState.STOPPED) {
                     idleClearJob = s.launch {
                         delay(IDLE_CLEAR_DELAY_MS)
+                        if (suppressIdleClear) return@launch
                         currentTitle = ""
                         currentArtist = ""
                         currentAlbum = ""
                         currentElapsedSec = 0
                         currentDurationSec = 0
-                        currentArtwork = null
+                        // Preserve currentArtwork during transient empty binary frames for the same track
                         if (MediaMonitor.classifySource(MediaMonitor.currentState.source) == MediaMonitor.PlaybackOrigin.SENDSPIN) {
                             MediaMonitor.clear()
                         }

@@ -37,12 +37,16 @@ class NowPlayingStageController(
         private var stoppedAtMs: Long = 0L
         private var lastInteractionAtMs: Long = 0L
 
-        fun cycleMode(): KeepOpenMode {
+        fun cycleMode(nowMs: Long = System.currentTimeMillis()): KeepOpenMode {
             mode = when (mode) {
                 KeepOpenMode.AUTO -> KeepOpenMode.FIVE_MIN
                 KeepOpenMode.FIVE_MIN -> KeepOpenMode.FIFTEEN_MIN
                 KeepOpenMode.FIFTEEN_MIN -> KeepOpenMode.PIN
                 KeepOpenMode.PIN -> KeepOpenMode.AUTO
+            }
+            if ((mode == KeepOpenMode.FIVE_MIN || mode == KeepOpenMode.FIFTEEN_MIN) && stoppedAtMs == 0L) {
+                stoppedAtMs = nowMs
+                lastInteractionAtMs = 0L
             }
             return mode
         }
@@ -60,12 +64,35 @@ class NowPlayingStageController(
             KeepOpenMode.PIN -> "⏱ ∞"
         }
 
+        fun remainingMs(nowMs: Long = System.currentTimeMillis()): Long {
+            if (mode == KeepOpenMode.PIN || stoppedAtMs <= 0L) return 0L
+            val timeoutMs = when (mode) {
+                KeepOpenMode.AUTO -> defaultGraceMs
+                KeepOpenMode.FIVE_MIN -> 5 * 60_000L
+                KeepOpenMode.FIFTEEN_MIN -> 15 * 60_000L
+                KeepOpenMode.PIN -> return 0L
+            }
+            val ref = maxOf(stoppedAtMs, lastInteractionAtMs)
+            return (timeoutMs - (nowMs - ref)).coerceAtLeast(0L)
+        }
+
+        fun countdownLabel(nowMs: Long = System.currentTimeMillis()): String {
+            if (mode == KeepOpenMode.PIN) return "⏱ ∞"
+            if ((mode == KeepOpenMode.FIVE_MIN || mode == KeepOpenMode.FIFTEEN_MIN) && stoppedAtMs > 0L) {
+                val remSec = (remainingMs(nowMs) / 1000L).coerceAtLeast(0L)
+                val mins = remSec / 60L
+                val secs = remSec % 60L
+                return "⏱ %d:%02d".format(mins, secs)
+            }
+            return label()
+        }
+
         fun onTouch(nowMs: Long = System.currentTimeMillis()) {
             lastInteractionAtMs = nowMs
         }
 
         fun onPlaybackStopped(nowMs: Long = System.currentTimeMillis()) {
-            if (stoppedAtMs == 0L) stoppedAtMs = nowMs
+            stoppedAtMs = nowMs
         }
 
         fun onPlaybackStarted() {

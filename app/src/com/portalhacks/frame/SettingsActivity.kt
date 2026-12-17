@@ -3968,7 +3968,7 @@ class SettingsActivity : ComponentActivity() {
 
         val use24HourState = rememberPrefBoolean(ConfigReceiver.KEY_CLOCK_24H, false)
         val ctx = LocalContext.current
-        val use24Hour = if (prefs.contains(ConfigReceiver.KEY_CLOCK_24H)) use24HourState.value else android.text.format.DateFormat.is24HourFormat(ctx)
+        val use24Hour = use24HourState.value
 
         val tempFahrenheitState = rememberPrefBoolean(ConfigReceiver.KEY_WEATHER_FAHRENHEIT, ConfigReceiver.DEFAULT_WEATHER_FAHRENHEIT)
         val temp = if (tempFahrenheitState.value) "72°F" else "22°C"
@@ -4461,11 +4461,7 @@ class SettingsActivity : ComponentActivity() {
     private fun getInt(key: String, def: Int) = prefs.getInt(key, def)
     private fun setInt(key: String, v: Int) = prefs.edit().putInt(key, v).apply()
     private fun clock24HourEnabled(): Boolean =
-        if (prefs.contains(ConfigReceiver.KEY_CLOCK_24H)) {
-            prefs.getBoolean(ConfigReceiver.KEY_CLOCK_24H, ConfigReceiver.DEFAULT_CLOCK_24H)
-        } else {
-            android.text.format.DateFormat.is24HourFormat(this)
-        }
+        prefs.getBoolean(ConfigReceiver.KEY_CLOCK_24H, ConfigReceiver.DEFAULT_CLOCK_24H)
 
     companion object {
         private const val PREVIEW_W = 720 // 16:9 thumbnail decode size for the album preview

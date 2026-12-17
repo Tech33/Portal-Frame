@@ -84,24 +84,19 @@ internal object GooglePhotosSource : PhotoProvider {
 
     @Throws(Exception::class)
     override fun fetch(shareUrl: String): Album {
-        var html = httpGet(shareUrl)
+        var (html, resolvedShareUrl) = httpGet(shareUrl)
         var title = parseTitle(html)
         var slides = parse(html, title)
-        var resolvedShareUrl = shareUrl
         if (slides.isEmpty()) {
             val sm = SHARE_URL.matcher(html)
             if (sm.find()) {
                 val longUrl = sm.group(1)!!.replace("\\u003d", "=").replace("\\/", "/")
                 Log.i(TAG, "following embedded share url: $longUrl")
-                resolvedShareUrl = longUrl
-                html = httpGet(longUrl)
+                val (nextHtml, nextUrl) = httpGet(longUrl)
+                html = nextHtml
+                resolvedShareUrl = nextUrl
                 if (title.isEmpty()) title = parseTitle(html)
                 slides = parse(html, title)
-            }
-        } else {
-            val sm = SHARE_URL.matcher(html)
-            if (sm.find()) {
-                resolvedShareUrl = sm.group(1)!!.replace("\\u003d", "=").replace("\\/", "/")
             }
         }
 
@@ -161,18 +156,37 @@ internal object GooglePhotosSource : PhotoProvider {
     }
 
     internal fun extractContinuationToken(payload: String): String? {
-        // Look for the last plausible continuation token in the payload (after media items).
-        val searchStart = maxOf(0, payload.length - 16_384)
-        val tail = payload.substring(searchStart)
-        val m = CONTINUATION_TOKEN.matcher(tail)
-        var last: String? = null
-        while (m.find()) {
-            val candidate = m.group(1) ?: continue
-            if (!candidate.startsWith("AF1Qip") && !candidate.startsWith("https")) {
-                last = candidate
+        // For initial HTML, scope strictly to the ds:1 AF_initDataCallback block (never footer scripts).
+        val ds1Start = payload.indexOf("key: 'ds:1'")
+        val scoped = if (ds1Start >= 0) {
+            val ds1End = payload.indexOf("</script>", ds1Start).takeIf { it > ds1Start } ?: payload.length
+            payload.substring(ds1Start, ds1End)
+        } else {
+            payload
+        }
+        val lastPhotoIdx = scoped.lastIndexOf("lh3.googleusercontent.com")
+        val tail = if (lastPhotoIdx >= 0) {
+            scoped.substring(lastPhotoIdx, minOf(scoped.length, lastPhotoIdx + 16_384))
+        } else {
+            scoped.substring(maxOf(0, scoped.length - 16_384))
+        }
+        val afterItems = Pattern.compile("\\]\\],\"([A-Za-z0-9_\\-+=]{16,})\"").matcher(tail)
+        if (afterItems.find()) {
+            val candidate = afterItems.group(1)
+            if (candidate != null && !candidate.startsWith("AF1Qip") && !candidate.startsWith("https")) {
+                return candidate
             }
         }
-        return last
+        if (ds1Start < 0) {
+            val m = CONTINUATION_TOKEN.matcher(tail)
+            while (m.find()) {
+                val candidate = m.group(1) ?: continue
+                if (!candidate.startsWith("AF1Qip") && !candidate.startsWith("https")) {
+                    return candidate
+                }
+            }
+        }
+        return null
     }
 
     internal fun unescapeBatchexecutePayload(raw: String): String {
@@ -186,11 +200,25 @@ internal object GooglePhotosSource : PhotoProvider {
 
     @Throws(IOException::class)
     private fun postBatchexecute(albumId: String, authKey: String, pageToken: String): String {
-        val innerArg = "[\"$albumId\",\"$pageToken\",null,\"$authKey\"]"
-        val escapedInner = innerArg.replace("\"", "\\\"")
-        val fReq = "[[[\"snDdAe\",\"$escapedInner\",null,\"generic\"]]]"
+        val innerArg = org.json.JSONArray().apply {
+            put(albumId)
+            put(pageToken)
+            put(org.json.JSONObject.NULL)
+            put(authKey)
+        }.toString()
+        val fReq = org.json.JSONArray().put(
+            org.json.JSONArray().put(
+                org.json.JSONArray().apply {
+                    put("snThQd")
+                    put(innerArg)
+                    put(org.json.JSONObject.NULL)
+                    put("generic")
+                }
+            )
+        ).toString()
         val body = "f.req=" + java.net.URLEncoder.encode(fReq, "UTF-8")
-        val url = "https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=snDdAe&source-path=/share/$albumId"
+        val url = "https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=snThQd&source-path=" +
+            java.net.URLEncoder.encode("/share/$albumId", "UTF-8")
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -448,7 +476,7 @@ internal object GooglePhotosSource : PhotoProvider {
     private const val MAX_HTML_BYTES = 32 * 1024 * 1024
 
     @Throws(Exception::class)
-    private fun httpGet(urlStr: String?): String {
+    private fun httpGet(urlStr: String?): Pair<String, String> {
         if (urlStr == null || !urlStr.startsWith("https://")) {
             throw IOException("refusing non-HTTPS album URL")
         }
@@ -476,7 +504,7 @@ internal object GooglePhotosSource : PhotoProvider {
                 bos.write(buf, 0, n)
             }
             `in`.close()
-            return bos.toString("UTF-8")
+            return bos.toString("UTF-8") to c.url.toString()
         } finally {
             c?.disconnect()
         }

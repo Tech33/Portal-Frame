@@ -292,7 +292,14 @@ class SlideshowController(
         }
     }
 
+    private val keepOpenTimerState = NowPlayingStageController.KeepOpenTimerState()
+
+    private fun isHoldTimerActive(): Boolean =
+        keepOpenTimerState.mode == NowPlayingStageController.KeepOpenMode.PIN ||
+            (keepOpenTimerState.mode != NowPlayingStageController.KeepOpenMode.AUTO && !keepOpenTimerState.shouldAutoClose())
+
     private fun clearStoppedMediaAndHidePill(dismissFullStage: Boolean = false) {
+        if (dismissFullStage && isHoldTimerActive()) return
         val src = lastMediaState?.source ?: ""
         val pkg = lastMediaState?.packageName ?: ""
         hideNowPlaying(forceDismissStage = dismissFullStage)
@@ -857,6 +864,14 @@ class SlideshowController(
         actionMenuCard.addView(menuSpacer(8))
         actionMenuCard.addView(actionMenuSettings)
         actionMenuCard.addView(menuSpacer(8))
+        val actionMenuPrivacy = menuActionButton().apply {
+            text = "🙈 Privacy"
+            setOnClickListener {
+                hideActionMenu()
+                setClockOnly(true)
+            }
+        }
+        actionMenuCard.addView(actionMenuPrivacy)
         actionMenuCard.addView(actionMenuExit)
         actionMenuCard.addView(menuSpacer(8))
         actionMenuCard.addView(actionMenuClose)
@@ -982,6 +997,11 @@ class SlideshowController(
     private fun launchMusicAssistantUi() {
         lastLaunchedMusicId = "ma"
         lastLaunchedMusicAtMs = System.currentTimeMillis()
+        val maItem = MediaReceivers.ALL_RECEIVERS.firstOrNull { it.id == "music_assistant_app" }
+        if (maItem != null && MediaReceivers.isInstalled(context, maItem) && MediaReceivers.launch(context, maItem)) {
+            IdleReclaimCoordinator.setYieldWindow()
+            return
+        }
         dispatchWebShortcut(onLaunchMusicAssistant, ConfigReceiver.ACTION_SHOW_MUSIC_ASSISTANT)
     }
 
@@ -1309,6 +1329,7 @@ class SlideshowController(
             }
         }
 
+        var lockPositionAndScale: Boolean = false
         private var isPinching = false
         private var initialRawX = 0f
         private var initialRawY = 0f
@@ -1328,6 +1349,7 @@ class SlideshowController(
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (lockPositionAndScale) return true
                 val factor = detector.scaleFactor
                 if (factor > 0f && !factor.isNaN() && !factor.isInfinite()) {
                     onScaleFactorChanged?.invoke(factor)
@@ -1342,6 +1364,9 @@ class SlideshowController(
         })
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.pointerCount >= 2) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
             scaleDetector.onTouchEvent(ev)
             if (scaleDetector.isInProgress || isPinching) {
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -1571,13 +1596,13 @@ class SlideshowController(
                 persistMediaWidgetScale()
             }
             onCardTapped = {
-                openNowPlayingStage()
+                openNowPlayingStage(fullScreen = true)
             }
         }
 
         val pillGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                openNowPlayingStage()
+                openNowPlayingStage(fullScreen = true)
                 return true
             }
 
@@ -1668,7 +1693,7 @@ class SlideshowController(
             background = Ui.roundRect(0x22FFFFFF, Ui.dp(context, 20f))
             clipToOutline = true
             setOnClickListener {
-                openNowPlayingStage()
+                openNowPlayingStage(fullScreen = true)
             }
         }
 
@@ -1774,7 +1799,6 @@ class SlideshowController(
         mediaPillRow.addView(pillMetaBox)
         mediaPillRow.addView(pillVisualizer)
         mediaPillRow.addView(pillVolumeBtn)
-        mediaPillRow.addView(pillExpandBtn)
         mediaPillRow.addView(pillPlayBtn)
 
         // Slim same-width glass volume slider pill floating above mediaPillRow
@@ -2629,7 +2653,22 @@ class SlideshowController(
                 rightMargin = Ui.dp(context, 10f)
             }
         }
-        val keepOpenTimerState = NowPlayingStageController.KeepOpenTimerState()
+        lateinit var keepOpenTimerBtnRef: TextView
+        val keepOpenCountdownTick: Runnable = object : Runnable {
+            override fun run() {
+                if (!mediaStageOpen || !mediaStageFullScreen) return
+                keepOpenTimerBtnRef.text = keepOpenTimerState.countdownLabel()
+                if (keepOpenTimerState.shouldAutoClose()) {
+                    dismissMediaStage()
+                    return
+                }
+                if (keepOpenTimerState.mode == NowPlayingStageController.KeepOpenMode.FIVE_MIN ||
+                    keepOpenTimerState.mode == NowPlayingStageController.KeepOpenMode.FIFTEEN_MIN
+                ) {
+                    handler.postDelayed(this, 1000L)
+                }
+            }
+        }
         val keepOpenTimerBtn = TextView(context).apply {
             text = keepOpenTimerState.label()
             setTextColor(0xB3FFFFFF.toInt())
@@ -2653,10 +2692,17 @@ class SlideshowController(
             isFocusable = true
             setOnClickListener {
                 val nextMode = keepOpenTimerState.cycleMode()
-                text = keepOpenTimerState.label()
+                SendspinManager.suppressIdleClear = nextMode != NowPlayingStageController.KeepOpenMode.AUTO
+                text = keepOpenTimerState.countdownLabel()
                 setTextColor(if (nextMode == NowPlayingStageController.KeepOpenMode.AUTO) 0xB3FFFFFF.toInt() else Color.WHITE)
+                handler.removeCallbacks(keepOpenCountdownTick)
+                if (nextMode == NowPlayingStageController.KeepOpenMode.FIVE_MIN ||
+                    nextMode == NowPlayingStageController.KeepOpenMode.FIFTEEN_MIN
+                ) {
+                    handler.postDelayed(keepOpenCountdownTick, 1000L)
+                }
             }
-        }
+        }.also { keepOpenTimerBtnRef = it }
         applySpringTouch(keepOpenTimerBtn)
         val exitStageBtn = TextView(context).apply {
             text = "✕"
@@ -2673,7 +2719,9 @@ class SlideshowController(
             isClickable = true
             isFocusable = true
             setOnClickListener {
+                handler.removeCallbacks(keepOpenCountdownTick)
                 keepOpenTimerState.resetToAuto()
+                SendspinManager.suppressIdleClear = false
                 keepOpenTimerBtn.text = keepOpenTimerState.label()
                 keepOpenTimerBtn.setTextColor(0xB3FFFFFF.toInt())
                 dismissMediaStage()
@@ -3144,7 +3192,7 @@ class SlideshowController(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(0x4D06080B)
+            setBackgroundColor(0xB3000000.toInt())
             visibility = View.GONE
             isClickable = true
             isFocusable = true
@@ -3157,7 +3205,9 @@ class SlideshowController(
             val pH = Ui.dp(context, 24f)
             val pV = Ui.dp(context, 20f)
             setPadding(pH, pV, pH, pV)
-            background = getPillMatchedDialPanelBg()
+            background = Ui.roundRect(0xF2181C24.toInt(), Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x38FFFFFF)
+            }
             elevation = Ui.dp(context, 22f).toFloat()
             layoutParams = FrameLayout.LayoutParams(cardW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
             isClickable = true
@@ -3445,8 +3495,8 @@ class SlideshowController(
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(context, 16f)
             setPadding(pad, pad, pad, pad)
-            background = Ui.roundRect(0xF2F6F4F2.toInt(), Ui.dp(context, 24f)).apply {
-                setStroke(Ui.dp(context, 1f), 0xFFFFFFFF.toInt())
+            background = Ui.roundRect(0xEE181C24.toInt(), Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x38FFFFFF)
             }
             elevation = Ui.dp(context, 20f).toFloat()
             layoutParams = FrameLayout.LayoutParams(sheetW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START).apply {
@@ -3513,8 +3563,8 @@ class SlideshowController(
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(context, 16f)
             setPadding(pad, pad, pad, pad)
-            background = Ui.roundRect(0xF2F6F4F2.toInt(), Ui.dp(context, 24f)).apply {
-                setStroke(Ui.dp(context, 1f), 0xFFFFFFFF.toInt())
+            background = Ui.roundRect(0xEE181C24.toInt(), Ui.dp(context, 24f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x38FFFFFF)
             }
             elevation = Ui.dp(context, 20f).toFloat()
             layoutParams = FrameLayout.LayoutParams(sheetW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
@@ -3533,7 +3583,7 @@ class SlideshowController(
         }
         fullStageRightTitle = TextView(context).apply {
             text = "RECENTLY PLAYED"
-            setTextColor(0xFF6E6E73.toInt())
+            setTextColor(0xFFE5E5EA.toInt())
             typeface = Ui.bold(context)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -3760,28 +3810,15 @@ class SlideshowController(
                 }
             }
             "favorites" -> {
-                val cached = SonosMonitor.getCachedFavorites() + MaLibraryClient.getCachedFavorites()
+                val cached = SonosMonitor.getCachedFavorites()
                 if (cached.isNotEmpty()) {
                     renderSonosBrowseRows(cached, isQueue = false)
                 } else {
-                    renderRightLoading("Loading Favorites…")
-                }
-                val maUrl = context.getSharedPreferences("portalframe", Context.MODE_PRIVATE)
-                    .getString(ConfigReceiver.KEY_MA_URL, ConfigReceiver.DEFAULT_MA_URL)
-                if (!maUrl.isNullOrBlank()) {
-                    Thread {
-                        val maItems = MaLibraryClient.fetchFavorites(maUrl)
-                        if (maItems.isNotEmpty()) {
-                            handler.post {
-                                if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@post
-                                renderSonosBrowseRows(SonosMonitor.getCachedFavorites() + maItems, isQueue = false)
-                            }
-                        }
-                    }.start()
+                    renderRightLoading("Loading Sonos favorites…")
                 }
                 SonosMonitor.browseFavorites(25) { items ->
                     if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@browseFavorites
-                    renderSonosBrowseRows(items + MaLibraryClient.getCachedFavorites(), isQueue = false)
+                    renderSonosBrowseRows(items, isQueue = false)
                 }
             }
         }
@@ -3979,7 +4016,7 @@ class SlideshowController(
         val origin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
         val isPlayingNow = lastMediaState?.isPlaying == true && mediaStageOpen && mediaStageFullScreen
         if (fullStageCurrentDurationSec <= 0) {
-            if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN && isPlayingNow) {
+            if (isMusicAssistantPlayback(lastMediaState, lastLaunchedMusicId) && isPlayingNow) {
                 fullStageScrubberRow.visibility = View.VISIBLE
                 fullStageWaveSeekBar.setProgressState(1, 2, isPlayingNow = true, seekEnabled = false)
                 fullStageElapsedText.text = formatMmSs(fullStageDisplayedElapsedSec)
@@ -4240,7 +4277,7 @@ class SlideshowController(
                 else -> sourceLabel
             }
             val subQuality = state.subLabel.ifEmpty {
-                if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) "Music Assistant" else ""
+                if (isMusicAssistantPlayback(state, lastLaunchedMusicId)) "Music Assistant" else ""
             }
             val mergedHeader = if (subQuality.isNotEmpty() && !roomBase.contains(subQuality, ignoreCase = true)) {
                 "$roomBase · $subQuality ▾"
@@ -4253,8 +4290,13 @@ class SlideshowController(
             fullStagePlayBtn.setImageResource(playIconRes)
             fullStageVisualizer.setColor(accent)
             fullStageVisualizer.setPlaying(state.isPlaying)
-            if (appLabel != null) {
-                fullStageOpenAppBtn.text = "$appLabel ↗"
+            if (shouldClearLastLaunchedMusicId(state)) {
+                lastLaunchedMusicId = ""
+            }
+            val isMa = isMusicAssistantPlayback(state, lastLaunchedMusicId)
+            val resolvedAppLabel = appLabel ?: if (isMa) "Music Assistant" else null
+            if (resolvedAppLabel != null) {
+                fullStageOpenAppBtn.text = "$resolvedAppLabel ↗"
                 fullStageOpenAppBtn.visibility = View.VISIBLE
             } else {
                 fullStageOpenAppBtn.visibility = View.GONE
@@ -4610,6 +4652,11 @@ class SlideshowController(
         nowPlayingCard.post { applyMediaWidgetScale() }
     }
 
+    fun replayCachedMediaState() {
+        val latest = lastMediaState ?: MediaMonitor.currentState
+        updateNowPlaying(latest)
+    }
+
     private fun updateNowPlaying(state: MediaMonitor.State) {
         handler.post {
             val prevState = lastMediaState
@@ -4620,13 +4667,13 @@ class SlideshowController(
                 hideNowPlaying(forceDismissStage = true)
                 return@post
             }
-            if (state.title.isEmpty() && !state.isPlaying) {
+            if (!shouldShowMediaPill(state, lastLaunchedMusicId)) {
                 hideNowPlaying(forceDismissStage = !stageLaunchedAsSonosHub)
                 return@post
             }
 
             val isSonos = state.source.contains("Sonos", ignoreCase = true)
-            val isDummySonos = isSonos && (
+            val isDummySonos = isSonos && !isMusicAssistantPlayback(state, lastLaunchedMusicId) && (
                 state.title.isBlank() ||
                 state.title.equals("Playing on Sonos", ignoreCase = true) ||
                 state.title.equals("Sonos", ignoreCase = true) ||
@@ -4772,7 +4819,7 @@ class SlideshowController(
         }
         setVolumeDrawerExpanded(false)
         if (mediaStageOpen) {
-            if (forceDismissStage) {
+            if (forceDismissStage && !isHoldTimerActive()) {
                 dismissMediaStage(immediate = false)
             } else {
                 // Keep explicitly expanded Pop-Up / Full-Screen Now Playing open until the user closes it.
@@ -5436,7 +5483,30 @@ class SlideshowController(
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 8f), 1)
         }
         bottomControlDock.addView(dockBtnSpacer)
+        val privacyBtn = TextView(context).apply {
+            text = "Privacy"
+            setTextColor(Color.WHITE)
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            gravity = Gravity.CENTER
+            setPadding(Ui.dp(context, 14f), Ui.dp(context, 8f), Ui.dp(context, 14f), Ui.dp(context, 8f))
+            background = Ui.roundRect(0x2EFFFFFF, Ui.dp(context, 20f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = Ui.dp(context, 8f)
+                leftMargin = Ui.dp(context, 8f)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                resumeSlideshow()
+                setClockOnly(true)
+            }
+        }
         bottomControlDock.addView(settingsBtn)
+        bottomControlDock.addView(privacyBtn)
 
         playButtonOverlay.addView(bottomControlDock)
 
@@ -5685,6 +5755,12 @@ class SlideshowController(
     }
 
     private fun showPlayButtonOverlay() {
+        if (!clockOnly) {
+            clockBox.animate().alpha(0f).setDuration(150).start()
+        }
+        if (::nowPlayingCard.isInitialized && nowPlayingCard.visibility == View.VISIBLE) {
+            nowPlayingCard.animate().alpha(0f).setDuration(150).start()
+        }
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val haEnabled = prefs.getBoolean(ConfigReceiver.KEY_HA_EMBEDDED, ConfigReceiver.DEFAULT_HA_EMBEDDED)
         val showBtn = prefs.getBoolean(ConfigReceiver.KEY_HA_BUTTON, ConfigReceiver.DEFAULT_HA_BUTTON)
@@ -5710,6 +5786,10 @@ class SlideshowController(
     }
 
     private fun hidePlayButtonOverlay() {
+        clockBox.animate().alpha(1f).setDuration(200).start()
+        if (::nowPlayingCard.isInitialized) {
+            nowPlayingCard.animate().alpha(1f).setDuration(200).start()
+        }
         if (::pauseRemoteQrOverlay.isInitialized) {
             pauseRemoteQrOverlay.visibility = View.GONE
         }
@@ -6019,20 +6099,13 @@ class SlideshowController(
                                 dt < TAP_TIMEOUT_MS
                             ) {
                                 if (clockOnly) {
-                                    // In low-light clock mode, center tap does nothing
+                                    // In low-light clock mode, center tap returns to photos
+                                    setClockOnly(false)
                                 } else {
-                                    val width = v.width
-                                    val tapX = e.x
-                                    if (tapX < width * 0.25f) {
-                                        showPrevious()
-                                    } else if (tapX > width * 0.75f) {
-                                        showNext()
+                                    if (slideshowPaused) {
+                                        resumeSlideshow()
                                     } else {
-                                        if (slideshowPaused) {
-                                            resumeSlideshow()
-                                        } else {
-                                            pauseSlideshow()
-                                        }
+                                        pauseSlideshow()
                                     }
                                 }
                             }
@@ -8015,6 +8088,75 @@ class SlideshowController(
     }
 
     companion object {
+        @JvmStatic
+        fun shouldShowMediaPill(
+            state: MediaMonitor.State?,
+            lastLaunchedMusicId: String?,
+            maHostOrUrl: String? = null,
+            transportState: String? = null,
+        ): Boolean {
+            if (state == null) return false
+            val isBufferingOrTransitioning = transportState.equals("BUFFERING", ignoreCase = true) ||
+                transportState.equals("TRANSITIONING", ignoreCase = true)
+            if ((state.isPlaying || isBufferingOrTransitioning) &&
+                isMusicAssistantPlayback(state, lastLaunchedMusicId, maHostOrUrl)
+            ) {
+                return true
+            }
+            return state.title.isNotEmpty() || state.isPlaying
+        }
+
+        @JvmStatic
+        fun isMaLauncherId(id: String?): Boolean = id == "ma" || id == "music_assistant"
+
+        @JvmStatic
+        fun shouldClearLastLaunchedMusicId(
+            state: MediaMonitor.State?,
+            maHostOrUrl: String? = null,
+        ): Boolean {
+            if (state == null) return false
+            val origin = MediaMonitor.classifySource(state.source, state.packageName)
+            if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) return false
+            val srcLower = state.source.lowercase(Locale.US)
+            val titleLower = state.title.lowercase(Locale.US)
+            val albumLower = state.album.lowercase(Locale.US)
+            val hasMaSig = srcLower.contains("music assistant") || srcLower.contains(":8095") ||
+                srcLower.contains("/flow/") || albumLower.contains(":8095") || titleLower.contains(":8095") ||
+                (!maHostOrUrl.isNullOrBlank() && run {
+                    val h = maHostOrUrl.substringAfter("://").substringBefore("/").substringBefore(":").lowercase(Locale.US)
+                    h.isNotBlank() && (srcLower.contains(h) || albumLower.contains(h))
+                })
+            if (hasMaSig) return false
+            return origin == MediaMonitor.PlaybackOrigin.AIRPLAY ||
+                origin == MediaMonitor.PlaybackOrigin.SPOTIFY ||
+                origin == MediaMonitor.PlaybackOrigin.SONOS
+        }
+
+        @JvmStatic
+        fun isMusicAssistantPlayback(
+            state: MediaMonitor.State?,
+            lastLaunchedMusicId: String?,
+            maHostOrUrl: String? = null,
+        ): Boolean {
+            if (state == null) return isMaLauncherId(lastLaunchedMusicId)
+            val origin = MediaMonitor.classifySource(state.source, state.packageName)
+            if (origin == MediaMonitor.PlaybackOrigin.SENDSPIN) return true
+            val srcLower = state.source.lowercase(Locale.US)
+            val titleLower = state.title.lowercase(Locale.US)
+            val albumLower = state.album.lowercase(Locale.US)
+            if (srcLower.contains("music assistant") || srcLower.contains(":8095") || srcLower.contains("/flow/") ||
+                albumLower.contains(":8095") || titleLower.contains(":8095")
+            ) {
+                return true
+            }
+            if (!maHostOrUrl.isNullOrBlank()) {
+                val host = maHostOrUrl.substringAfter("://").substringBefore("/").substringBefore(":").lowercase(Locale.US)
+                if (host.isNotBlank() && (srcLower.contains(host) || albumLower.contains(host))) return true
+            }
+            if (origin == MediaMonitor.PlaybackOrigin.SPOTIFY) return false
+            return isMaLauncherId(lastLaunchedMusicId)
+        }
+
         private const val TAG = "PortalFrame"
         private const val SLIDES_DIR = "slides"
         const val PAUSE_AUTO_RESUME_TIMEOUT_MS = 300_000L // 5 minutes safeguard
@@ -8100,7 +8242,7 @@ class SlideshowController(
                 MediaMonitor.PlaybackOrigin.SENDSPIN -> ExternalPlayerTarget("ma", "Music Assistant")
                 MediaMonitor.PlaybackOrigin.SPOTIFY -> ExternalPlayerTarget("spotify", "Open Spotify")
                 MediaMonitor.PlaybackOrigin.SONOS -> when {
-                    lastLaunchedMusicId == "ma" -> ExternalPlayerTarget("ma", "Music Assistant")
+                    isMaLauncherId(lastLaunchedMusicId) -> ExternalPlayerTarget("ma", "Music Assistant")
                     (lastLaunchedMusicId == "spotify" || subLabel.contains("Spotify", ignoreCase = true)) && spotifyInstalled ->
                         ExternalPlayerTarget("spotify", "Open Spotify")
                     else -> ExternalPlayerTarget("sonos", if (sonosAppInstalled) "Sonos App" else "Sonos Web")

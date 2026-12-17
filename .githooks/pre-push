@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if git rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1; then
+  CHANGED_FILES="$(git diff --name-only @{u}..HEAD)"
+  if [[ -n "$CHANGED_FILES" ]] && ! echo "$CHANGED_FILES" | grep -qE '^(app/|gradle/|settings\.gradle\.kts|build\.gradle\.kts)'; then
+    echo "[pre-push] Only non-code files changed; skipping ./gradlew testDebugUnitTest."
+    exit 0
+  fi
+fi
+
+echo "[pre-push] Running ./gradlew testDebugUnitTest..."
+./gradlew testDebugUnitTest

@@ -339,7 +339,7 @@ class PhotosActivity : Activity() {
             toast("That doesn't look like a Google Photos or iCloud link")
             return
         }
-        Albums.add(prefs(), url)
+        Albums.addAndEnable(this, url)
         Log.i(TAG, "album added via manual entry: $url")
         hideKeyboard(edit)
         toast("Album added ✓")
@@ -424,7 +424,7 @@ class PhotosActivity : Activity() {
                         val decodedUrl = decryptData(response, aesKey).trim()
                         if (isPhotosLink(decodedUrl)) {
                             runOnUiThread {
-                                Albums.add(prefs(), decodedUrl)
+                                Albums.addAndEnable(this@PhotosActivity, decodedUrl)
                                 Log.i(TAG, "album added via cloud pairing code $code: $decodedUrl")
                                 toast("Album added ✓")
                                 cloudPollRunnable?.let { main.removeCallbacks(it) }
@@ -949,7 +949,7 @@ class PhotosActivity : Activity() {
         s.setOnUrlReceived { inputUrl ->
             var success = false
             if (isPhotosLink(inputUrl)) {
-                Albums.add(prefs(), inputUrl)
+                Albums.addAndEnable(this, inputUrl)
                 Log.i(TAG, "Album added via local server: $inputUrl")
                 main.post {
                     toast("Album added ✓")

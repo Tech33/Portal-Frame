@@ -24,6 +24,15 @@ object MediaReceivers {
 
     val ALL_RECEIVERS = listOf(
         ReceiverItem(
+            id = "music_assistant_app",
+            name = "Music Assistant App",
+            protocol = "Official MA Client",
+            shortDesc = "Official native Kotlin/Compose Music Assistant client with global search, queues, and Sendspin.",
+            packageNames = listOf("io.music_assistant.client", "io.music_assistant.client.debug"),
+            setupSteps = listOf("Install Music Assistant APK on Portal", "Sign in to your Music Assistant server"),
+            downloadTip = "Download APK from github.com/music-assistant/mobile-app/releases",
+        ),
+        ReceiverItem(
             id = "spotify",
             name = "Spotify",
             protocol = "Spotify Connect",

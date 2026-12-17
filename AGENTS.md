@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 Guidance for AI assistants (and humans) working in this repo.
 
@@ -73,3 +73,36 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
   imperative `SlideshowController` View stack via `AndroidView`, and `PhotosActivity` (scanner)
   is still a view-based screen. `SlideshowController`/`Ui` remain Android Views by design (custom
   animation / canvas drawing); that's the intended end state, not a pending migration.
+
+## Testing & Definition of Done
+
+Running `./gradlew testDebugUnitTest` and seeing existing tests pass is **not** sufficient. No feature, refactor, or bug fix is complete until new tests cover the changed behavior and its edge cases.
+
+### 1. Required Test Layers (`app/test/`)
+- **Pure-JVM unit tests:** Required for all state machines, parsers, filters, crypto, and formatting logic (e.g., `DisplayMode` schedules, `fresh_mix`, `SnoozedPhotosStore`, `PhotoPairMatcher`, `ShowcaseCommandParser`, MQTT payloads).
+- **Robolectric tests (mandatory for Android glue):** Any change touching an `Activity`, `BroadcastReceiver`, `SharedPreferences` wiring, `View` visibility/z-order, `WebView` overlay, or `MotionEvent` / `GestureDetector` / `ScaleGestureDetector` MUST include a Robolectric test in `app/test/`.
+
+### 2. Required Edge-Case Matrix
+Before writing code, identify and test all applicable paths—not just the happy path:
+- **Initiation paths:** Local on-device action **and** external/remote triggers (phone-initiated playback, MQTT command, `AlbumServer` HTTP API, or `CloudRelayPoller`).
+- **State cleanup & stale state:** Switching playback sources, closing overlays early, cancelling pending runnables/animations, and resetting temporary overrides (e.g., `lastLaunchedMusicId`, keep-open timer, manual `DisplayMode` overrides).
+- **Gesture coexistence:** Verify new touch handlers do not break existing gestures:
+  - Global 2-finger kill/memory-clean gesture
+  - Slideshow left/right 1-click photo navigation
+  - Clock 1-finger long-press drag, 2-finger pinch-resize, `KEY_LOCK_CLOCK_POSITION`, and single-tap `DisplayMode` toggle
+- **Parent/elderly safety & offline resilience:** Confirm zero permanent UI clutter on Photo mode, 7:00 AM auto-recovery back to `PHOTOS`, and safe fallbacks when Wi-Fi, GitHub, or Home Assistant is unreachable.
+
+### 3. Single Entry-Point & Regression-First Rules
+- **No duplicated multi-step wiring:** Shared flows (such as adding + enabling an album and broadcasting `ACTION_RELOAD_SETTINGS`) must go through one helper used by `PhotosActivity`, `AlbumServer`, `CloudRelayPoller`, and `SettingsActivity`.
+- **Regression-first bug fixes:** Whenever a bug is reported from device testing, write a failing unit or Robolectric test that reproduces the bug *first*, then implement the fix so the test turns green.
+- **Shared-Component Blast-Radius Audit:** Before modifying any shared view, container, or helper (e.g., `DraggableWidgetContainer`, `SlideshowController` helpers, `KeepOpenTimerState`), search `app/src/` for all callers/instances and state in the response how each sibling caller is protected from unintended side effects.
+- **Positive + Negative Regression Rule:** Any behavioral change to a shared component MUST include both a positive Robolectric test (the target widget gains the behavior) and a negative Robolectric test (sibling widgets using the same component do NOT gain the behavior).
+
+### 4. Definition of Done (Pre-Finish Checklist)
+Before declaring any task complete:
+1. Run `./gradlew testDebugUnitTest` (and `lintDebug` when touching Android resources/manifests) and verify a clean pass. (`.githooks/pre-push` runs `./gradlew testDebugUnitTest` automatically on `git push`; activate on a fresh clone with `git config core.hooksPath .githooks`.)
+2. Confirm no ignored binaries (`*.apk`, `provisioning/platform-tools/`) or stray files are staged.
+3. In the final summary, explicitly list:
+   - New or updated test files and test method names.
+   - The specific edge cases and cleanup paths verified by those tests.
+   - Anything that still requires a visual/hardware sanity check on the Meta Portal Go (e.g., animation smoothness, contrast, or live Sonos/MA network behavior).
