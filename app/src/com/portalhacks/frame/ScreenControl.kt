@@ -14,20 +14,67 @@ import android.util.Log
 object ScreenControl {
     private const val TAG = "ScreenControl"
 
+    const val MIN_SYSTEM_BRIGHTNESS = 10
+    const val MIN_VISIBLE_BRIGHTNESS = 0.08f
+    const val SAFE_DEFAULT_BRIGHTNESS = 0.5f
+
     @Volatile
     var isAsleep: Boolean = false
 
     @Volatile
+    var isExplicitSleep: Boolean = false
+
+    @Volatile
     var lastSleepAtMs: Long = 0L
 
-    fun markAsleep(elapsedNowMs: Long = android.os.SystemClock.elapsedRealtime()) {
+    fun markAsleep(
+        elapsedNowMs: Long = android.os.SystemClock.elapsedRealtime(),
+        explicit: Boolean = false,
+    ) {
         isAsleep = true
+        if (explicit) {
+            isExplicitSleep = true
+        }
         lastSleepAtMs = elapsedNowMs
     }
 
     fun markAwake() {
         isAsleep = false
+        isExplicitSleep = false
         lastSleepAtMs = 0L
+    }
+
+    /**
+     * Resolves a guaranteed-visible window brightness override in (0f, 1f].
+     * On Meta Portal Go, BRIGHTNESS_OVERRIDE_NONE can fall back to an internal 0 brightness
+     * after Dozing, leaving the screen pitch black.
+     */
+    @JvmStatic
+    fun resolveWakeBrightness(
+        configuredPct: Int? = null,
+        systemBrightness: Int = -1,
+    ): Float {
+        if (configuredPct != null && configuredPct in 1..100) {
+            return (configuredPct / 100f).coerceIn(MIN_VISIBLE_BRIGHTNESS, 1f)
+        }
+        return if (systemBrightness in MIN_SYSTEM_BRIGHTNESS..255) {
+            (systemBrightness / 255f).coerceIn(MIN_VISIBLE_BRIGHTNESS, 1f)
+        } else {
+            SAFE_DEFAULT_BRIGHTNESS
+        }
+    }
+
+    /**
+     * Reads [Settings.System.SCREEN_BRIGHTNESS] safely and returns a non-zero window brightness.
+     */
+    @JvmStatic
+    fun readSafeWakeBrightness(context: Context, configuredPct: Int? = null): Float {
+        val sysBrightness = try {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        } catch (_: Exception) {
+            -1
+        }
+        return resolveWakeBrightness(configuredPct = configuredPct, systemBrightness = sysBrightness)
     }
 
     /**
@@ -70,7 +117,7 @@ object ScreenControl {
      * via [PortalAccessibilityService].
      */
     fun sleep(context: Context): Boolean {
-        markAsleep()
+        markAsleep(explicit = true)
         val svc = PortalAccessibilityService.instance
         return if (svc != null) {
             val res = svc.lockScreen()

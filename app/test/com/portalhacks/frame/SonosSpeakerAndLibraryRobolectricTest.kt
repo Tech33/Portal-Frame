@@ -220,4 +220,28 @@ class SonosSpeakerAndLibraryRobolectricTest {
         assertEquals(View.GONE, splitRow.visibility)
         assertEquals(View.GONE, rightPanel.visibility)
     }
+
+    @Test
+    fun syncNowPlayingGroupLabelAndVolume_preservesAirPlaySubLabel() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val root = FrameLayout(ctx)
+        val controller = SlideshowController(ctx, root, ImageLoader(ctx))
+
+        val lastMediaField = SlideshowController::class.java.getDeclaredField("lastMediaState").apply { isAccessible = true }
+        lastMediaField.set(
+            controller,
+            MediaMonitor.State(
+                source = "Sonos",
+                title = "AirPlay Track",
+                artist = "Artist",
+                groupLabel = "Master Bedroom",
+                subLabel = "AirPlay",
+                isPlaying = true
+            )
+        )
+
+        val sourceText = SlideshowController::class.java.getDeclaredField("fullStageSourceText").apply { isAccessible = true }.get(controller) as android.widget.TextView
+        controller.syncNowPlayingGroupLabelAndVolume("Master Bedroom", 25)
+        assertEquals("Master Bedroom · AirPlay ▾", sourceText.text.toString())
+    }
 }

@@ -209,6 +209,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 ConfigReceiver.ACTION_SET_BRIGHTNESS -> {
                     val pct = intent?.getIntExtra("value", -1) ?: -1
                     if (pct in 0..100) {
+                        lastConfiguredBrightnessPct = if (pct > 0) pct else null
                         val lp = window.attributes
                         lp.screenBrightness = (pct / 100f).coerceIn(0.01f, 1f)
                         window.attributes = lp
@@ -473,12 +474,13 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private var isScreenAsleep = false
     private var sleepCover: SleepCover? = null
+    private var lastConfiguredBrightnessPct: Int? = null
 
     private fun sleepScreen(lockHardware: Boolean = false) {
         dismissOverlays()
         if (isScreenAsleep) return
         isScreenAsleep = true
-        ScreenControl.markAsleep()
+        ScreenControl.markAsleep(explicit = lockHardware)
         sleepCover?.show()
         window.clearFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -496,6 +498,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     private fun wakeScreen() {
         isScreenAsleep = false
         ScreenControl.markAwake()
+        sleepCover?.hide()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -510,7 +513,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         )
         val lp = window.attributes
-        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        lp.screenBrightness = ScreenControl.readSafeWakeBrightness(this, configuredPct = lastConfiguredBrightnessPct)
         window.attributes = lp
         if (!isClockModeActive()) {
             if (!controller.running) {
@@ -1288,9 +1291,30 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        IdleReclaimCoordinator.onSlideshowResumed()
         SendspinManager.ensureConnected(this)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
         if (isScreenAsleep || ScreenControl.isAsleep) {
             wakeScreen()
+        } else {
+            window.attributes = window.attributes.apply {
+                if (screenBrightness <= 0.01f) {
+                    screenBrightness = ScreenControl.readSafeWakeBrightness(
+                        this@SlideshowComposeActivity,
+                        configuredPct = lastConfiguredBrightnessPct
+                    )
+                }
+            }
+            sleepCover?.hide()
         }
         if (flipWebView?.visibility == View.VISIBLE) {
             flipWebView?.onResume()
@@ -1370,6 +1394,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        IdleReclaimCoordinator.onSlideshowPaused()
         flipWebView?.onPause()
         haWebView?.onPause()
         sensorManager.unregisterListener(lightListener)

@@ -75,7 +75,7 @@ $ADB shell pm grant com.portalhacks.frame android.permission.READ_LOGS 2>/dev/nu
 # Auto-enable media session notification listener for Now Playing widget
 $ADB shell cmd notification allow_listener com.portalhacks.frame/.PortalMediaNotificationListener 2>/dev/null || true
 # Secure settings grant for screensaver management and hardware display control
-$ADB shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS 2>/dev/null
+$ADB shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS
 # Auto-enable hardware screen sleep accessibility service
 $ADB shell settings put secure enabled_accessibility_services com.portalhacks.frame/.PortalAccessibilityService 2>/dev/null || true
 $ADB shell settings put secure accessibility_enabled 1 2>/dev/null || true

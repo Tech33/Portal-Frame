@@ -25,7 +25,7 @@ class FlushAndYieldRobolectricTest {
 
     @After
     fun tearDown() {
-        IdleReclaimCoordinator.clearYieldWindow()
+        IdleReclaimCoordinator.resetReclaimState()
     }
 
     @Test
@@ -67,6 +67,15 @@ class FlushAndYieldRobolectricTest {
                 foregroundPackage = "com.facebook.aloha.launcher",
             )
         )
+        // Blocked during incoming ringtone audio mode
+        assertFalse(
+            IdleReclaimCoordinator.shouldAutoReclaim(
+                nowMs = 100_000L,
+                launcherIdleMs = 60_000L,
+                audioMode = AudioManager.MODE_RINGTONE,
+                foregroundPackage = "com.facebook.aloha.launcher",
+            )
+        )
         // Blocked while WhatsApp is foreground
         assertFalse(
             IdleReclaimCoordinator.shouldAutoReclaim(
@@ -97,6 +106,30 @@ class FlushAndYieldRobolectricTest {
         assertEquals(SlideshowComposeActivity::class.java.name, started.component?.className)
         assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         assertTrue((started.flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0)
+        assertTrue((started.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertEquals(ConfigReceiver.ACTION_WAKE, started.action)
+        assertEquals("wake", started.getStringExtra("action"))
+    }
+
+    @Test
+    fun `reclaimSlideshow_debouncesRapidCalls_andSkipsWhenResumed`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertTrue(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 10_000L))
+        // Rapid duplicate call within MIN_RECLAIM_INTERVAL_MS is debounced
+        assertFalse(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 12_000L))
+        // After interval passes, reclaim proceeds
+        assertTrue(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 16_000L))
+        // When slideshow is already resumed, reclaim is skipped
+        IdleReclaimCoordinator.isSlideshowResumed = true
+        assertFalse(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 30_000L))
+        assertFalse(
+            IdleReclaimCoordinator.shouldAutoReclaim(
+                nowMs = 30_000L,
+                launcherIdleMs = 60_000L,
+                audioMode = AudioManager.MODE_NORMAL,
+                foregroundPackage = "com.facebook.aloha.launcher",
+            )
+        )
     }
 
     @Test

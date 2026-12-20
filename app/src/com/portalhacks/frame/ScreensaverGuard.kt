@@ -119,6 +119,13 @@ class ScreensaverGuardService : Service() {
         }
     }
 
+    private val idleReclaimRunnable = object : Runnable {
+        override fun run() {
+            tickIdleReclaimWatchdog(this@ScreensaverGuardService)
+            handler.postDelayed(this, IDLE_RECLAIM_POLL_MS)
+        }
+    }
+
     private val cloudPollRunnable = object : Runnable {
         override fun run() {
             CloudRelayPoller.poll(this@ScreensaverGuardService)
@@ -196,8 +203,9 @@ class ScreensaverGuardService : Service() {
         ScreenControl.enableAccessibility(this)
         ScreenControl.enableNotificationListener(this)
 
-        // Start periodic check loop
+        // Start periodic check loop & idle auto-reclaim watchdog
         handler.post(checkRunnable)
+        handler.postDelayed(idleReclaimRunnable, IDLE_RECLAIM_POLL_MS)
 
         // Schedule periodic alarm tick
         scheduleAlarm(this)
@@ -222,6 +230,7 @@ class ScreensaverGuardService : Service() {
             screenStateReceiver = null
         }
         handler.removeCallbacks(checkRunnable)
+        handler.removeCallbacks(idleReclaimRunnable)
         handler.removeCallbacks(cloudPollRunnable)
         super.onDestroy()
     }
@@ -251,6 +260,51 @@ class ScreensaverGuardService : Service() {
         private const val TAG = "PortalFrame"
         private const val CHANNEL = "screensaver_guard"
         private const val NOTIF_ID = 42
+        const val IDLE_RECLAIM_POLL_MS = 5_000L
+
+        /**
+         * Single watchdog tick that drives [IdleReclaimCoordinator.shouldAutoReclaim].
+         * Skips reclaim during explicit sleep (e.g. HA/MQTT sleep command), active calls,
+         * active yield windows, or when [SlideshowComposeActivity] is already resumed.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun tickIdleReclaimWatchdog(
+            ctx: Context,
+            nowMs: Long = System.currentTimeMillis(),
+            audioModeOverride: Int? = null,
+            foregroundPackageOverride: String? = null,
+        ): Boolean {
+            if (ScreenControl.isAsleep && ScreenControl.isExplicitSleep) {
+                return false
+            }
+            val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
+            val audioMode = audioModeOverride ?: try {
+                (ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode
+                    ?: android.media.AudioManager.MODE_NORMAL
+            } catch (_: Exception) {
+                android.media.AudioManager.MODE_NORMAL
+            }
+            val foregroundPackage = foregroundPackageOverride ?: try {
+                PortalAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+            } catch (_: Exception) {
+                null
+            }
+            if (!IdleReclaimCoordinator.shouldAutoReclaim(
+                    nowMs = nowMs,
+                    launcherIdleMs = idleMs,
+                    audioMode = audioMode,
+                    foregroundPackage = foregroundPackage,
+                )
+            ) {
+                return false
+            }
+            Log.i(
+                TAG,
+                "IdleReclaim watchdog firing (idle=${idleMs}ms, fg=${foregroundPackage ?: "unknown"}, audioMode=$audioMode)"
+            )
+            return IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs)
+        }
 
         /** Start the guard immediately (caller has just opted in / claimed). */
         fun start(ctx: Context) {

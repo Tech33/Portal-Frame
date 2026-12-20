@@ -1627,13 +1627,22 @@ class SlideshowController(
         }
     }
 
+    private fun resolveCurrentSonosSubLabel(state: MediaMonitor.State?): String {
+        if (state == null) return "Sonos"
+        val sub = state.subLabel.trim()
+        if (sub.isNotEmpty()) return sub
+        if (isMusicAssistantPlayback(state, lastLaunchedMusicId)) return "Music Assistant"
+        return ""
+    }
+
     fun refreshNowPlayingStageForSelectedSpeaker(isSendspin: Boolean, roomName: String, volume: Int?) {
         if (!::fullStageRoot.isInitialized) return
         if (isSendspin) {
             fullStageSourceText.text = "Sendspin · Music Assistant ▾"
         } else {
             val label = resolveSonosRoomPillLabel(roomName)
-            fullStageSourceText.text = formatSonosHeaderPill(label, "Sonos")
+            val sub = resolveCurrentSonosSubLabel(MediaMonitor.currentState.takeIf { it.title.isNotEmpty() || it.isPlaying } ?: lastMediaState)
+            fullStageSourceText.text = formatSonosHeaderPill(label, sub)
         }
         if (volume != null && volume >= 0) {
             currentVolumePercent = volume.coerceIn(0, 100)
@@ -1657,7 +1666,8 @@ class SlideshowController(
         if (!::fullStageRoot.isInitialized) return
         val label = resolveSonosRoomPillLabel(roomName)
         if (label.isNotBlank()) {
-            fullStageSourceText.text = formatSonosHeaderPill(label, "Sonos")
+            val sub = resolveCurrentSonosSubLabel(lastMediaState ?: MediaMonitor.currentState)
+            fullStageSourceText.text = formatSonosHeaderPill(label, sub)
         }
         if (volume != null && volume >= 0) {
             currentVolumePercent = volume.coerceIn(0, 100)
@@ -4805,9 +4815,7 @@ class SlideshowController(
                 origin == MediaMonitor.PlaybackOrigin.SENDSPIN -> "Sendspin"
                 else -> sourceLabel
             }
-            val subQuality = state.subLabel.ifEmpty {
-                if (isMusicAssistantPlayback(state, lastLaunchedMusicId)) "Music Assistant" else ""
-            }
+            val subQuality = resolveCurrentSonosSubLabel(state)
             val mergedHeader = formatSonosHeaderPill(roomBase, subQuality)
             fullStageSourceText.text = mergedHeader
             fullStageSourceDot.background = Ui.roundRect(accent, Ui.dp(context, 5.5f))
