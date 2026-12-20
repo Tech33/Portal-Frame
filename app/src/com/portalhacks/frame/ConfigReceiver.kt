@@ -163,6 +163,17 @@ class ConfigReceiver : BroadcastReceiver() {
                 ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
             }
         }
+        if (intent.hasExtra(KEY_DEFAULT_MEDIA_STAGE_MODE) || intent.hasExtra("default_media_stage_mode")) {
+            val rawMode = (intent.getStringExtra(KEY_DEFAULT_MEDIA_STAGE_MODE)
+                ?: intent.getStringExtra("default_media_stage_mode"))
+                ?.trim()?.uppercase(java.util.Locale.US)
+            if (rawMode == "PILL" || rawMode == "HALF_SPLIT" || rawMode == "FULL") {
+                ed.putString(KEY_DEFAULT_MEDIA_STAGE_MODE, rawMode)
+                Log.i("PortalFrame", "default_media_stage_mode set to: $rawMode")
+                any = true
+                ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+            }
+        }
         if (intent.hasExtra(KEY_MA_URL) || intent.hasExtra("ma_url")) {
             val url = (intent.getStringExtra(KEY_MA_URL) ?: intent.getStringExtra("ma_url"))?.trim() ?: ""
             ed.putString(KEY_MA_URL, url)
@@ -272,6 +283,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_MEDIA_WIDGET_SCALE = "media_widget_scale"
         const val KEY_MEDIA_WIDGET_IDLE_TIMEOUT = "media_widget_idle_timeout" // Long: ms (15000, 30000, 60000, 300000, -1L for Never)
         const val KEY_MEDIA_WIDGET_SHOW_VISUALIZER = "media_widget_show_visualizer"
+        const val KEY_DEFAULT_MEDIA_STAGE_MODE = "default_media_stage_mode" // "PILL", "HALF_SPLIT", "FULL"
 
         // MQTT and Embedded Home Assistant keys
         const val KEY_MQTT_ENABLED = "mqtt_enabled"
@@ -398,6 +410,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val MAX_MEDIA_WIDGET_SCALE = 1.6f
         const val DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT = 15_000L // 15 seconds default
         const val DEFAULT_MEDIA_WIDGET_SHOW_VISUALIZER = true
+        const val DEFAULT_MEDIA_STAGE_MODE = "HALF_SPLIT"
         const val DEFAULT_SYNC_PORTALS = false
 
         // ADB-settable boolean extras (extra name -> pref key) for quick testing

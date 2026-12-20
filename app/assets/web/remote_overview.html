@@ -230,6 +230,14 @@
           <input id="volSlider" type="range" min="0" max="100" value="50" onchange="setSlider('volume', this.value)" oninput="document.getElementById('volVal').textContent=this.value+'%'" />
           <span id="volVal">50%</span>
         </div>
+        <div class="row mt" style="justify-content:space-between;">
+          <span style="font-size:0.86rem;color:var(--muted);">Default Media Stage</span>
+          <div class="row" style="gap:6px;">
+            <button id="stageModePill" onclick="setMediaStageMode('PILL')">Pill</button>
+            <button id="stageModeHalf" onclick="setMediaStageMode('HALF_SPLIT')">Half Split</button>
+            <button id="stageModeFull" onclick="setMediaStageMode('FULL')">Full</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -349,6 +357,7 @@
       document.getElementById('mState').textContent = med.state || 'idle';
       document.getElementById('mSource').textContent = [med.source, med.speaker].filter(Boolean).join(' · ') || '—';
       document.getElementById('mTrack').textContent = [med.title, med.artist].filter(Boolean).join(' — ') || 'Nothing playing';
+      highlightMediaStageMode(d.defaultMediaStageMode || 'HALF_SPLIT');
     } catch (e) {
       document.getElementById('connDot').style.background = 'var(--red)';
       document.getElementById('connText').textContent = 'Offline';
@@ -376,6 +385,28 @@
       toast(`${action}: ${val}%`);
     } catch (e) {
       toast(`Failed ${action}`);
+    }
+  }
+
+  function highlightMediaStageMode(mode) {
+    const m = (mode || 'HALF_SPLIT').toUpperCase();
+    document.getElementById('stageModePill').classList.toggle('active', m === 'PILL');
+    document.getElementById('stageModeHalf').classList.toggle('active', m === 'HALF_SPLIT');
+    document.getElementById('stageModeFull').classList.toggle('active', m === 'FULL');
+  }
+
+  async function setMediaStageMode(mode) {
+    try {
+      const r = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ default_media_stage_mode: mode })
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      highlightMediaStageMode(mode);
+      toast('Default stage: ' + mode);
+    } catch (e) {
+      toast('Failed to set stage mode');
     }
   }
 

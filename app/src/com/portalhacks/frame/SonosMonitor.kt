@@ -1133,23 +1133,37 @@ object SonosMonitor {
     }
 
     fun next(ip: String) {
-        sendSoap(
-            ip = resolveCoordinatorIp(ip),
+        val coordIp = resolveCoordinatorIp(ip)
+        val res = sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Next",
             bodyXml = "<InstanceID>0</InstanceID>"
         )
+        if (res != null) {
+            speakers[coordIp]?.let { coord ->
+                try { Thread.sleep(200L) } catch (_: InterruptedException) {}
+                pollSingleCoordinatorImmediately(coord)
+            }
+        }
     }
 
     fun prev(ip: String) {
-        sendSoap(
-            ip = resolveCoordinatorIp(ip),
+        val coordIp = resolveCoordinatorIp(ip)
+        val res = sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Previous",
             bodyXml = "<InstanceID>0</InstanceID>"
         )
+        if (res != null) {
+            speakers[coordIp]?.let { coord ->
+                try { Thread.sleep(200L) } catch (_: InterruptedException) {}
+                pollSingleCoordinatorImmediately(coord)
+            }
+        }
     }
 
     fun setVolume(ip: String, volume: Int) {
@@ -1337,14 +1351,23 @@ object SonosMonitor {
     }
 
     fun seekToSeconds(ip: String, seconds: Int) {
-        val target = formatHmsSeconds(seconds.coerceAtLeast(0))
-        sendSoap(
-            ip = resolveCoordinatorIp(ip),
+        val safeSec = seconds.coerceAtLeast(0)
+        val coordIp = resolveCoordinatorIp(ip)
+        val target = formatHmsSeconds(safeSec)
+        val res = sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Seek",
             bodyXml = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>"
         )
+        if (res != null) {
+            speakers[coordIp]?.let { coord ->
+                coord.elapsedSec = safeSec
+                try { Thread.sleep(150L) } catch (_: InterruptedException) {}
+                pollSingleCoordinatorImmediately(coord)
+            }
+        }
     }
 
     fun toggleShuffle(ip: String) {

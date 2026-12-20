@@ -321,6 +321,16 @@ class AlbumServer(
                             editor.putInt(ConfigReceiver.KEY_NOW_PLAYING_BLUR, bl)
                             context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
                         }
+                        if (json.has("default_media_stage_mode")) {
+                            val mode = json.getString("default_media_stage_mode").trim().uppercase(java.util.Locale.US)
+                            if (mode == "PILL" || mode == "HALF_SPLIT" || mode == "FULL") {
+                                editor.putString(ConfigReceiver.KEY_DEFAULT_MEDIA_STAGE_MODE, mode)
+                                context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
+                            } else {
+                                sendResponse(socket, 400, "Bad Request", "application/json", "{\"error\":\"invalid default_media_stage_mode\"}".toByteArray(Charsets.UTF_8))
+                                return
+                            }
+                        }
                         editor.apply()
                         sendResponse(socket, 200, "OK", "application/json", "{\"status\":\"saved\"}".toByteArray(Charsets.UTF_8))
                     } catch (e: Exception) {
@@ -2850,6 +2860,7 @@ class AlbumServer(
                 .put("port", port)
                 .put("haBridgeMode", prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE))
                 .put("mqttEnabled", prefs.getBoolean(ConfigReceiver.KEY_MQTT_ENABLED, ConfigReceiver.DEFAULT_MQTT_ENABLED))
+                .put("defaultMediaStageMode", prefs.getString(ConfigReceiver.KEY_DEFAULT_MEDIA_STAGE_MODE, ConfigReceiver.DEFAULT_MEDIA_STAGE_MODE) ?: ConfigReceiver.DEFAULT_MEDIA_STAGE_MODE)
                 .put("albumsCount", enabledAlbums.size)
                 .put("slideshowUrl", "http://127.0.0.1:$port/slideshow")
                 .put("device", deviceObj)
