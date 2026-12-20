@@ -58,6 +58,7 @@ object MediaMonitor {
         val groupLabel: String = "",
         val shuffleEnabled: Boolean = false,
         val repeatEnabled: Boolean = false,
+        val playMode: String = "",
         val sleepTimerSec: Int = 0,
         val canSeek: Boolean = false,
         val trackUri: String = "",
@@ -178,6 +179,7 @@ object MediaMonitor {
         groupLabel: String = "",
         shuffleEnabled: Boolean? = null,
         repeatEnabled: Boolean? = null,
+        playMode: String? = null,
         sleepTimerSec: Int = -1,
         canSeek: Boolean? = null,
         trackUri: String = "",
@@ -252,6 +254,7 @@ object MediaMonitor {
             groupLabel = groupLabel.trim(),
             shuffleEnabled = shuffleEnabled ?: if (isSonos) false else currentState.shuffleEnabled,
             repeatEnabled = repeatEnabled ?: if (isSonos) false else currentState.repeatEnabled,
+            playMode = playMode ?: if (isSonos) currentState.playMode else "",
             sleepTimerSec = if (sleepTimerSec >= 0) sleepTimerSec else 0,
             canSeek = canSeek ?: (effectiveDuration > 0 && (isSonos || activeController != null)),
             trackUri = trackUri.ifEmpty {

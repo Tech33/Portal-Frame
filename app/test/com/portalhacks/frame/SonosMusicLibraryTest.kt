@@ -778,6 +778,124 @@ class SonosMusicLibraryTest {
         MediaMonitor.resetForTest()
     }
 
+    @Test
+    fun `parseLrc parses timestamps multi-timestamps metadata and Devanagari UTF-8`() {
+        val raw = """
+            [ar:Arijit Singh]
+            [ti:Tum Hi Ho]
+            [al:Aashiqui 2]
+            [00:12.34]हम तेरे बिन अब रह नहीं सकते
+            [00:18.5][01:02.120]तेरे बिना क्या वजूद मेरा
+            [00:24]तुझसे जुदा गर हो जाएंगे
+            [00:30.00]
+        """.trimIndent()
+
+        val lines = LyricsClient.parseLrc(raw)
+        assertEquals(4, lines.size)
+        assertEquals(12_340L, lines[0].timeMs)
+        assertEquals("हम तेरे बिन अब रह नहीं सकते", lines[0].text)
+        assertEquals(18_500L, lines[1].timeMs)
+        assertEquals("तेरे बिना क्या वजूद मेरा", lines[1].text)
+        assertEquals(24_000L, lines[2].timeMs)
+        assertEquals("तुझसे जुदा गर हो जाएंगे", lines[2].text)
+        assertEquals(62_120L, lines[3].timeMs)
+        assertEquals("तेरे बिना क्या वजूद मेरा", lines[3].text)
+    }
+
+    @Test
+    fun `findActiveLineIndex tracks positionMs accurately across boundaries`() {
+        val lines = listOf(
+            LyricsClient.LyricLine(10_000L, "Line 1"),
+            LyricsClient.LyricLine(20_500L, "Line 2"),
+            LyricsClient.LyricLine(35_000L, "Line 3"),
+        )
+        assertEquals(-1, LyricsClient.findActiveLineIndex(emptyList(), 5_000L))
+        assertEquals(-1, LyricsClient.findActiveLineIndex(lines, 0L))
+        assertEquals(-1, LyricsClient.findActiveLineIndex(lines, 9_999L))
+        assertEquals(0, LyricsClient.findActiveLineIndex(lines, 10_000L))
+        assertEquals(0, LyricsClient.findActiveLineIndex(lines, 20_499L))
+        assertEquals(1, LyricsClient.findActiveLineIndex(lines, 20_500L))
+        assertEquals(2, LyricsClient.findActiveLineIndex(lines, 35_000L))
+        assertEquals(2, LyricsClient.findActiveLineIndex(lines, 999_000L))
+    }
+
+    @Test
+    fun `SetPlayMode shuffle and repeat transitions preserve orthogonal state`() {
+        // Shuffle toggles preserve repeat mode
+        assertEquals("SHUFFLE_NOREPEAT", SonosMonitor.computeNextShufflePlayMode("NORMAL"))
+        assertEquals("NORMAL", SonosMonitor.computeNextShufflePlayMode("SHUFFLE_NOREPEAT"))
+        assertEquals("SHUFFLE", SonosMonitor.computeNextShufflePlayMode("REPEAT_ALL"))
+        assertEquals("REPEAT_ALL", SonosMonitor.computeNextShufflePlayMode("SHUFFLE"))
+        assertEquals("SHUFFLE_REPEAT_ONE", SonosMonitor.computeNextShufflePlayMode("REPEAT_ONE"))
+        assertEquals("REPEAT_ONE", SonosMonitor.computeNextShufflePlayMode("SHUFFLE_REPEAT_ONE"))
+
+        // Repeat cycles NORMAL -> REPEAT_ALL -> REPEAT_ONE -> NORMAL while preserving shuffle
+        assertEquals("REPEAT_ALL", SonosMonitor.computeNextRepeatPlayMode("NORMAL"))
+        assertEquals("REPEAT_ONE", SonosMonitor.computeNextRepeatPlayMode("REPEAT_ALL"))
+        assertEquals("NORMAL", SonosMonitor.computeNextRepeatPlayMode("REPEAT_ONE"))
+        assertEquals("SHUFFLE", SonosMonitor.computeNextRepeatPlayMode("SHUFFLE_NOREPEAT"))
+        assertEquals("SHUFFLE_REPEAT_ONE", SonosMonitor.computeNextRepeatPlayMode("SHUFFLE"))
+        assertEquals("SHUFFLE_NOREPEAT", SonosMonitor.computeNextRepeatPlayMode("SHUFFLE_REPEAT_ONE"))
+
+        assertEquals(SonosMonitor.RepeatMode.OFF, SonosMonitor.parseRepeatMode("NORMAL"))
+        assertEquals(SonosMonitor.RepeatMode.OFF, SonosMonitor.parseRepeatMode("SHUFFLE_NOREPEAT"))
+        assertEquals(SonosMonitor.RepeatMode.ALL, SonosMonitor.parseRepeatMode("REPEAT_ALL"))
+        assertEquals(SonosMonitor.RepeatMode.ALL, SonosMonitor.parseRepeatMode("SHUFFLE"))
+        assertEquals(SonosMonitor.RepeatMode.ONE, SonosMonitor.parseRepeatMode("REPEAT_ONE"))
+        assertEquals(SonosMonitor.RepeatMode.ONE, SonosMonitor.parseRepeatMode("SHUFFLE_REPEAT_ONE"))
+    }
+
+    @Test
+    fun `setPlayMode routes to coordinator and reverts on SOAP failure`() {
+        SonosMonitor.registerTestSpeaker(
+            ip = "192.168.50.10",
+            roomName = "Living Room",
+            uuid = "RINCON_COORD",
+            coordinatorUuid = "RINCON_COORD",
+            isCoordinator = true,
+        )
+        SonosMonitor.registerTestSpeaker(
+            ip = "192.168.50.11",
+            roomName = "Kitchen",
+            uuid = "RINCON_MEMBER",
+            coordinatorUuid = "RINCON_COORD",
+            isCoordinator = false,
+        )
+        val calls = ArrayList<Pair<String, String>>()
+        SonosMonitor.soapTransportForTest = { ip, _, _, action, body ->
+            calls.add(ip to "$action:$body")
+            if (body.contains("REPEAT_ONE")) null else "<u:SetPlayModeResponse/>"
+        }
+
+        // Calling toggleShuffle on follower IP must send SetPlayMode to coordinator IP
+        SonosMonitor.toggleShuffle("192.168.50.11")
+        assertEquals("192.168.50.10", calls.last().first)
+        assertTrue(calls.last().second.contains("SHUFFLE_NOREPEAT"))
+
+        // Calling setPlayMode with failing SOAP must return false and revert
+        assertFalse(SonosMonitor.setPlayMode("192.168.50.11", "REPEAT_ONE"))
+        SonosMonitor.toggleShuffle("192.168.50.11")
+        assertTrue(calls.last().second.contains("NORMAL"))
+    }
+
+    @Test
+    fun `parseDidlBrowseItems extracts track durationSec from res duration attribute`() {
+        val didl = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+              <item id="Q:0/1" parentID="Q:0" restricted="true">
+                <dc:title>Kesariya</dc:title>
+                <dc:creator>Arijit Singh</dc:creator>
+                <res duration="0:04:28" protocolInfo="sonos.com-spotify:*:*:*">x-sonos-spotify:spotify%3Atrack%3Aabc</res>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+
+        val items = SonosMonitor.parseDidlBrowseItems(didl, "192.168.50.10", startIndex = 0)
+        assertEquals(1, items.size)
+        assertEquals(268, items[0].durationSec)
+        assertEquals("Kesariya", items[0].title)
+    }
+
     private fun escapeXml(s: String): String = s
         .replace("&", "&amp;")
         .replace("<", "&lt;")

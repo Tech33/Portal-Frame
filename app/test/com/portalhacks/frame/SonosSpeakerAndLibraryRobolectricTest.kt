@@ -163,4 +163,61 @@ class SonosSpeakerAndLibraryRobolectricTest {
         assertFalse(showSpeakerPicker)
         assertFalse(showMusicLibrary)
     }
+
+    @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    @Test
+    fun `splitView_lyricsQueueToggle_horizontalDefault_bottomVolumePill_andLifecycleCleanup`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val root = FrameLayout(ctx)
+        val controller = SlideshowController(ctx, root, ImageLoader(ctx))
+
+        val centerStageCol = SlideshowController::class.java.getDeclaredField("fullStageCenterStageCol").apply { isAccessible = true }.get(controller) as View
+        val splitRow = SlideshowController::class.java.getDeclaredField("fullStageSplitRow").apply { isAccessible = true }.get(controller) as View
+        val leftCol = SlideshowController::class.java.getDeclaredField("fullStageLeftCol").apply { isAccessible = true }.get(controller) as android.widget.LinearLayout
+        val rightPanel = SlideshowController::class.java.getDeclaredField("fullStageRightPanel").apply { isAccessible = true }.get(controller) as View
+        val lyricsScroll = SlideshowController::class.java.getDeclaredField("fullStageLyricsScroll").apply { isAccessible = true }.get(controller) as View
+        val queueScroll = SlideshowController::class.java.getDeclaredField("fullStageQueueScroll").apply { isAccessible = true }.get(controller) as View
+        val lyricsBtn = SlideshowController::class.java.getDeclaredField("fullStageLyricsBtn").apply { isAccessible = true }.get(controller) as View
+        val queueBtn = SlideshowController::class.java.getDeclaredField("fullStageQueueBtn").apply { isAccessible = true }.get(controller) as View
+        val volDialPill = SlideshowController::class.java.getDeclaredField("fullStageVolumeDialPill").apply { isAccessible = true }.get(controller) as View
+        val clockTime = SlideshowController::class.java.getDeclaredField("fullStageClockTimeView").apply { isAccessible = true }.get(controller) as View
+
+        // Default Phase 1 3D cover flow + reflection layout with bottom clock + volume pill
+        assertEquals(View.VISIBLE, centerStageCol.visibility)
+        assertEquals(View.GONE, splitRow.visibility)
+        assertEquals(View.GONE, rightPanel.visibility)
+        assertEquals(View.VISIBLE, volDialPill.visibility)
+        assertEquals(View.VISIBLE, clockTime.visibility)
+
+        // Toggle Lyrics on -> 40/60 vertical-left split-view with lyrics
+        lyricsBtn.performClick()
+        assertEquals(View.GONE, centerStageCol.visibility)
+        assertEquals(View.VISIBLE, splitRow.visibility)
+        assertEquals(View.VISIBLE, rightPanel.visibility)
+        assertEquals(View.VISIBLE, lyricsScroll.visibility)
+        assertEquals(View.GONE, queueScroll.visibility)
+        assertEquals(android.widget.LinearLayout.VERTICAL, leftCol.orientation)
+
+        // Tap Queue -> swaps cleanly to queue
+        queueBtn.performClick()
+        assertEquals(View.GONE, centerStageCol.visibility)
+        assertEquals(View.VISIBLE, splitRow.visibility)
+        assertEquals(View.VISIBLE, rightPanel.visibility)
+        assertEquals(View.GONE, lyricsScroll.visibility)
+        assertEquals(View.VISIBLE, queueScroll.visibility)
+
+        // Tap Queue again -> restores default Phase 1 cover flow layout
+        queueBtn.performClick()
+        assertEquals(View.VISIBLE, centerStageCol.visibility)
+        assertEquals(View.GONE, splitRow.visibility)
+        assertEquals(View.GONE, rightPanel.visibility)
+
+        // Open Lyrics -> resetFullStageTransientUi restores default Phase 1 cover flow layout
+        lyricsBtn.performClick()
+        assertEquals(View.VISIBLE, rightPanel.visibility)
+        controller.resetFullStageTransientUi()
+        assertEquals(View.VISIBLE, centerStageCol.visibility)
+        assertEquals(View.GONE, splitRow.visibility)
+        assertEquals(View.GONE, rightPanel.visibility)
+    }
 }

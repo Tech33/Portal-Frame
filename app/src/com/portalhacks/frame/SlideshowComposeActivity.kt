@@ -1480,6 +1480,9 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (::controller.isInitialized) {
+            controller.resetFullStageTransientUi()
+        }
         dismissOverlays()
     }
 

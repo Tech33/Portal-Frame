@@ -202,6 +202,43 @@ class SlideshowController(
     private var knobTwistLastAngleDeg: Float = 0f
     private var knobTwistFloatVol: Float = 0f
 
+    internal enum class FullStagePanelMode { NONE, LYRICS, QUEUE }
+    private var fullStagePanelMode: FullStagePanelMode = FullStagePanelMode.NONE
+    private lateinit var fullStageCenterStageCol: LinearLayout
+    private lateinit var fullStageHeroRow: LinearLayout
+    private lateinit var fullStageSplitRow: LinearLayout
+    private lateinit var fullStageLeftCol: LinearLayout
+    private lateinit var fullStageMetaCol: LinearLayout
+    private lateinit var fullStageSplitTitleView: TextView
+    private lateinit var fullStageSplitArtistView: TextView
+    private lateinit var fullStageRightPanel: FrameLayout
+    private lateinit var fullStageSquareArtCard: FrameLayout
+    private lateinit var fullStageSquareArtImage: ImageView
+    private lateinit var fullStageLyricsScroll: android.widget.ScrollView
+    private lateinit var fullStageLyricsContainer: LinearLayout
+    private lateinit var fullStageLyricsStatus: TextView
+    private lateinit var fullStageQueueScroll: android.widget.ScrollView
+    private lateinit var fullStageQueueContainer: LinearLayout
+    private lateinit var fullStageFavBtn: ImageView
+    private lateinit var fullStageShuffleBtn: ImageView
+    private lateinit var fullStagePrevBtn: ImageView
+    private lateinit var fullStageNextBtn: ImageView
+    private lateinit var fullStageRepeatBtn: ImageView
+    private lateinit var fullStageLyricsBtn: ImageView
+    private lateinit var fullStageQueueBtn: ImageView
+    private var currentLyricsTrackKey: String = ""
+    private var currentLyricsResult: LyricsClient.LyricsResult? = null
+    private var currentLyricsLineViews: List<TextView> = emptyList()
+    private var lastActiveLyricIndex: Int = -2
+    private var lyricsFetchGen: Int = 0
+    private var queueFetchGen: Int = 0
+    private var lastQueueSyncedTitle: String = ""
+    private val favoritePrefKey = "now_playing_favorites"
+    private val localFavorites: MutableSet<String> by lazy {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        HashSet(prefs.getStringSet(favoritePrefKey, emptySet()) ?: emptySet())
+    }
+
     private lateinit var pillExpandBtn: ImageView
 
     private var volumeDrawerOpen: Boolean = false
@@ -248,7 +285,7 @@ class SlideshowController(
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
     private val stageProgressTick: Runnable = object : Runnable {
         override fun run() {
-            val state = lastMediaState ?: return
+            val state = MediaMonitor.stateFlow.value.takeIf { it.title.isNotEmpty() || it.isPlaying } ?: lastMediaState ?: return
             if (!mediaStageOpen || !mediaStageFullScreen) return
             if (!MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) return
             if (!isDraggingSeekBar) {
@@ -260,9 +297,13 @@ class SlideshowController(
                 )
                 fullStageDisplayedElapsedSec = (fullStageDisplayedPositionMs / 1000L).toInt()
                 syncStageScrubberUi()
+                if (fullStagePanelMode == FullStagePanelMode.LYRICS) {
+                    updateActiveLyricHighlight(fullStageDisplayedPositionMs)
+                }
             }
             if (MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) {
-                handler.postDelayed(this, 1000L)
+                val intervalMs = if (fullStagePanelMode == FullStagePanelMode.LYRICS) 300L else 1000L
+                handler.postDelayed(this, intervalMs)
             }
         }
     }
@@ -2826,7 +2867,7 @@ class SlideshowController(
         topBar.addView(keepOpenTimerBtn)
         topBar.addView(exitStageBtn)
 
-        // Hero Center Stage: 5-Card 3D Cover Flow + Metadata/Quick Actions + Scrubber + Transport + Volume
+        // Hero Center Stage: Exact Phase 1 3D Cover Flow + Reflection (Default) <-> Split-View (40% Left | 60% Lyrics/Queue)
         val heroWrapper = FrameLayout(context).apply {
             clipChildren = false
             clipToPadding = false
@@ -2836,7 +2877,8 @@ class SlideshowController(
                 1f
             )
         }
-        val centerStageCol = LinearLayout(context).apply {
+
+        fullStageCenterStageCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
@@ -2851,7 +2893,8 @@ class SlideshowController(
                 Gravity.CENTER
             )
         }
-        val heroRow = LinearLayout(context).apply {
+
+        fullStageHeroRow = LinearLayout(context).apply {
             orientation = if (screenPortrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
@@ -3012,13 +3055,196 @@ class SlideshowController(
         metaCol.addView(fullStageArtistView)
         metaCol.addView(fullStageQualityBadge)
 
-        heroRow.addView(fullArtStack)
-        heroRow.addView(metaCol)
+        fullStageHeroRow.addView(fullArtStack)
+        fullStageHeroRow.addView(metaCol)
 
-        // Live Google Wave Progress Scrubber (replaces chunky Android 9 SeekBar)
+        fullStageCenterStageCol.addView(fullStageHeroRow)
+
+        // Split-View Mode (40% Left | 60% Lyrics/Queue) — hidden by default
+        fullStageSplitRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                topMargin = Ui.dp(context, 8f)
+                bottomMargin = Ui.dp(context, 8f)
+            }
+            visibility = View.GONE
+        }
+
+        fullStageLeftCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0.40f
+            )
+        }
+
+        val splitArtDp = if (screenPortrait) 156f else 196f
+        val splitArtSize = Ui.dp(context, splitArtDp)
+        fullStageSquareArtCard = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(splitArtSize, splitArtSize).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            background = Ui.roundRect(0x22FFFFFF, Ui.dp(context, 16f))
+            clipToOutline = true
+            elevation = Ui.dp(context, 18f).toFloat()
+        }
+        fullStageSquareArtCard.setOnTouchListener { _, ev ->
+            artSwipeDetector.onTouchEvent(ev)
+            true
+        }
+        fullStageSquareArtImage = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.ic_music)
+        }
+        fullStageSquareArtCard.addView(fullStageSquareArtImage)
+
+        fullStageMetaCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(context, 16f)
+            }
+        }
+        fullStageSplitTitleView = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (screenPortrait) 22f else 26f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_HORIZONTAL
+            setShadowLayer(10f, 0f, 2f, 0x66000000)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            text = "Now Playing"
+        }
+        fullStageSplitArtistView = TextView(context).apply {
+            setTextColor(0xD8FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_HORIZONTAL
+            setShadowLayer(6f, 0f, 1f, 0x55000000)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(context, 6f)
+            }
+            text = "Sonos"
+        }
+        fullStageMetaCol.addView(fullStageSplitTitleView)
+        fullStageMetaCol.addView(fullStageSplitArtistView)
+
+        fullStageLeftCol.addView(fullStageSquareArtCard)
+        fullStageLeftCol.addView(fullStageMetaCol)
+
+        // Right Split Panel (~60% width): Synced Lyrics / Queue Up Next
+        fullStageRightPanel = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0.60f
+            ).apply {
+                marginStart = Ui.dp(context, 24f)
+                leftMargin = Ui.dp(context, 24f)
+            }
+            background = Ui.roundRect(0x14FFFFFF, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x24FFFFFF)
+            }
+            visibility = View.GONE
+        }
+
+        fullStageLyricsScroll = android.widget.ScrollView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            visibility = View.GONE
+        }
+        fullStageLyricsContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pH = Ui.dp(context, 28f)
+            val pV = Ui.dp(context, 28f)
+            setPadding(pH, pV, pH, pV)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        fullStageLyricsStatus = TextView(context).apply {
+            text = "Loading lyrics…"
+            setTextColor(0x99FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        fullStageLyricsContainer.addView(fullStageLyricsStatus)
+        fullStageLyricsScroll.addView(fullStageLyricsContainer)
+
+        fullStageQueueScroll = android.widget.ScrollView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+        }
+        fullStageQueueContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pH = Ui.dp(context, 22f)
+            val pV = Ui.dp(context, 20f)
+            setPadding(pH, pV, pH, pV)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        fullStageQueueScroll.addView(fullStageQueueContainer)
+
+        fullStageRightPanel.addView(fullStageLyricsScroll)
+        fullStageRightPanel.addView(fullStageQueueScroll)
+
+        fullStageSplitRow.addView(fullStageLeftCol)
+        fullStageSplitRow.addView(fullStageRightPanel)
+        heroWrapper.addView(fullStageCenterStageCol)
+        heroWrapper.addView(fullStageSplitRow)
+
+        // Anchored Bottom Dock: Compact Centered Seekbar + Tightly Centered 8-Button Transport + Bottom Bar
+        val bottomDock = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // Compact centered SquigglySeekBarView (~58% of screen width, NOT edge-to-edge)
         val scrubberMaxW = min(
-            (reqW * 0.72f).toInt().coerceAtLeast(Ui.dp(context, 320f)),
-            Ui.dp(context, 660f)
+            (reqW * 0.58f).toInt().coerceAtLeast(Ui.dp(context, 320f)),
+            Ui.dp(context, 580f)
         )
         fullStageScrubberRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3027,17 +3253,18 @@ class SlideshowController(
                 scrubberMaxW,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = Ui.dp(context, if (screenPortrait) 20f else 26f)
-                bottomMargin = Ui.dp(context, 16f)
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = Ui.dp(context, 4f)
+                bottomMargin = Ui.dp(context, 12f)
             }
-            visibility = View.GONE
+            visibility = View.VISIBLE
         }
         fullStageElapsedText = TextView(context).apply {
-            setTextColor(0xEBFFFFFF.toInt())
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(0xD8FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 52f), LinearLayout.LayoutParams.WRAP_CONTENT)
             text = "0:00"
         }
         fullStageWaveSeekBar = SquigglySeekBarView(context).apply {
@@ -3053,61 +3280,126 @@ class SlideshowController(
                 fullStageDisplayedElapsedSec = sec.coerceAtLeast(0)
                 fullStageDisplayedPositionMs = fullStageDisplayedElapsedSec * 1000L
                 MediaMonitor.seekTo(fullStageDisplayedPositionMs)
+                if (fullStagePanelMode == FullStagePanelMode.LYRICS) {
+                    updateActiveLyricHighlight(fullStageDisplayedPositionMs)
+                }
             }
         }
         fullStageDurationText = TextView(context).apply {
-            setTextColor(0xEBFFFFFF.toInt())
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(0xD8FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 52f), LinearLayout.LayoutParams.WRAP_CONTENT)
             text = "0:00"
         }
         fullStageScrubberRow.addView(fullStageElapsedText)
         fullStageScrubberRow.addView(fullStageWaveSeekBar)
         fullStageScrubberRow.addView(fullStageDurationText)
 
-        // Pure 3-Button Core Transport Controls (Prev · 90dp Play · Next)
-        val fullTransport = LinearLayout(context).apply {
+        // 8-Button Transport Row (Directly Below Seekbar, Above Clock/Volume):
+        // [Favorite] [Shuffle]   [Prev] (Play/Pause) [Next]   [Repeat] [Lyrics] [Queue]
+        fun createBottomIconBtn(
+            iconRes: Int,
+            sizeDp: Float = 46f,
+            padDp: Float = 11f,
+            onClickAction: () -> Unit,
+        ): ImageView = ImageView(context).apply {
+            setImageResource(iconRes)
+            setColorFilter(0xD8FFFFFF.toInt())
+            val s = Ui.dp(context, sizeDp)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+            val p = Ui.dp(context, padDp)
+            setPadding(p, p, p, p)
+            background = Ui.roundRect(0x00FFFFFF, Ui.dp(context, sizeDp / 2f))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                scheduleFullStageIdleDismissIfPaused(forceReset = true)
+                onClickAction()
+            }
+        }.also { applySpringTouch(it) }
+
+        val transportRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = Ui.dp(context, 6f)
+                gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = Ui.dp(context, 10f)
             }
         }
-        val gap26 = Ui.dp(context, 26f)
-        val prevBtn = createStageTransportButton(R.drawable.ic_skip_previous, 64f, 17f) {
+
+        val btnGap = Ui.dp(context, 20f)
+        fullStageFavBtn = createBottomIconBtn(R.drawable.ic_heart_outline) {
+            toggleFavoriteCurrentTrack()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
+        }
+        fullStageShuffleBtn = createBottomIconBtn(R.drawable.ic_shuffle) {
+            MediaMonitor.toggleShuffle()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
+        }
+        fullStagePrevBtn = createStageTransportButton(R.drawable.ic_skip_previous, 54f, 14f) {
+            scheduleFullStageIdleDismissIfPaused(forceReset = true)
             MediaMonitor.prev(context)
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap26
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
         }
-        fullStagePlayBtn = createStageTransportButton(R.drawable.ic_play, 90f, 24f, primaryWhite = true) {
+        fullStagePlayBtn = createStageTransportButton(R.drawable.ic_play, 68f, 19f, primaryWhite = true) {
+            scheduleFullStageIdleDismissIfPaused(forceReset = true)
             if (stageLaunchedAsSonosHub && (lastMediaState?.isPlaying != true || lastMediaState?.title.isNullOrEmpty())) {
                 SonosMonitor.resumeOrPlayDefaultAsync()
             } else {
                 MediaMonitor.playPause(context)
             }
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = gap26
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
         }
-        val nextBtn = createStageTransportButton(R.drawable.ic_skip_next, 64f, 17f) {
+        fullStageNextBtn = createStageTransportButton(R.drawable.ic_skip_next, 54f, 14f) {
+            scheduleFullStageIdleDismissIfPaused(forceReset = true)
             MediaMonitor.next(context)
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
         }
-        fullTransport.addView(prevBtn)
-        fullTransport.addView(fullStagePlayBtn)
-        fullTransport.addView(nextBtn)
+        fullStageRepeatBtn = createBottomIconBtn(R.drawable.ic_repeat) {
+            MediaMonitor.toggleRepeat()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
+        }
+        fullStageLyricsBtn = createBottomIconBtn(R.drawable.ic_lyrics) {
+            val next = if (fullStagePanelMode == FullStagePanelMode.LYRICS) {
+                FullStagePanelMode.NONE
+            } else {
+                FullStagePanelMode.LYRICS
+            }
+            setFullStagePanelMode(next, animate = true)
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = btnGap
+        }
+        fullStageQueueBtn = createBottomIconBtn(R.drawable.ic_queue_music) {
+            val next = if (fullStagePanelMode == FullStagePanelMode.QUEUE) {
+                FullStagePanelMode.NONE
+            } else {
+                FullStagePanelMode.QUEUE
+            }
+            setFullStagePanelMode(next, animate = true)
+        }
 
-        centerStageCol.addView(heroRow)
-        centerStageCol.addView(fullStageScrubberRow)
-        centerStageCol.addView(fullTransport)
-        heroWrapper.addView(centerStageCol)
+        transportRow.addView(fullStageFavBtn)
+        transportRow.addView(fullStageShuffleBtn)
+        transportRow.addView(fullStagePrevBtn)
+        transportRow.addView(fullStagePlayBtn)
+        transportRow.addView(fullStageNextBtn)
+        transportRow.addView(fullStageRepeatBtn)
+        transportRow.addView(fullStageLyricsBtn)
+        transportRow.addView(fullStageQueueBtn)
 
-        // Bottom Footer Bar: Left = Unified Slideshow Clock/Battery/Day/Weather Widget, Right = Compact Volume Capsule
-        val bottomBar = LinearLayout(context).apply {
+        // Bottom Corner Row: Left = Clock/Battery/Date/Weather | Right = − [15%] + Volume Pill
+        val bottomCornerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             layoutParams = LinearLayout.LayoutParams(
@@ -3126,7 +3418,7 @@ class SlideshowController(
         fullStageClockTimeView = TextView(context).apply {
             setTextColor(Color.WHITE)
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 46f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f)
             includeFontPadding = false
             setShadowLayer(12f, 0f, 2f, 0x7A000000)
             text = "12:00"
@@ -3134,44 +3426,44 @@ class SlideshowController(
         fullStageClockDateView = TextView(context).apply {
             setTextColor(0xEBFFFFFF.toInt())
             typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             setShadowLayer(8f, 0f, 1f, 0x6B000000)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = Ui.dp(context, 4f)
+                topMargin = Ui.dp(context, 2f)
             }
             text = ""
         }
         unifiedClockCol.addView(fullStageClockTimeView)
         unifiedClockCol.addView(fullStageClockDateView)
 
-        val bottomSpacer = View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+        val bottomCornerSpacer = View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
 
         fullStageVolumeDialIcon = ImageView(context).apply {
             setImageResource(R.drawable.ic_dial)
             setColorFilter(0xFF14161A.toInt())
-            val icS = Ui.dp(context, 19f)
+            val icS = Ui.dp(context, 18f)
             layoutParams = LinearLayout.LayoutParams(icS, icS).apply {
-                marginEnd = Ui.dp(context, 7f)
-                rightMargin = Ui.dp(context, 7f)
+                marginEnd = Ui.dp(context, 6f)
+                rightMargin = Ui.dp(context, 6f)
             }
         }
         fullStageVolumePctText = TextView(context).apply {
             setTextColor(0xFF14161A.toInt())
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             gravity = Gravity.CENTER
             text = "50%"
         }
         fullStageVolumeDialPill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(Ui.dp(context, 16f), 0, Ui.dp(context, 18f), 0)
-            background = Ui.roundRect(0xF2FFFFFF.toInt(), Ui.dp(context, 23f))
+            setPadding(Ui.dp(context, 14f), 0, Ui.dp(context, 16f), 0)
+            background = Ui.roundRect(0xF2FFFFFF.toInt(), Ui.dp(context, 21f))
             elevation = Ui.dp(context, 4f).toFloat()
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(context, 46f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(context, 42f))
             isClickable = true
             isFocusable = true
             setOnClickListener { openFullStageKnobOverlay() }
@@ -3182,11 +3474,11 @@ class SlideshowController(
             text = label
             setTextColor(Color.WHITE)
             typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             gravity = Gravity.CENTER
-            val s = Ui.dp(context, 44f)
+            val s = Ui.dp(context, 40f)
             layoutParams = LinearLayout.LayoutParams(s, s)
-            background = Ui.roundRect(0x26FFFFFF, Ui.dp(context, 22f)).apply {
+            background = Ui.roundRect(0x26FFFFFF, Ui.dp(context, 20f)).apply {
                 setStroke(Ui.dp(context, 1f), 0x30FFFFFF)
             }
             isClickable = true
@@ -3208,8 +3500,8 @@ class SlideshowController(
         val fullStageVolCapsule = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(context, 8f), Ui.dp(context, 7f), Ui.dp(context, 8f), Ui.dp(context, 7f))
-            background = Ui.roundRect(0x26FFFFFF, Ui.dp(context, 30f)).apply {
+            setPadding(Ui.dp(context, 7f), Ui.dp(context, 6f), Ui.dp(context, 7f), Ui.dp(context, 6f))
+            background = Ui.roundRect(0x26FFFFFF, Ui.dp(context, 28f)).apply {
                 setStroke(Ui.dp(context, 1.1f), 0x3DFFFFFF)
             }
             elevation = Ui.dp(context, 8f).toFloat()
@@ -3218,13 +3510,17 @@ class SlideshowController(
             addView(volPlusBtn)
         }
 
-        bottomBar.addView(unifiedClockCol)
-        bottomBar.addView(bottomSpacer)
-        bottomBar.addView(fullStageVolCapsule)
+        bottomCornerRow.addView(unifiedClockCol)
+        bottomCornerRow.addView(bottomCornerSpacer)
+        bottomCornerRow.addView(fullStageVolCapsule)
+
+        bottomDock.addView(fullStageScrubberRow)
+        bottomDock.addView(transportRow)
+        bottomDock.addView(bottomCornerRow)
 
         contentCol.addView(topBar)
         contentCol.addView(heroWrapper)
-        contentCol.addView(bottomBar)
+        contentCol.addView(bottomDock)
         fullStageRoot.addView(contentCol)
 
         // Drawer Backdrop Scrim + Frosted Slide-Over Drawers
@@ -3776,6 +4072,452 @@ class SlideshowController(
         return true
     }
 
+    internal fun setFullStagePanelMode(mode: FullStagePanelMode, animate: Boolean = true) {
+        if (!::fullStageSplitRow.isInitialized) return
+        if (fullStagePanelMode == mode && (mode == FullStagePanelMode.NONE || fullStageRightPanel.visibility == View.VISIBLE)) {
+            return
+        }
+        fullStagePanelMode = mode
+        if (animate && fullStageRoot.isAttachedToWindow) {
+            android.transition.TransitionManager.beginDelayedTransition(
+                fullStageRoot,
+                android.transition.AutoTransition().setDuration(260L)
+            )
+        }
+        val splitActive = mode != FullStagePanelMode.NONE
+        if (splitActive) {
+            if (::fullStageCenterStageCol.isInitialized) {
+                fullStageCenterStageCol.visibility = View.GONE
+            }
+            fullStageSplitRow.visibility = View.VISIBLE
+            fullStageRightPanel.visibility = View.VISIBLE
+            fullStageLyricsScroll.visibility = if (mode == FullStagePanelMode.LYRICS) View.VISIBLE else View.GONE
+            fullStageQueueScroll.visibility = if (mode == FullStagePanelMode.QUEUE) View.VISIBLE else View.GONE
+            if (::fullStageSplitTitleView.isInitialized && ::fullStageTitleView.isInitialized) {
+                fullStageSplitTitleView.text = fullStageTitleView.text
+            }
+            if (::fullStageSplitArtistView.isInitialized && ::fullStageArtistView.isInitialized) {
+                fullStageSplitArtistView.text = fullStageArtistView.text
+            }
+        } else {
+            if (::fullStageCenterStageCol.isInitialized) {
+                fullStageCenterStageCol.visibility = View.VISIBLE
+            }
+            fullStageSplitRow.visibility = View.GONE
+            fullStageRightPanel.visibility = View.GONE
+            fullStageLyricsScroll.visibility = View.GONE
+            fullStageQueueScroll.visibility = View.GONE
+        }
+
+        val lyricsActive = mode == FullStagePanelMode.LYRICS
+        val queueActive = mode == FullStagePanelMode.QUEUE
+        if (::fullStageLyricsBtn.isInitialized) {
+            fullStageLyricsBtn.background = Ui.roundRect(if (lyricsActive) 0x38FFFFFF else 0x00FFFFFF, Ui.dp(context, 24f))
+            fullStageLyricsBtn.setColorFilter(if (lyricsActive) Color.WHITE else 0xA6FFFFFF.toInt())
+        }
+        if (::fullStageQueueBtn.isInitialized) {
+            fullStageQueueBtn.background = Ui.roundRect(if (queueActive) 0x38FFFFFF else 0x00FFFFFF, Ui.dp(context, 24f))
+            fullStageQueueBtn.setColorFilter(if (queueActive) Color.WHITE else 0xA6FFFFFF.toInt())
+        }
+
+        if (lyricsActive) {
+            loadLyricsForCurrentTrack(force = false)
+            handler.removeCallbacks(stageProgressTick)
+            val state = lastMediaState
+            if (mediaStageOpen && mediaStageFullScreen && state != null &&
+                MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)
+            ) {
+                handler.postDelayed(stageProgressTick, 300L)
+            }
+        } else if (queueActive) {
+            loadQueueForCurrentTrack()
+        }
+    }
+
+    fun resetFullStageTransientUi() {
+        closeFullStageSheets()
+        lyricsFetchGen++
+        queueFetchGen++
+        lastQueueSyncedTitle = ""
+        if (fullStagePanelMode != FullStagePanelMode.NONE && ::fullStageSplitRow.isInitialized) {
+            setFullStagePanelMode(FullStagePanelMode.NONE, animate = false)
+        }
+    }
+
+    private fun currentTrackFavoriteKey(state: MediaMonitor.State?): String {
+        if (state == null) return ""
+        val uri = state.trackUri.trim()
+        if (uri.isNotEmpty()) return uri.lowercase()
+        val title = state.title.trim().lowercase()
+        val artist = state.artist.trim().lowercase()
+        return if (title.isEmpty()) "" else "$title|$artist"
+    }
+
+    private fun syncFavoriteButtonState(state: MediaMonitor.State?) {
+        if (!::fullStageFavBtn.isInitialized) return
+        val key = currentTrackFavoriteKey(state)
+        val inSonosFavs = state != null && SonosMonitor.isTrackInCachedFavorites(state.title, state.trackUri)
+        val isFav = inSonosFavs || (key.isNotEmpty() && localFavorites.contains(key))
+        fullStageFavBtn.setImageResource(if (isFav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+        fullStageFavBtn.setColorFilter(if (isFav) 0xFFFF5E7D.toInt() else 0xD8FFFFFF.toInt())
+    }
+
+    private fun toggleFavoriteCurrentTrack() {
+        val state = lastMediaState ?: return
+        val key = currentTrackFavoriteKey(state)
+        if (key.isEmpty()) return
+        val added = if (localFavorites.contains(key)) {
+            localFavorites.remove(key)
+            false
+        } else {
+            localFavorites.add(key)
+            true
+        }
+        try {
+            val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putStringSet(favoritePrefKey, HashSet(localFavorites)).apply()
+        } catch (_: Exception) {}
+        syncFavoriteButtonState(state)
+        Log.d(TAG, "Favorite toggled: $key -> $added")
+    }
+
+    private fun syncShuffleRepeatButtons(state: MediaMonitor.State?) {
+        val playMode = state?.playMode.orEmpty()
+        val shuffleOn = state?.shuffleEnabled == true || SonosMonitor.isShuffleMode(playMode)
+        val repeatMode = when {
+            playMode.isNotEmpty() -> SonosMonitor.parseRepeatMode(playMode)
+            state?.repeatEnabled == true -> SonosMonitor.RepeatMode.ALL
+            else -> SonosMonitor.RepeatMode.OFF
+        }
+        if (::fullStageShuffleBtn.isInitialized) {
+            fullStageShuffleBtn.setColorFilter(if (shuffleOn) 0xFFFFFFFF.toInt() else 0x80FFFFFF.toInt())
+            fullStageShuffleBtn.background = Ui.roundRect(if (shuffleOn) 0x30FFFFFF else 0x00FFFFFF, Ui.dp(context, 24f))
+        }
+        if (::fullStageRepeatBtn.isInitialized) {
+            val repeatOn = repeatMode != SonosMonitor.RepeatMode.OFF
+            fullStageRepeatBtn.setImageResource(
+                if (repeatMode == SonosMonitor.RepeatMode.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat
+            )
+            fullStageRepeatBtn.setColorFilter(if (repeatOn) 0xFFFFFFFF.toInt() else 0x80FFFFFF.toInt())
+            fullStageRepeatBtn.background = Ui.roundRect(if (repeatOn) 0x30FFFFFF else 0x00FFFFFF, Ui.dp(context, 24f))
+        }
+    }
+
+    private fun loadLyricsForCurrentTrack(force: Boolean = false) {
+        if (!::fullStageLyricsContainer.isInitialized) return
+        val state = lastMediaState ?: return
+        val key = LyricsClient.buildCacheKey(state.artist, state.title, state.album)
+        if (!force && key == currentLyricsTrackKey && currentLyricsResult != null) {
+            updateActiveLyricHighlight(fullStageDisplayedPositionMs)
+            return
+        }
+        currentLyricsTrackKey = key
+        currentLyricsResult = null
+        lastActiveLyricIndex = -2
+        val gen = ++lyricsFetchGen
+        fullStageLyricsContainer.removeAllViews()
+        fullStageLyricsStatus.text = if (state.title.isBlank()) "No lyrics found" else "Loading lyrics…"
+        fullStageLyricsContainer.addView(fullStageLyricsStatus)
+        if (state.title.isBlank()) return
+
+        LyricsClient.fetchLyrics(
+            artist = state.artist,
+            title = state.title,
+            album = state.album,
+            durationSec = state.durationSec,
+        ) { result ->
+            if (gen != lyricsFetchGen || !::fullStageLyricsContainer.isInitialized) return@fetchLyrics
+            currentLyricsResult = result
+            renderLyricsResult(result)
+        }
+    }
+
+    private fun renderLyricsResult(result: LyricsClient.LyricsResult) {
+        fullStageLyricsContainer.removeAllViews()
+        currentLyricsLineViews = emptyList()
+        lastActiveLyricIndex = -2
+
+        if (result.instrumental) {
+            fullStageLyricsStatus.text = "♪ Instrumental"
+            fullStageLyricsContainer.addView(fullStageLyricsStatus)
+            return
+        }
+        if (result.isEmpty) {
+            fullStageLyricsStatus.text = "No lyrics found"
+            fullStageLyricsContainer.addView(fullStageLyricsStatus)
+            return
+        }
+
+        val views = ArrayList<TextView>()
+        if (result.isSynced) {
+            for (line in result.syncedLines) {
+                val tv = TextView(context).apply {
+                    text = line.text
+                    setTextColor(0x70FFFFFF)
+                    typeface = Ui.bold(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                    setLineSpacing(Ui.dp(context, 4f).toFloat(), 1f)
+                    setPadding(0, Ui.dp(context, 9f), 0, Ui.dp(context, 9f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    isClickable = fullStageCanSeek
+                    setOnClickListener {
+                        if (fullStageCanSeek) {
+                            lastUserSeekMs = SystemClock.uptimeMillis()
+                            fullStageDisplayedPositionMs = line.timeMs
+                            fullStageDisplayedElapsedSec = (line.timeMs / 1000L).toInt()
+                            MediaMonitor.seekTo(line.timeMs)
+                            updateActiveLyricHighlight(line.timeMs)
+                        }
+                    }
+                }
+                fullStageLyricsContainer.addView(tv)
+                views.add(tv)
+            }
+            currentLyricsLineViews = views
+            updateActiveLyricHighlight(fullStageDisplayedPositionMs)
+        } else {
+            for (lineText in result.plainLines) {
+                val tv = TextView(context).apply {
+                    text = lineText
+                    setTextColor(0xD8FFFFFF.toInt())
+                    typeface = Ui.medium(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                    setLineSpacing(Ui.dp(context, 4f).toFloat(), 1f)
+                    setPadding(0, Ui.dp(context, 6f), 0, Ui.dp(context, 6f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                fullStageLyricsContainer.addView(tv)
+            }
+        }
+    }
+
+    private fun updateActiveLyricHighlight(positionMs: Long) {
+        val result = currentLyricsResult ?: return
+        if (!result.isSynced || currentLyricsLineViews.isEmpty()) return
+        val activeIdx = LyricsClient.findActiveLineIndex(result.syncedLines, positionMs)
+        if (activeIdx == lastActiveLyricIndex) return
+        lastActiveLyricIndex = activeIdx
+        for (i in currentLyricsLineViews.indices) {
+            val tv = currentLyricsLineViews[i]
+            when {
+                i == activeIdx -> {
+                    tv.setTextColor(Color.WHITE)
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+                    tv.alpha = 1f
+                }
+                i < activeIdx -> {
+                    tv.setTextColor(0x99FFFFFF.toInt())
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+                    tv.alpha = 0.55f
+                }
+                else -> {
+                    tv.setTextColor(0xB3FFFFFF.toInt())
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+                    tv.alpha = 0.72f
+                }
+            }
+        }
+        if (activeIdx in currentLyricsLineViews.indices && ::fullStageLyricsScroll.isInitialized) {
+            val activeView = currentLyricsLineViews[activeIdx]
+            fullStageLyricsScroll.post {
+                val targetY = (activeView.top - (fullStageLyricsScroll.height * 0.34f).toInt()).coerceAtLeast(0)
+                fullStageLyricsScroll.smoothScrollTo(0, targetY)
+            }
+        }
+    }
+
+    private fun loadQueueForCurrentTrack() {
+        if (!::fullStageQueueContainer.isInitialized) return
+        val gen = ++queueFetchGen
+        val state = lastMediaState
+        lastQueueSyncedTitle = state?.title.orEmpty()
+        val isSonos = state != null && MediaMonitor.classifySource(state.source, state.packageName) == MediaMonitor.PlaybackOrigin.SONOS
+        fullStageQueueContainer.removeAllViews()
+        renderQueueHeader("NOW PLAYING")
+        if (state != null && state.title.isNotEmpty()) {
+            fullStageQueueContainer.addView(
+                buildQueueRowView(
+                    title = state.title,
+                    artist = state.artist.ifEmpty { state.album },
+                    durationSec = state.durationSec,
+                    artBitmap = state.art,
+                    artUrl = "",
+                    isCurrent = true,
+                    onClick = null,
+                )
+            )
+        }
+        if (!isSonos) {
+            fullStageQueueContainer.addView(TextView(context).apply {
+                text = "Up Next queue is available for Sonos playback."
+                setTextColor(0x80FFFFFF.toInt())
+                typeface = Ui.medium(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(0, Ui.dp(context, 18f), 0, 0)
+            })
+            return
+        }
+        val loadingTv = TextView(context).apply {
+            text = "Loading queue…"
+            setTextColor(0x80FFFFFF.toInt())
+            typeface = Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(0, Ui.dp(context, 18f), 0, 0)
+        }
+        fullStageQueueContainer.addView(loadingTv)
+
+        SonosMonitor.browseQueue(50) { items ->
+            if (gen != queueFetchGen || !::fullStageQueueContainer.isInitialized) return@browseQueue
+            val curTrackNum = SonosMonitor.getActiveQueueTrackNumber()
+            val curTitle = lastMediaState?.title.orEmpty()
+            val upNext = items.filter { item ->
+                if (curTrackNum > 0) item.trackNumber > curTrackNum else !item.title.equals(curTitle, ignoreCase = true)
+            }
+            fullStageQueueContainer.removeAllViews()
+            renderQueueHeader("NOW PLAYING")
+            val curState = lastMediaState
+            if (curState != null && curState.title.isNotEmpty()) {
+                fullStageQueueContainer.addView(
+                    buildQueueRowView(
+                        title = curState.title,
+                        artist = curState.artist.ifEmpty { curState.album },
+                        durationSec = curState.durationSec,
+                        artBitmap = curState.art,
+                        artUrl = "",
+                        isCurrent = true,
+                        onClick = null,
+                    )
+                )
+            }
+            renderQueueHeader("UP NEXT (${upNext.size})")
+            if (upNext.isEmpty()) {
+                fullStageQueueContainer.addView(TextView(context).apply {
+                    text = "No upcoming tracks in queue"
+                    setTextColor(0x80FFFFFF.toInt())
+                    typeface = Ui.medium(context)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setPadding(0, Ui.dp(context, 12f), 0, 0)
+                })
+            } else {
+                for (item in upNext) {
+                    fullStageQueueContainer.addView(
+                        buildQueueRowView(
+                            title = item.title,
+                            artist = item.subtitle,
+                            durationSec = item.durationSec,
+                            artBitmap = null,
+                            artUrl = item.artUrl,
+                            isCurrent = false,
+                            onClick = {
+                                SonosMonitor.jumpToQueueTrackAsync(item.trackNumber)
+                            },
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun renderQueueHeader(label: String) {
+        fullStageQueueContainer.addView(TextView(context).apply {
+            text = label
+            setTextColor(0x99FFFFFF.toInt())
+            typeface = Ui.bold(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            letterSpacing = 0.08f
+            setPadding(0, Ui.dp(context, if (fullStageQueueContainer.childCount == 0) 2f else 18f), 0, Ui.dp(context, 8f))
+        })
+    }
+
+    private fun buildQueueRowView(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        artBitmap: Bitmap?,
+        artUrl: String,
+        isCurrent: Boolean,
+        onClick: (() -> Unit)?,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(context, 10f), Ui.dp(context, 9f), Ui.dp(context, 12f), Ui.dp(context, 9f))
+        background = Ui.roundRect(if (isCurrent) 0x26FFFFFF else 0x00FFFFFF, Ui.dp(context, 12f))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = Ui.dp(context, 4f)
+        }
+        val thumbSize = Ui.dp(context, 46f)
+        val thumbIv = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                marginEnd = Ui.dp(context, 12f)
+                rightMargin = Ui.dp(context, 12f)
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.roundRect(0x22FFFFFF, Ui.dp(context, 8f))
+            clipToOutline = true
+            if (artBitmap != null && !artBitmap.isRecycled) {
+                setImageBitmap(artBitmap)
+            } else {
+                setImageResource(R.drawable.ic_music)
+                if (artUrl.isNotBlank()) {
+                    val tagUrl = artUrl
+                    tag = tagUrl
+                    MediaMonitor.loadThumbAsync(tagUrl, tagUrl) { bmp ->
+                        if (bmp != null && tag == tagUrl) {
+                            setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+        }
+        val textCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textCol.addView(TextView(context).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            typeface = if (isCurrent) Ui.bold(context) else Ui.medium(context)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        if (artist.isNotBlank()) {
+            textCol.addView(TextView(context).apply {
+                text = artist
+                setTextColor(0xA6FFFFFF.toInt())
+                typeface = Ui.medium(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        addView(thumbIv)
+        addView(textCol)
+        if (durationSec > 0) {
+            addView(TextView(context).apply {
+                text = formatMmSs(durationSec)
+                setTextColor(0x99FFFFFF.toInt())
+                typeface = Ui.medium(context)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(Ui.dp(context, 10f), 0, 0, 0)
+            })
+        }
+        if (onClick != null) {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun syncStageScrubberUi() {
         if (!::fullStageScrubberRow.isInitialized) return
         val origin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
@@ -3897,7 +4639,7 @@ class SlideshowController(
         handler.removeCallbacks(stageProgressTick)
         isFullStageIdleDismissScheduled = false
         handler.removeCallbacks(fullStageIdleDismissRunnable)
-        closeFullStageSheets()
+        resetFullStageTransientUi()
         coverFlowCoordinator.reset()
         MediaDiagnostics.recordCoverFlowTransition("dismiss_stage", "immediate=$immediate")
         if (!mediaStageOpen && nowPlayingStageBackdrop.visibility != View.VISIBLE) return
@@ -3940,6 +4682,8 @@ class SlideshowController(
             fullStageSourceDot.background = Ui.roundRect(sonosAccent, Ui.dp(context, 5.5f))
             fullStageTitleView.text = "Open Music Library to play"
             fullStageArtistView.text = "Browse Favorites, Playlists & Radio · or press ▶ to Resume"
+            if (::fullStageSplitTitleView.isInitialized) fullStageSplitTitleView.text = fullStageTitleView.text
+            if (::fullStageSplitArtistView.isInitialized) fullStageSplitArtistView.text = fullStageArtistView.text
             if (::fullStageQualityBadge.isInitialized) fullStageQualityBadge.visibility = View.GONE
             fullStagePlayBtn.setImageResource(R.drawable.ic_play)
             fullStageVisualizer.setColor(sonosAccent)
@@ -3960,11 +4704,20 @@ class SlideshowController(
             val prevBlurred = currentFullStageBlurredBitmap
             currentFullStageBlurredBitmap = null
             fullStageBackdropSourceArt = null
-            fullStageArtImageView.setArtBitmap(null, androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_sonos))
+            if (::fullStageSquareArtImage.isInitialized) {
+                fullStageSquareArtImage.setImageResource(R.drawable.ic_sonos)
+            }
+            if (::fullStageArtImageView.isInitialized) {
+                fullStageArtImageView.setArtBitmap(null, androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_sonos))
+            }
             fullStageBackdropImageView.setImageDrawable(null)
             fullStageBackdropImageView.visibility = View.GONE
             if (prevBlurred != null && !prevBlurred.isRecycled) prevBlurred.recycle()
-            updateCoverFlowCards(MediaMonitor.State(source = "Sonos"), isSonosSource = true)
+            if (::fullStagePrevPeek1.isInitialized) {
+                updateCoverFlowCards(MediaMonitor.State(source = "Sonos"), isSonosSource = true)
+            }
+            syncShuffleRepeatButtons(null)
+            syncFavoriteButtonState(null)
             fullStagePrimaryGlow.background = GradientDrawable().apply {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 gradientRadius = Ui.dp(context, 380f).toFloat()
@@ -4036,6 +4789,8 @@ class SlideshowController(
             val isSonosSource = origin == MediaMonitor.PlaybackOrigin.SONOS
             fullStageTitleView.text = displayTitle
             fullStageArtistView.text = displayArtist
+            if (::fullStageSplitTitleView.isInitialized) fullStageSplitTitleView.text = displayTitle
+            if (::fullStageSplitArtistView.isInitialized) fullStageSplitArtistView.text = displayArtist
             if (::fullStageQualityBadge.isInitialized) {
                 val quality = state.audioQuality.trim()
                 if (quality.isNotEmpty()) {
@@ -4060,6 +4815,8 @@ class SlideshowController(
             fullStagePlayBtn.setImageResource(playIconRes)
             fullStageVisualizer.setColor(accent)
             fullStageVisualizer.setPlaying(state.isPlaying)
+            syncShuffleRepeatButtons(state)
+            syncFavoriteButtonState(state)
             if (shouldClearLastLaunchedMusicId(state)) {
                 lastLaunchedMusicId = ""
             }
@@ -4098,11 +4855,17 @@ class SlideshowController(
             if (mediaStageOpen && mediaStageFullScreen &&
                 MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)
             ) {
-                handler.postDelayed(stageProgressTick, 1000L)
+                val intervalMs = if (fullStagePanelMode == FullStagePanelMode.LYRICS) 300L else 1000L
+                handler.postDelayed(stageProgressTick, intervalMs)
             }
 
             if (state.art != null) {
-                fullStageArtImageView.setArtBitmap(state.art)
+                if (::fullStageSquareArtImage.isInitialized) {
+                    fullStageSquareArtImage.setImageBitmap(state.art)
+                }
+                if (::fullStageArtImageView.isInitialized) {
+                    fullStageArtImageView.setArtBitmap(state.art)
+                }
                 if (fullStageBackdropSourceArt !== state.art) {
                     fullStageBackdropSourceArt = state.art
                     val blurred = ImageLoader.createBlurredBackdrop(
@@ -4130,7 +4893,12 @@ class SlideshowController(
                 val prevBlurred = currentFullStageBlurredBitmap
                 currentFullStageBlurredBitmap = null
                 fullStageBackdropSourceArt = null
-                fullStageArtImageView.setArtBitmap(null, androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_music))
+                if (::fullStageSquareArtImage.isInitialized) {
+                    fullStageSquareArtImage.setImageResource(R.drawable.ic_music)
+                }
+                if (::fullStageArtImageView.isInitialized) {
+                    fullStageArtImageView.setArtBitmap(null, androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_music))
+                }
                 fullStageBackdropImageView.setImageDrawable(null)
                 fullStageBackdropImageView.visibility = View.GONE
                 if (prevBlurred != null && !prevBlurred.isRecycled) {
@@ -4138,8 +4906,21 @@ class SlideshowController(
                 }
             }
 
-            // 7-Card 3D iPod Cover Flow with floor reflections: Left = recent tracks, Right = Sonos Queue only (hidden on AirPlay)
-            updateCoverFlowCards(state, isSonosSource)
+            if (::fullStagePrevPeek1.isInitialized) {
+                // 7-Card 3D iPod Cover Flow with floor reflections: Left = recent tracks, Right = Sonos Queue only (hidden on AirPlay)
+                updateCoverFlowCards(state, isSonosSource)
+            }
+            if (fullStagePanelMode == FullStagePanelMode.LYRICS) {
+                val trackKey = LyricsClient.buildCacheKey(state.artist, state.title, state.album)
+                if (trackKey != currentLyricsTrackKey) {
+                    loadLyricsForCurrentTrack(force = false)
+                } else {
+                    updateActiveLyricHighlight(fullStageDisplayedPositionMs)
+                }
+            } else if (fullStagePanelMode == FullStagePanelMode.QUEUE && state.title != lastQueueSyncedTitle) {
+                lastQueueSyncedTitle = state.title
+                loadQueueForCurrentTrack()
+            }
 
             if (glowColor != lastStageGlowColor || accent != lastStageAccentColor) {
                 lastStageGlowColor = glowColor
@@ -4745,6 +5526,7 @@ class SlideshowController(
         if (!slideshowPaused) {
             return
         }
+        resetFullStageTransientUi()
         slideshowPaused = false
         liveSnapshot = liveSnapshot.copy(paused = false)
         PortalLogBuffer.append("Slideshow resumed")

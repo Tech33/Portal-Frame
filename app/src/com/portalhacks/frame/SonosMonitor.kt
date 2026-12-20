@@ -93,7 +93,53 @@ object SonosMonitor {
         val trackNumber: Int,
         val isContainer: Boolean = false,
         val upnpClass: String = "",
+        val durationSec: Int = 0,
     )
+
+    enum class RepeatMode { OFF, ALL, ONE }
+
+    fun isShuffleMode(playMode: String?): Boolean =
+        playMode?.trim()?.uppercase()?.contains("SHUFFLE") == true
+
+    fun parseRepeatMode(playMode: String?): RepeatMode {
+        val m = playMode?.trim()?.uppercase().orEmpty()
+        return when {
+            m == "REPEAT_ONE" || m == "SHUFFLE_REPEAT_ONE" -> RepeatMode.ONE
+            m == "REPEAT_ALL" || m == "SHUFFLE" -> RepeatMode.ALL
+            else -> RepeatMode.OFF
+        }
+    }
+
+    fun computeNextShufflePlayMode(currentPlayMode: String?): String {
+        val shuffle = isShuffleMode(currentPlayMode)
+        val repeat = parseRepeatMode(currentPlayMode)
+        val nextShuffle = !shuffle
+        return when {
+            nextShuffle && repeat == RepeatMode.ONE -> "SHUFFLE_REPEAT_ONE"
+            nextShuffle && repeat == RepeatMode.ALL -> "SHUFFLE"
+            nextShuffle -> "SHUFFLE_NOREPEAT"
+            repeat == RepeatMode.ONE -> "REPEAT_ONE"
+            repeat == RepeatMode.ALL -> "REPEAT_ALL"
+            else -> "NORMAL"
+        }
+    }
+
+    fun computeNextRepeatPlayMode(currentPlayMode: String?): String {
+        val shuffle = isShuffleMode(currentPlayMode)
+        val nextRepeat = when (parseRepeatMode(currentPlayMode)) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        return when {
+            shuffle && nextRepeat == RepeatMode.ONE -> "SHUFFLE_REPEAT_ONE"
+            shuffle && nextRepeat == RepeatMode.ALL -> "SHUFFLE"
+            shuffle -> "SHUFFLE_NOREPEAT"
+            nextRepeat == RepeatMode.ONE -> "REPEAT_ONE"
+            nextRepeat == RepeatMode.ALL -> "REPEAT_ALL"
+            else -> "NORMAL"
+        }
+    }
 
     data class BrowsePage(
         val items: List<BrowseItem>,
@@ -732,8 +778,8 @@ object SonosMonitor {
                 }
             }
             val groupAvgVol = getActiveGroupAverageVolume()
-            val isShuffle = foundPlayingSpeaker.playMode.contains("SHUFFLE", ignoreCase = true)
-            val isRepeat = foundPlayingSpeaker.playMode.contains("REPEAT", ignoreCase = true)
+            val isShuffle = isShuffleMode(foundPlayingSpeaker.playMode)
+            val isRepeat = parseRepeatMode(foundPlayingSpeaker.playMode) != RepeatMode.OFF
             MediaMonitor.update(
                 isPlaying = true,
                 title = foundPlayingSpeaker.title,
@@ -751,6 +797,7 @@ object SonosMonitor {
                 groupLabel = getActiveGroupLabel(),
                 shuffleEnabled = isShuffle,
                 repeatEnabled = isRepeat,
+                playMode = foundPlayingSpeaker.playMode,
                 sleepTimerSec = foundPlayingSpeaker.sleepTimerSec,
                 canSeek = foundPlayingSpeaker.durationSec > 0 && !isVirtualLineInUri(foundPlayingSpeaker.trackUri),
                 trackUri = foundPlayingSpeaker.trackUri,
@@ -770,8 +817,8 @@ object SonosMonitor {
             wasPlayingSonos = false
             stoppedPollStreak = 0
             stoppedSinceMs = 0L
-            val isShuffle = foundPausedSpeaker.playMode.contains("SHUFFLE", ignoreCase = true)
-            val isRepeat = foundPausedSpeaker.playMode.contains("REPEAT", ignoreCase = true)
+            val isShuffle = isShuffleMode(foundPausedSpeaker.playMode)
+            val isRepeat = parseRepeatMode(foundPausedSpeaker.playMode) != RepeatMode.OFF
             MediaMonitor.update(
                 isPlaying = false,
                 title = foundPausedSpeaker.title,
@@ -789,6 +836,7 @@ object SonosMonitor {
                 groupLabel = getActiveGroupLabel(),
                 shuffleEnabled = isShuffle,
                 repeatEnabled = isRepeat,
+                playMode = foundPausedSpeaker.playMode,
                 sleepTimerSec = foundPausedSpeaker.sleepTimerSec,
                 canSeek = foundPausedSpeaker.durationSec > 0 && !isVirtualLineInUri(foundPausedSpeaker.trackUri),
                 trackUri = foundPausedSpeaker.trackUri,
@@ -957,8 +1005,9 @@ object SonosMonitor {
                     stateUpdatedAtMs = nowMs,
                     subLabel = if (isSonosState) cur.subLabel else detectSourceSubLabel(spk?.trackUri.orEmpty()),
                     groupLabel = if (isSonosState && cur.groupLabel.isNotBlank()) cur.groupLabel else getActiveGroupLabel(),
-                    shuffleEnabled = if (isSonosState) cur.shuffleEnabled else (spk?.playMode?.contains("SHUFFLE", ignoreCase = true) == true),
-                    repeatEnabled = if (isSonosState) cur.repeatEnabled else (spk?.playMode?.contains("REPEAT", ignoreCase = true) == true),
+                    shuffleEnabled = if (isSonosState) cur.shuffleEnabled else isShuffleMode(spk?.playMode),
+                    repeatEnabled = if (isSonosState) cur.repeatEnabled else (parseRepeatMode(spk?.playMode) != RepeatMode.OFF),
+                    playMode = if (isSonosState && cur.playMode.isNotEmpty()) cur.playMode else spk?.playMode.orEmpty(),
                     sleepTimerSec = if (isSonosState) cur.sleepTimerSec else (spk?.sleepTimerSec ?: 0),
                     canSeek = if (isSonosState) cur.canSeek else (currentDurationMs > 0L),
                     trackUri = if (isSonosState) cur.trackUri else spk?.trackUri.orEmpty(),
@@ -994,6 +1043,7 @@ object SonosMonitor {
                         groupLabel = revertCur.groupLabel,
                         shuffleEnabled = revertCur.shuffleEnabled,
                         repeatEnabled = revertCur.repeatEnabled,
+                        playMode = revertCur.playMode,
                         sleepTimerSec = revertCur.sleepTimerSec,
                         canSeek = revertCur.canSeek,
                         trackUri = revertCur.trackUri,
@@ -1298,42 +1348,42 @@ object SonosMonitor {
     }
 
     fun toggleShuffle(ip: String) {
-        val spk = speakers[ip] ?: return
-        val cur = spk.playMode.uppercase()
-        val hasRepeat = cur.contains("REPEAT")
-        val nextShuffle = !cur.contains("SHUFFLE")
-        val targetMode = when {
-            nextShuffle && hasRepeat -> "SHUFFLE"
-            nextShuffle -> "SHUFFLE_NOREPEAT"
-            hasRepeat -> "REPEAT_ALL"
-            else -> "NORMAL"
-        }
-        setPlayMode(ip, targetMode)
+        val coordIp = resolveCoordinatorIp(ip)
+        val spk = speakers[coordIp] ?: speakers[ip] ?: return
+        val targetMode = computeNextShufflePlayMode(spk.playMode)
+        setPlayMode(coordIp, targetMode)
     }
 
     fun toggleRepeat(ip: String) {
-        val spk = speakers[ip] ?: return
-        val cur = spk.playMode.uppercase()
-        val hasShuffle = cur.contains("SHUFFLE")
-        val nextRepeat = !cur.contains("REPEAT")
-        val targetMode = when {
-            hasShuffle && nextRepeat -> "SHUFFLE"
-            hasShuffle -> "SHUFFLE_NOREPEAT"
-            nextRepeat -> "REPEAT_ALL"
-            else -> "NORMAL"
-        }
-        setPlayMode(ip, targetMode)
+        val coordIp = resolveCoordinatorIp(ip)
+        val spk = speakers[coordIp] ?: speakers[ip] ?: return
+        val targetMode = computeNextRepeatPlayMode(spk.playMode)
+        setPlayMode(coordIp, targetMode)
     }
 
-    private fun setPlayMode(ip: String, mode: String) {
-        speakers[ip]?.playMode = mode
-        sendSoap(
-            ip = ip,
+    internal fun setPlayMode(ip: String, mode: String): Boolean {
+        val coordIp = resolveCoordinatorIp(ip)
+        val spk = speakers[coordIp]
+        val prevMode = spk?.playMode ?: "NORMAL"
+        val normalized = mode.trim().uppercase()
+        spk?.playMode = normalized
+        pushPlayModeToMediaMonitor(normalized)
+        val res = sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "SetPlayMode",
-            bodyXml = "<InstanceID>0</InstanceID><NewPlayMode>$mode</NewPlayMode>"
+            bodyXml = "<InstanceID>0</InstanceID><NewPlayMode>$normalized</NewPlayMode>"
         )
+        if (res == null) {
+            spk?.playMode = prevMode
+            pushPlayModeToMediaMonitor(prevMode)
+            return false
+        }
+        return true
+    }
+
+    private fun pushPlayModeToMediaMonitor(mode: String) {
         val cur = MediaMonitor.currentState
         if (cur.source.contains("Sonos", ignoreCase = true)) {
             MediaMonitor.update(
@@ -1347,13 +1397,18 @@ object SonosMonitor {
                 volume = cur.volume,
                 elapsedSec = cur.elapsedSec,
                 durationSec = cur.durationSec,
+                positionMs = cur.positionMs,
+                durationMs = cur.durationMs,
+                stateUpdatedAtMs = cur.stateUpdatedAtMs,
                 subLabel = cur.subLabel,
                 groupLabel = cur.groupLabel,
-                shuffleEnabled = mode.contains("SHUFFLE"),
-                repeatEnabled = mode.contains("REPEAT"),
+                shuffleEnabled = isShuffleMode(mode),
+                repeatEnabled = parseRepeatMode(mode) != RepeatMode.OFF,
+                playMode = mode,
                 sleepTimerSec = cur.sleepTimerSec,
                 canSeek = cur.canSeek,
-                trackUri = cur.trackUri
+                trackUri = cur.trackUri,
+                audioQuality = cur.audioQuality,
             )
         }
     }
@@ -1774,8 +1829,8 @@ object SonosMonitor {
         }
         val current = MediaMonitor.currentState
         if (coordinator.title.isNotEmpty() || isPlaying) {
-            val isShuffle = coordinator.playMode.contains("SHUFFLE", ignoreCase = true)
-            val isRepeat = coordinator.playMode.contains("REPEAT", ignoreCase = true)
+            val isShuffle = isShuffleMode(coordinator.playMode)
+            val isRepeat = parseRepeatMode(coordinator.playMode) != RepeatMode.OFF
             MediaMonitor.update(
                 isPlaying = isPlaying,
                 title = coordinator.title.ifEmpty { current.title },
@@ -1793,6 +1848,7 @@ object SonosMonitor {
                 groupLabel = getActiveGroupLabel(),
                 shuffleEnabled = isShuffle,
                 repeatEnabled = isRepeat,
+                playMode = coordinator.playMode,
                 sleepTimerSec = coordinator.sleepTimerSec,
                 canSeek = coordinator.durationSec > 0 && !isVirtualLineInUri(coordinator.trackUri),
                 trackUri = coordinator.trackUri,
@@ -2024,10 +2080,21 @@ object SonosMonitor {
         return speakers[ip]?.queueTrackNumber ?: 0
     }
 
-    fun browseQueue(count: Int = 25, onResult: (List<BrowseItem>) -> Unit) {
+    fun isTrackInCachedFavorites(title: String, trackUri: String): Boolean {
+        val cleanUri = trackUri.trim()
+        val cleanTitle = title.trim()
+        if (cleanUri.isEmpty() && cleanTitle.isEmpty()) return false
+        return cachedFavorites.any { fav ->
+            (cleanUri.isNotEmpty() && fav.uri.isNotEmpty() && fav.uri == cleanUri) ||
+                (cleanTitle.isNotEmpty() && fav.title.equals(cleanTitle, ignoreCase = true))
+        }
+    }
+
+    fun browseQueue(count: Int = 50, onResult: (List<BrowseItem>) -> Unit) {
         actionExecutor.execute {
-            val ip = preferredBrowseIp()
-            val items = if (ip != null) browseContentDirectorySync(ip, "Q:0", count.coerceIn(1, 25), 0) else emptyList()
+            val rawIp = preferredBrowseIp()
+            val ip = rawIp?.let { resolveCoordinatorIp(it) }
+            val items = if (ip != null) browseContentDirectorySync(ip, "Q:0", count.coerceIn(1, 100), 0) else emptyList()
             if (items.isNotEmpty()) cachedQueue = items
             mainHandler.post { onResult(items) }
         }
@@ -2172,15 +2239,17 @@ object SonosMonitor {
 
     fun jumpToQueueTrackAsync(trackNumber1Based: Int) {
         actionExecutor.execute {
-            val ip = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return@execute
+            val rawIp = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return@execute
+            val coordIp = resolveCoordinatorIp(rawIp)
+            val target = trackNumber1Based.coerceAtLeast(1)
             sendSoap(
-                ip = ip,
+                ip = coordIp,
                 endpoint = "/MediaRenderer/AVTransport/Control",
                 service = "AVTransport:1",
                 action = "Seek",
-                bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>${trackNumber1Based.coerceAtLeast(1)}</Target>"
+                bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>$target</Target>"
             )
-            play(ip)
+            play(coordIp)
         }
     }
 
@@ -2409,7 +2478,9 @@ object SonosMonitor {
                 service.startsWith("ZoneGroupTopology") ||
                 action == "SetAVTransportURI" ||
                 action == "BecomeCoordinatorOfStandaloneGroup" ||
-                action == "DelegateGroupCoordinationTo"
+                action == "DelegateGroupCoordinationTo" ||
+                action == "Seek" ||
+                action == "SetPlayMode"
             ) {
                 Log.i(TAG, "UPnP $service#$action ip=$ip -> HTTP $code")
             }
@@ -2653,6 +2724,13 @@ object SonosMonitor {
                 }
                 else -> rawArt
             }
+            val resAttrs = Regex("""<res\b([^>]*)>""", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1).orEmpty()
+                .ifEmpty {
+                    if (resMd.isNotEmpty()) {
+                        Regex("""<res\b([^>]*)>""", RegexOption.IGNORE_CASE).find(resMd)?.groupValues?.get(1).orEmpty()
+                    } else ""
+                }
+            val durationSec = parseHmsSeconds(extractXmlAttr(resAttrs, "duration"))
             val fullMeta = resMd.ifEmpty { "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">${m.value}</DIDL-Lite>" }
             items.add(
                 BrowseItem(
@@ -2665,6 +2743,7 @@ object SonosMonitor {
                     trackNumber = idx,
                     isContainer = isContainer,
                     upnpClass = upnpClass,
+                    durationSec = durationSec,
                 )
             )
             idx++
