@@ -199,6 +199,7 @@ class SlideshowController(
     private lateinit var fullStageVolumeDialPill: LinearLayout
     private lateinit var fullStageVolumeDialIcon: ImageView
     private lateinit var fullStageKnobOverlay: FrameLayout
+    private lateinit var sonosTwistRingView: SonosTwistRingView
     private lateinit var fullStageKnobPanel: LinearLayout
     private lateinit var fullStageKnobRoomTitle: TextView
     private lateinit var fullStageKnobDialView: RotaryVolumeDialView
@@ -226,6 +227,18 @@ class SlideshowController(
     private var knobTwistActive: Boolean = false
     private var knobTwistLastAngleDeg: Float = 0f
     private var knobTwistFloatVol: Float = 0f
+    private var knobTwistPivotX: Float = 0f
+    private var knobTwistPivotY: Float = 0f
+    private var knobTwistActivePointerId: Int = MotionEvent.INVALID_POINTER_ID
+    private var knobTwistStartSpan: Float = 0f
+    private var knobTwistAccumDeg: Float = 0f
+    private var knobTwistStartedOnCard: Boolean = false
+    private val twistRingHoldMs = 1_200L
+    private val twistRingFadeMs = 250L
+    private val knobOverlayIdleMs = 3_500L
+    private val knobOverlayFadeMs = 250L
+    private val twistRingAutoFadeRunnable = Runnable { fadeOutSonosTwistRing() }
+    private val fullStageKnobAutoFadeRunnable = Runnable { fadeOutFullStageKnobOverlay() }
 
     internal enum class FullStagePanelMode { NONE, LYRICS, QUEUE }
     private var fullStagePanelMode: FullStagePanelMode = FullStagePanelMode.NONE
@@ -1007,26 +1020,186 @@ class SlideshowController(
         slideshowViewport.addView(info)
         slideshowViewport.addView(broadcastBanner)
         slideshowViewport.addView(clockBox)
-        root.addView(slideshowViewport)
-        root.addView(clockOnlyBox)
-        root.addView(clockEditHint)
-        root.addView(buildTouchOverlay())
+        val twistHost = object : FrameLayout(context) {
+            private fun pointerAngleDeg(ev: MotionEvent): Float {
+                val dx = ev.getX(1) - ev.getX(0)
+                val dy = ev.getY(1) - ev.getY(0)
+                return (kotlin.math.atan2(dy.toDouble(), dx.toDouble()) * 180.0 / kotlin.math.PI).toFloat()
+            }
+
+            private fun singlePointerAngleDeg(ev: MotionEvent, idx: Int): Float {
+                val dx = ev.getX(idx) - knobTwistPivotX
+                val dy = ev.getY(idx) - knobTwistPivotY
+                return (kotlin.math.atan2(dy.toDouble(), dx.toDouble()) * 180.0 / kotlin.math.PI).toFloat()
+            }
+
+            private fun pointerSpan(ev: MotionEvent): Float {
+                val dx = ev.getX(1) - ev.getX(0)
+                val dy = ev.getY(1) - ev.getY(0)
+                return kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            }
+
+            private fun wrapAngleDelta(raw: Float): Float {
+                var delta = raw
+                if (delta > 180f) delta -= 360f
+                if (delta < -180f) delta += 360f
+                return delta
+            }
+
+            private fun isPointInView(view: View, x: Float, y: Float): Boolean {
+                val loc = IntArray(2)
+                view.getLocationOnScreen(loc)
+                val rootLoc = IntArray(2)
+                getLocationOnScreen(rootLoc)
+                val left = (loc[0] - rootLoc[0]).toFloat()
+                val top = (loc[1] - rootLoc[1]).toFloat()
+                return x >= left && x <= left + view.width && y >= top && y <= top + view.height
+            }
+
+            private fun canStartVolumeTwist(): Boolean {
+                if (editingClock || editingDate) return false
+                return lastMediaState != null || SonosMonitor.hasDiscoveredSpeakers() || SendspinManager.isConnected
+            }
+
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (knobTwistActive) return true
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    knobTwistAccumDeg = 0f
+                    knobTwistStartedOnCard = false
+                    knobTwistActivePointerId = MotionEvent.INVALID_POINTER_ID
+                } else if (ev.pointerCount == 2) {
+                    if (!canStartVolumeTwist()) {
+                        return super.onInterceptTouchEvent(ev)
+                    }
+                    val ang = pointerAngleDeg(ev)
+                    val span = pointerSpan(ev)
+                    if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                        knobTwistLastAngleDeg = ang
+                        knobTwistAccumDeg = 0f
+                        knobTwistStartSpan = span
+                        knobTwistPivotX = (ev.getX(0) + ev.getX(1)) * 0.5f
+                        knobTwistPivotY = (ev.getY(0) + ev.getY(1)) * 0.5f
+                        knobTwistFloatVol = (if (isVolumeMuted) 0 else currentVolumePercent).toFloat()
+                        knobTwistStartedOnCard = ::nowPlayingCard.isInitialized &&
+                            nowPlayingCard.visibility == View.VISIBLE &&
+                            !nowPlayingCard.lockPositionAndScale &&
+                            isPointInView(nowPlayingCard, knobTwistPivotX, knobTwistPivotY)
+                    } else if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                        val delta = wrapAngleDelta(ang - knobTwistLastAngleDeg)
+                        knobTwistLastAngleDeg = ang
+                        knobTwistAccumDeg += kotlin.math.abs(delta)
+                        knobTwistPivotX = (ev.getX(0) + ev.getX(1)) * 0.5f
+                        knobTwistPivotY = (ev.getY(0) + ev.getY(1)) * 0.5f
+                        val shouldEngage = if (knobTwistStartedOnCard) {
+                            val radialDelta = kotlin.math.abs(span - knobTwistStartSpan)
+                            val avgRadius = maxOf(span * 0.5f, 1f)
+                            val tangentialDelta = (knobTwistAccumDeg * kotlin.math.PI / 180.0).toFloat() * avgRadius
+                            knobTwistAccumDeg > 10f && tangentialDelta > radialDelta * 1.5f
+                        } else {
+                            knobTwistAccumDeg > 10f
+                        }
+                        if (shouldEngage) {
+                            knobTwistActive = true
+                            knobTwistActivePointerId = MotionEvent.INVALID_POINTER_ID
+                            showSonosTwistRing(knobTwistPivotX, knobTwistPivotY, span, ang)
+                            return true
+                        }
+                    }
+                } else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    knobTwistActive = false
+                    knobTwistAccumDeg = 0f
+                    knobTwistStartedOnCard = false
+                    knobTwistActivePointerId = MotionEvent.INVALID_POINTER_ID
+                }
+                return super.onInterceptTouchEvent(ev)
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (knobTwistActive) {
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_MOVE -> {
+                            if (ev.pointerCount >= 2) {
+                                val ang = pointerAngleDeg(ev)
+                                val delta = wrapAngleDelta(ang - knobTwistLastAngleDeg)
+                                knobTwistLastAngleDeg = ang
+                                knobTwistPivotX = (ev.getX(0) + ev.getX(1)) * 0.5f
+                                knobTwistPivotY = (ev.getY(0) + ev.getY(1)) * 0.5f
+                                knobTwistFloatVol = (knobTwistFloatVol + delta * 0.45f).coerceIn(0f, 100f)
+                                onUserVolumeScrub(knobTwistFloatVol.toInt(), throttleMs = 120L)
+                                updateSonosTwistRing(knobTwistPivotX, knobTwistPivotY, pointerSpan(ev), ang)
+                                return true
+                            } else if (ev.pointerCount == 1) {
+                                val idx = if (knobTwistActivePointerId != MotionEvent.INVALID_POINTER_ID) {
+                                    ev.findPointerIndex(knobTwistActivePointerId).takeIf { it >= 0 } ?: 0
+                                } else {
+                                    0
+                                }
+                                val ang = singlePointerAngleDeg(ev, idx)
+                                val delta = wrapAngleDelta(ang - knobTwistLastAngleDeg)
+                                knobTwistLastAngleDeg = ang
+                                knobTwistFloatVol = (knobTwistFloatVol + delta * 0.45f).coerceIn(0f, 100f)
+                                onUserVolumeScrub(knobTwistFloatVol.toInt(), throttleMs = 120L)
+                                updateSonosTwistRing(knobTwistPivotX, knobTwistPivotY, knobTwistStartSpan, ang)
+                                return true
+                            }
+                        }
+                        MotionEvent.ACTION_POINTER_UP -> {
+                            if (ev.pointerCount == 2) {
+                                val remainIdx = if (ev.actionIndex == 0) 1 else 0
+                                knobTwistActivePointerId = ev.getPointerId(remainIdx)
+                                knobTwistLastAngleDeg = singlePointerAngleDeg(ev, remainIdx)
+                                return true
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            knobTwistActive = false
+                            knobTwistAccumDeg = 0f
+                            knobTwistStartedOnCard = false
+                            knobTwistActivePointerId = MotionEvent.INVALID_POINTER_ID
+                            commitUserVolume(knobTwistFloatVol.toInt())
+                            scheduleSonosTwistRingFadeOut()
+                            return true
+                        }
+                    }
+                    return true
+                }
+                return super.onTouchEvent(ev)
+            }
+        }.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        root.addView(twistHost)
+
+        twistHost.addView(slideshowViewport)
+        twistHost.addView(clockOnlyBox)
+        twistHost.addView(clockEditHint)
+        twistHost.addView(buildTouchOverlay())
         initPlayButton()
         initMusicShortcutsContainer()
         initMusicPickerOverlay()
         initNowPlaying()
         initNowPlayingStage()
-        root.addView(clockExit)
-        root.addView(musicShortcutsContainer)
-        root.addView(nowPlayingCard)
-        root.addView(playButtonOverlay)
-        root.addView(actionMenuBackdrop)
-        root.addView(actionMenuCard)
-        root.addView(musicPickerOverlay)
-        root.addView(nowPlayingStageBackdrop)
+        twistHost.addView(clockExit)
+        twistHost.addView(musicShortcutsContainer)
+        twistHost.addView(nowPlayingCard)
+        twistHost.addView(playButtonOverlay)
+        twistHost.addView(actionMenuBackdrop)
+        twistHost.addView(actionMenuCard)
+        twistHost.addView(musicPickerOverlay)
+        twistHost.addView(nowPlayingStageBackdrop)
         if (::fullStageKnobOverlay.isInitialized) {
-            root.addView(fullStageKnobOverlay)
+            twistHost.addView(fullStageKnobOverlay)
         }
+        sonosTwistRingView = SonosTwistRingView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        twistHost.addView(sonosTwistRingView)
         SendspinManager.addStateListener(sendspinShortcutListener)
         SonosMonitor.onSpeakersDiscovered = { handler.post { updateOverlayShortcuts() } }
         clockBox.post { applyClockTransformNow() } // apply saved position/size once laid out
@@ -2098,7 +2271,7 @@ class SlideshowController(
         }
     }
 
-    private fun onUserVolumeScrub(vol: Int) {
+    private fun onUserVolumeScrub(vol: Int, throttleMs: Long = 55L) {
         val safe = vol.coerceIn(0, 100)
         currentVolumePercent = safe
         if (safe > 0) {
@@ -2109,11 +2282,12 @@ class SlideshowController(
         }
         val now = SystemClock.uptimeMillis()
         lastUserVolumeChangeMs = now
-        if (now - lastSentVolumeMs >= 55L) {
+        if (now - lastSentVolumeMs >= throttleMs) {
             lastSentVolumeMs = now
             MediaMonitor.setVolume(safe, context)
         }
         syncVolumeUi()
+        resetFullStageKnobAutoFadeIfVisible()
     }
 
     private fun commitUserVolume(vol: Int) {
@@ -2129,6 +2303,7 @@ class SlideshowController(
         lastSentVolumeMs = lastUserVolumeChangeMs
         MediaMonitor.setVolume(safe, context)
         syncVolumeUi()
+        resetFullStageKnobAutoFadeIfVisible()
     }
 
     private fun stepUserVolume(delta: Int) {
@@ -2154,6 +2329,7 @@ class SlideshowController(
         }
         syncVolumeUi()
         resetVolumeDrawerAutoCollapse()
+        resetFullStageKnobAutoFadeIfVisible()
     }
 
     private fun syncVolumeUi() {
@@ -2704,64 +2880,7 @@ class SlideshowController(
     }
 
     private fun initFullScreenFlowStage() {
-        fullStageRoot = object : FrameLayout(context) {
-            private var startAngle = 0f
-            private var accumDelta = 0f
-
-            private fun pointerAngleDeg(ev: MotionEvent): Float {
-                val dx = ev.getX(1) - ev.getX(0)
-                val dy = ev.getY(1) - ev.getY(0)
-                return (kotlin.math.atan2(dy.toDouble(), dx.toDouble()) * 180.0 / kotlin.math.PI).toFloat()
-            }
-
-            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                if (ev.pointerCount == 2) {
-                    val ang = pointerAngleDeg(ev)
-                    if (!knobTwistActive && ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                        startAngle = ang
-                        knobTwistLastAngleDeg = ang
-                        accumDelta = 0f
-                        knobTwistFloatVol = (if (isVolumeMuted) 0 else currentVolumePercent).toFloat()
-                    } else if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
-                        var delta = ang - knobTwistLastAngleDeg
-                        if (delta > 180f) delta -= 360f
-                        if (delta < -180f) delta += 360f
-                        knobTwistLastAngleDeg = ang
-                        accumDelta += Math.abs(delta)
-                        if (accumDelta > 10f) {
-                            knobTwistActive = true
-                            openFullStageKnobOverlay()
-                            return true
-                        }
-                    }
-                } else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    knobTwistActive = false
-                    accumDelta = 0f
-                }
-                return super.onInterceptTouchEvent(ev)
-            }
-
-            override fun onTouchEvent(ev: MotionEvent): Boolean {
-                if (knobTwistActive) {
-                    if (ev.pointerCount == 2 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
-                        val ang = pointerAngleDeg(ev)
-                        var delta = ang - knobTwistLastAngleDeg
-                        if (delta > 180f) delta -= 360f
-                        if (delta < -180f) delta += 360f
-                        knobTwistLastAngleDeg = ang
-                        knobTwistFloatVol = (knobTwistFloatVol + delta * 0.45f).coerceIn(0f, 100f)
-                        onUserVolumeScrub(knobTwistFloatVol.toInt())
-                        return true
-                    }
-                    if (ev.pointerCount < 2 || ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                        knobTwistActive = false
-                        commitUserVolume(knobTwistFloatVol.toInt())
-                        return true
-                    }
-                }
-                return super.onTouchEvent(ev)
-            }
-        }.apply {
+        fullStageRoot = FrameLayout(context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -4409,8 +4528,93 @@ class SlideshowController(
         fullStageKnobOverlay.addView(fullStageKnobPanel)
     }
 
+    private fun resolveActiveVolumeRoomLabel(): String {
+        val activeOrigin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
+        val isSonosKnobContext = stageLaunchedAsSonosHub ||
+            (activeOrigin == MediaMonitor.PlaybackOrigin.SONOS && SonosMonitor.hasDiscoveredSpeakers())
+        return when {
+            isSonosKnobContext -> lastMediaState?.groupLabel?.takeIf { it.isNotEmpty() }
+                ?: SonosMonitor.getActiveGroupLabel()
+            activeOrigin == MediaMonitor.PlaybackOrigin.SENDSPIN ->
+                lastMediaState?.deviceName?.takeIf { it.isNotEmpty() } ?: "Music Assistant"
+            else -> lastMediaState?.deviceName?.ifEmpty { "Portal Speaker" } ?: "Portal Speaker"
+        }
+    }
+
+    private fun showSonosTwistRing(pivotX: Float, pivotY: Float, spanPx: Float, angleDeg: Float) {
+        if (!::sonosTwistRingView.isInitialized) return
+        handler.removeCallbacks(twistRingAutoFadeRunnable)
+        sonosTwistRingView.animate().cancel()
+        sonosTwistRingView.alpha = 1f
+        sonosTwistRingView.visibility = View.VISIBLE
+        sonosTwistRingView.bringToFront()
+        updateSonosTwistRing(pivotX, pivotY, spanPx, angleDeg)
+    }
+
+    private fun updateSonosTwistRing(pivotX: Float, pivotY: Float, spanPx: Float, angleDeg: Float) {
+        if (!::sonosTwistRingView.isInitialized) return
+        handler.removeCallbacks(twistRingAutoFadeRunnable)
+        val vol = if (isVolumeMuted) 0 else currentVolumePercent.coerceIn(0, 100)
+        sonosTwistRingView.updateFromTwist(
+            pivotX = pivotX,
+            pivotY = pivotY,
+            spanPx = spanPx,
+            angleDeg = angleDeg,
+            volume = vol,
+            isMuted = isVolumeMuted,
+            roomName = resolveActiveVolumeRoomLabel()
+        )
+    }
+
+    private fun scheduleSonosTwistRingFadeOut() {
+        if (!::sonosTwistRingView.isInitialized || sonosTwistRingView.visibility != View.VISIBLE) return
+        handler.removeCallbacks(twistRingAutoFadeRunnable)
+        handler.postDelayed(twistRingAutoFadeRunnable, twistRingHoldMs)
+    }
+
+    private fun fadeOutSonosTwistRing() {
+        if (!::sonosTwistRingView.isInitialized || sonosTwistRingView.visibility != View.VISIBLE) return
+        sonosTwistRingView.animate().cancel()
+        sonosTwistRingView.animate()
+            .alpha(0f)
+            .setDuration(twistRingFadeMs)
+            .withEndAction {
+                sonosTwistRingView.visibility = View.GONE
+                sonosTwistRingView.alpha = 1f
+            }
+            .start()
+    }
+
+    private fun hideSonosTwistRingImmediate() {
+        handler.removeCallbacks(twistRingAutoFadeRunnable)
+        if (::sonosTwistRingView.isInitialized) {
+            sonosTwistRingView.animate().cancel()
+            sonosTwistRingView.visibility = View.GONE
+            sonosTwistRingView.alpha = 1f
+        }
+    }
+
+    private fun resetFullStageKnobAutoFadeIfVisible() {
+        if (!::fullStageKnobOverlay.isInitialized || fullStageKnobOverlay.visibility != View.VISIBLE) return
+        handler.removeCallbacks(fullStageKnobAutoFadeRunnable)
+        fullStageKnobOverlay.animate().cancel()
+        fullStageKnobOverlay.alpha = 1f
+        handler.postDelayed(fullStageKnobAutoFadeRunnable, knobOverlayIdleMs)
+    }
+
+    private fun fadeOutFullStageKnobOverlay() {
+        if (!::fullStageKnobOverlay.isInitialized || fullStageKnobOverlay.visibility != View.VISIBLE) return
+        fullStageKnobOverlay.animate().cancel()
+        fullStageKnobOverlay.animate()
+            .alpha(0f)
+            .setDuration(knobOverlayFadeMs)
+            .withEndAction { closeFullStageKnobOverlay() }
+            .start()
+    }
+
     private fun openFullStageKnobOverlay() {
         if (!::fullStageKnobOverlay.isInitialized) return
+        hideSonosTwistRingImmediate()
         closeFullStageSheets()
         if (::fullStageKnobPanel.isInitialized) {
             fullStageKnobPanel.background = getPillMatchedDialPanelBg()
@@ -4419,17 +4623,13 @@ class SlideshowController(
         val activeOrigin = MediaMonitor.classifySource(lastMediaState?.source ?: "", lastMediaState?.packageName ?: "")
         val isSonosKnobContext = stageLaunchedAsSonosHub ||
             (activeOrigin == MediaMonitor.PlaybackOrigin.SONOS && SonosMonitor.hasDiscoveredSpeakers())
-        val roomLabel = when {
-            isSonosKnobContext -> lastMediaState?.groupLabel?.takeIf { it.isNotEmpty() }
-                ?: SonosMonitor.getActiveGroupLabel()
-            activeOrigin == MediaMonitor.PlaybackOrigin.SENDSPIN ->
-                lastMediaState?.deviceName?.takeIf { it.isNotEmpty() } ?: "Music Assistant"
-            else -> lastMediaState?.deviceName?.ifEmpty { "Portal Speaker" } ?: "Portal Speaker"
-        }
-        fullStageKnobRoomTitle.text = roomLabel
+        fullStageKnobRoomTitle.text = resolveActiveVolumeRoomLabel()
         syncVolumeUi()
+        fullStageKnobOverlay.animate().cancel()
+        fullStageKnobOverlay.alpha = 1f
         fullStageKnobOverlay.visibility = View.VISIBLE
         fullStageKnobOverlay.bringToFront()
+        resetFullStageKnobAutoFadeIfVisible()
         if (isSonosKnobContext) {
             populateKnobRoomTrimmers()
         } else {
@@ -4443,13 +4643,18 @@ class SlideshowController(
     }
 
     private fun closeFullStageKnobOverlay() {
-        if (::fullStageKnobOverlay.isInitialized && fullStageKnobOverlay.visibility == View.VISIBLE) {
-            fullStageKnobOverlay.visibility = View.GONE
-            fullStageKnobNormalizeBtn = null
-            fullStageKnobRoomRows.clear()
-            if (::fullStageKnobRoomList.isInitialized) {
-                fullStageKnobRoomList.removeAllViews()
-                fullStageKnobRoomList.visibility = View.GONE
+        handler.removeCallbacks(fullStageKnobAutoFadeRunnable)
+        if (::fullStageKnobOverlay.isInitialized) {
+            fullStageKnobOverlay.animate().cancel()
+            fullStageKnobOverlay.alpha = 1f
+            if (fullStageKnobOverlay.visibility == View.VISIBLE) {
+                fullStageKnobOverlay.visibility = View.GONE
+                fullStageKnobNormalizeBtn = null
+                fullStageKnobRoomRows.clear()
+                if (::fullStageKnobRoomList.isInitialized) {
+                    fullStageKnobRoomList.removeAllViews()
+                    fullStageKnobRoomList.visibility = View.GONE
+                }
             }
         }
     }
@@ -4765,6 +4970,7 @@ class SlideshowController(
 
     private fun closeFullStageSheets() {
         closeFullStageKnobOverlay()
+        hideSonosTwistRingImmediate()
         if (::fullStageDrawerScrim.isInitialized) fullStageDrawerScrim.visibility = View.GONE
         if (::fullStageLeftSheet.isInitialized) {
             fullStageLeftSheet.visibility = View.GONE
@@ -6798,6 +7004,11 @@ class SlideshowController(
                             }
                             return true
                         }
+                        MotionEvent.ACTION_CANCEL -> {
+                            twoFingerDown = false
+                            twoFingerMoved = false
+                            return true
+                        }
                         MotionEvent.ACTION_UP -> {
                             if (twoFingerDown) {
                                 twoFingerDown = false
@@ -7517,7 +7728,9 @@ class SlideshowController(
                         pinching = false
                         twoFingerDown = false
                         twoFingerMoved = false
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        if (editingClock || editingDate) {
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
                         cancelLong()
                         if (!editingClock && !editingDate) {
                             // Long-press ON the clock → grab it for edit; ON date → edit date; elsewhere → settings.
@@ -7759,6 +7972,8 @@ class SlideshowController(
         handler.removeCallbacks(clockTick)
         handler.removeCallbacks(weatherTick)
         handler.removeCallbacks(volumeDrawerAutoCollapseRunnable)
+        hideSonosTwistRingImmediate()
+        closeFullStageKnobOverlay()
         shimmer.stopSweep()
         front.animate().cancel()
         kbAnim?.let {

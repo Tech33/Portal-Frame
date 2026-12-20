@@ -18,6 +18,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = android.app.Application::class, qualifiers = "w1280dp-h800dp-land-mdpi")
@@ -294,5 +296,41 @@ class MediaStageSplitRobolectricTest {
         // Dismissing stage also hides knob overlay cleanly
         controller.dismissMediaStage(immediate = true)
         assertEquals(View.GONE, knobOverlay.visibility)
+    }
+
+    @Test
+    fun knobOverlay_resetsAutoFadeOnInteraction_andAutoFadesAfterInactivity() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val root = FrameLayout(ctx)
+        val controller = SlideshowController(ctx, root, ImageLoader(ctx))
+
+        setField(controller, "currentVolumePercent", 30)
+        setField(controller, "isVolumeMuted", false)
+        controller.openNowPlayingStage(SlideshowController.MediaStageMode.HALF_SPLIT, animate = false)
+        setField(controller, "stageLaunchedAsSonosHub", true)
+        setField(controller, "lastMediaState", MediaMonitor.State(title = "Test", artist = "Artist", album = "Album", isPlaying = true, source = "Sonos", packageName = "com.sonos.acr2"))
+
+        val halfVol = getField(controller, "halfStageVolumePctText") as TextView
+        val knobOverlay = getField(controller, "fullStageKnobOverlay") as FrameLayout
+        val dialView = getField(controller, "fullStageKnobDialView") as RotaryVolumeDialView
+        val twistRing = getField(controller, "sonosTwistRingView") as SonosTwistRingView
+
+        halfVol.performClick()
+        assertEquals(View.VISIBLE, knobOverlay.visibility)
+        assertEquals(View.GONE, twistRing.visibility)
+
+        // Advance 3s (still before 3.5s idle timeout), then scrub dial to reset timer
+        ShadowLooper.idleMainLooper(3_000L, TimeUnit.MILLISECONDS)
+        assertEquals("Should still be visible after 3s (mode=${controller.getMediaStageMode()})", View.VISIBLE, knobOverlay.visibility)
+        dialView.onVolumeScrub?.invoke(42)
+
+        // Another 3s after reset: must STILL be visible
+        ShadowLooper.idleMainLooper(3_000L, TimeUnit.MILLISECONDS)
+        assertEquals("Interaction must reset auto-fade timer", View.VISIBLE, knobOverlay.visibility)
+
+        // Advance past remaining 500ms + 250ms fade
+        ShadowLooper.idleMainLooper(900L, TimeUnit.MILLISECONDS)
+        assertEquals("Knob overlay must auto-fade to GONE after inactivity", View.GONE, knobOverlay.visibility)
+        assertEquals(1f, knobOverlay.alpha, 0.01f)
     }
 }
