@@ -108,4 +108,89 @@ class AlbumServerRoutesTest {
         assertTrue("Expected no-store in Cache-Control, got: $cacheControl", cacheControl.contains("no-store"))
         conn.disconnect()
     }
+
+    @Test
+    fun `getRoot_returnsRemoteOverviewHtml`() {
+        val (code, conn) = request("GET", "/")
+        assertEquals(200, code)
+        val body = conn.inputStream.bufferedReader().readText()
+        assertTrue(body.contains("Portal-Frame") && body.contains("Remote Overview"))
+        conn.disconnect()
+    }
+
+    @Test
+    fun `getStatus_returnsDeviceSlideshowAndMediaJson`() {
+        val (code, conn) = request("GET", "/api/status")
+        assertEquals(200, code)
+        val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+        assertEquals("ok", json.getString("status"))
+        assertTrue(json.has("device"))
+        assertTrue(json.has("slideshow"))
+        assertTrue(json.has("media"))
+        val device = json.getJSONObject("device")
+        assertTrue(device.has("batteryPct") && device.has("screenOn") && device.has("brightness") && device.has("volume"))
+        val slideshow = json.getJSONObject("slideshow")
+        assertTrue(slideshow.has("index") && slideshow.has("total") && slideshow.has("bucket") && slideshow.has("paused"))
+        val media = json.getJSONObject("media")
+        assertTrue(media.has("state") && media.has("source") && media.has("title"))
+        conn.disconnect()
+    }
+
+    @Test
+    fun `postCommand_routesSlideshowDeviceAndMediaActions_andRejectsUnknown`() {
+        val app = RuntimeEnvironment.getApplication()
+        val (codeNext, connNext) = request("POST", "/api/command/next")
+        assertEquals(200, codeNext)
+        connNext.disconnect()
+        val broadcasts = Shadows.shadowOf(app).broadcastIntents
+        assertTrue(broadcasts.any { it.action == ConfigReceiver.ACTION_NEXT_PHOTO })
+
+        val (codePause, connPause) = request("POST", "/api/command/pause_toggle")
+        assertEquals(200, codePause)
+        connPause.disconnect()
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_PAUSE_TOGGLE })
+
+        val (codeBright, connBright) = request("POST", "/api/command/brightness", """{"value":75}""")
+        assertEquals(200, codeBright)
+        connBright.disconnect()
+        assertTrue(
+            Shadows.shadowOf(app).broadcastIntents.any {
+                it.action == ConfigReceiver.ACTION_SET_BRIGHTNESS && it.getIntExtra("value", -1) == 75
+            }
+        )
+
+        val (codeVol, connVol) = request("POST", "/api/command/volume", """{"value":40}""")
+        assertEquals(200, codeVol)
+        connVol.disconnect()
+
+        val (codeBad, connBad) = request("POST", "/api/command/does_not_exist")
+        assertEquals(400, codeBad)
+        connBad.disconnect()
+    }
+
+    @Test
+    fun `portalLogBuffer_capsAt150Lines_andGetLogsReturnsJson`() {
+        PortalLogBuffer.clear()
+        for (i in 1..200) {
+            PortalLogBuffer.append("Line $i")
+        }
+        val lines = PortalLogBuffer.recentLines()
+        assertEquals(150, lines.size)
+        assertTrue(lines.first().endsWith("Line 51"))
+        assertTrue(lines.last().endsWith("Line 200"))
+
+        val (code, conn) = request("GET", "/api/logs")
+        assertEquals(200, code)
+        val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+        assertEquals(150, json.getInt("count"))
+        assertEquals(150, json.getJSONArray("logs").length())
+        conn.disconnect()
+    }
+
+    @Test
+    fun `getScreenshot_withoutActiveWindow_returns503`() {
+        val (code, conn) = request("GET", "/api/screenshot")
+        assertEquals(503, code)
+        conn.disconnect()
+    }
 }

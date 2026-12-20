@@ -110,10 +110,17 @@ internal object GooglePhotosSource : PhotoProvider {
         return Album(title, sortedSlides)
     }
 
-    private const val MAX_BATCHEXECUTE_PAGES = 20
+    private const val MAX_BATCHEXECUTE_PAGES = 100
+    private const val RPC_ID = "snAcKc"
+    private const val RPC_URL = "https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=$RPC_ID"
+    private val CANONICAL: Pattern = Pattern.compile(
+        "<link\\s+rel=\"canonical\"\\s+href=\"([^\"]+)\"",
+    )
     private val SHARE_ID_AND_KEY: Pattern = Pattern.compile(
         "https://photos\\.google\\.com/share/([A-Za-z0-9_\\-]+)(?:\\?key=([A-Za-z0-9_\\-]+))?",
     )
+    private val SHARE_PATH: Pattern = Pattern.compile("/share/([A-Za-z0-9_\\-]+)")
+    private val KEY_PARAM: Pattern = Pattern.compile("[?&]key=([A-Za-z0-9_\\-]+)")
     private val CONTINUATION_TOKEN: Pattern = Pattern.compile(
         ",\"([A-Za-z0-9_\\-+=]{24,})\"(?:,null|,\\[|\\])",
     )
@@ -124,20 +131,32 @@ internal object GooglePhotosSource : PhotoProvider {
         title: String,
         allById: LinkedHashMap<String, Slide>,
     ) {
-        val m = SHARE_ID_AND_KEY.matcher(resolvedShareUrl)
-        if (!m.find()) return
-        val albumId = m.group(1) ?: return
-        val authKey = m.group(2) ?: ""
+        val canonicalMatcher = CANONICAL.matcher(initialHtml)
+        val shareUrl = if (canonicalMatcher.find()) {
+            canonicalMatcher.group(1)!!.replace("&amp;", "&")
+        } else {
+            resolvedShareUrl
+        }
+        val pathM = SHARE_PATH.matcher(shareUrl)
+        val albumId = if (pathM.find()) pathM.group(1) else null
+        val keyM = KEY_PARAM.matcher(shareUrl)
+        var authKey = if (keyM.find()) keyM.group(1) else null
+        if (authKey == null) {
+            val fallbackKeyM = KEY_PARAM.matcher(resolvedShareUrl)
+            if (fallbackKeyM.find()) authKey = fallbackKeyM.group(1)
+        }
+        if (albumId.isNullOrBlank() || authKey.isNullOrBlank()) return
 
-        var token = extractContinuationToken(initialHtml) ?: return
+        var token: String? = null
         val seenTokens = HashSet<String>()
         var page = 0
-        while (page < MAX_BATCHEXECUTE_PAGES && seenTokens.add(token)) {
+        while (page < MAX_BATCHEXECUTE_PAGES) {
+            if (token != null && !seenTokens.add(token)) break
             page++
             try {
                 val rawResp = postBatchexecute(albumId, authKey, token)
-                val unescaped = unescapeBatchexecutePayload(rawResp)
-                val pageSlides = parse(unescaped, title)
+                val (payload, nextToken) = extractSnAcKcPayloadAndNextToken(rawResp)
+                val pageSlides = parse(payload, title)
                 var added = 0
                 for (s in pageSlides) {
                     if (!allById.containsKey(s.id)) {
@@ -145,14 +164,37 @@ internal object GooglePhotosSource : PhotoProvider {
                         added++
                     }
                 }
-                Log.i(TAG, "batchexecute page $page: +$added photos (total=${allById.size})")
-                if (added == 0) break
-                token = extractContinuationToken(unescaped) ?: break
+                Log.i(TAG, "batchexecute snAcKc page $page: +$added photos (total=${allById.size}, hasNext=${nextToken != null})")
+                if ((token != null && added == 0) || nextToken.isNullOrEmpty()) break
+                token = nextToken
             } catch (e: Exception) {
                 Log.w(TAG, "batchexecute pagination stopped at page $page: ${e.message}")
                 break
             }
         }
+    }
+
+    internal fun extractSnAcKcPayloadAndNextToken(body: String): Pair<String, String?> {
+        val start = body.indexOf('[')
+        if (start < 0) throw IOException("Unexpected album paging response")
+        val outer = org.json.JSONArray(body.substring(start).trim())
+        var payload: String? = null
+        for (i in 0 until outer.length()) {
+            val entry = outer.optJSONArray(i) ?: continue
+            if (entry.length() > 2 && entry.optString(0) == "wrb.fr" && entry.optString(1) == RPC_ID) {
+                val p = entry.optString(2, "")
+                if (p.isNotEmpty()) {
+                    payload = p
+                    break
+                }
+            }
+        }
+        if (payload == null) throw IOException("Album paging returned no photos")
+        val inner = org.json.JSONArray(payload)
+        val nextTok = if (inner.length() > 2 && inner.opt(2) is String) {
+            inner.optString(2).takeIf { it.isNotEmpty() }
+        } else null
+        return payload to nextTok
     }
 
     internal fun extractContinuationToken(payload: String): String? {
@@ -199,17 +241,17 @@ internal object GooglePhotosSource : PhotoProvider {
     }
 
     @Throws(IOException::class)
-    private fun postBatchexecute(albumId: String, authKey: String, pageToken: String): String {
+    private fun postBatchexecute(albumId: String, authKey: String, pageToken: String?): String {
         val innerArg = org.json.JSONArray().apply {
             put(albumId)
-            put(pageToken)
+            put(pageToken ?: org.json.JSONObject.NULL)
             put(org.json.JSONObject.NULL)
             put(authKey)
         }.toString()
         val fReq = org.json.JSONArray().put(
             org.json.JSONArray().put(
                 org.json.JSONArray().apply {
-                    put("snThQd")
+                    put(RPC_ID)
                     put(innerArg)
                     put(org.json.JSONObject.NULL)
                     put("generic")
@@ -217,9 +259,7 @@ internal object GooglePhotosSource : PhotoProvider {
             )
         ).toString()
         val body = "f.req=" + java.net.URLEncoder.encode(fReq, "UTF-8")
-        val url = "https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=snThQd&source-path=" +
-            java.net.URLEncoder.encode("/share/$albumId", "UTF-8")
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+        val c = (URL(RPC_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 10_000

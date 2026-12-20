@@ -2,9 +2,19 @@ package com.portalhacks.frame
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
+import android.view.PixelCopy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -46,7 +56,8 @@ class AlbumServer(
     private var serverSocket: ServerSocket? = null
     private var clientPool: ExecutorService? = null
     @Volatile
-    private var isRunning = false
+    var isRunning = false
+        private set
     private val cacheDir = File(context.cacheDir, "photos")
 
     fun actualPort(): Int = serverSocket?.localPort ?: port
@@ -163,10 +174,56 @@ class AlbumServer(
                     socket.getOutputStream().flush()
                 }
 
+                // LAN Remote Overview Dashboard
+                method == "GET" && rawPath == "/" -> {
+                    val html = loadRemoteOverviewHtml(context)
+                    sendNoStoreResponse(socket, 200, "OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                }
+
                 // HTML5 Apple-styled slideshow endpoint
-                method == "GET" && (rawPath == "/" || rawPath == "/slideshow" || rawPath == "/frame") -> {
+                method == "GET" && (rawPath == "/slideshow" || rawPath == "/frame") -> {
                     val html = getSlideshowHtml(prefs)
                     sendResponse(socket, 200, "OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                }
+
+                // Live window screenshot via PixelCopy (API 26+)
+                method == "GET" && rawPath == "/api/screenshot" -> {
+                    val download = parseQueryParam(queryString, "download") == "1"
+                    val jpeg = captureActiveWindowJpeg(context)
+                    if (jpeg == null) {
+                        val err = """{"error":"Screen is off or no active window available"}""".toByteArray(Charsets.UTF_8)
+                        sendNoStoreResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8", err)
+                    } else {
+                        val filename = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                            .format(java.util.Date())
+                        val extraHeaders = if (download) {
+                            "Content-Disposition: attachment; filename=\"portal-frame-$filename.jpg\"\r\n"
+                        } else ""
+                        sendNoStoreResponse(socket, 200, "OK", "image/jpeg", jpeg, extraHeaders)
+                    }
+                }
+
+                // In-memory live PortalFrame logs (last 150 lines)
+                method == "GET" && rawPath == "/api/logs" -> {
+                    val lines = PortalLogBuffer.recentLines(PortalLogBuffer.MAX_LINES)
+                    val arr = JSONArray()
+                    for (line in lines) arr.put(line)
+                    val json = JSONObject().put("logs", arr).put("count", lines.size)
+                    sendNoStoreResponse(socket, 200, "OK", "application/json; charset=utf-8", json.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                // Unified Remote Overview command endpoint
+                method == "POST" && rawPath.startsWith("/api/command/") -> {
+                    val action = parseCommandAction(rawPath)
+                    val bodyStr = readBodyString(input, contentLength)
+                    val (ok, detail) = dispatchCommand(context, prefs, action, bodyStr)
+                    if (ok) {
+                        val resp = JSONObject().put("status", "ok").put("action", action ?: "").put("detail", detail)
+                        sendNoStoreResponse(socket, 200, "OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
+                    } else {
+                        val err = JSONObject().put("error", detail)
+                        sendNoStoreResponse(socket, 400, "Bad Request", "application/json; charset=utf-8", err.toString().toByteArray(Charsets.UTF_8))
+                    }
                 }
 
                 // 1-Tap redirect to Web Remote Dashboard (remote.html) with auto-credentials
@@ -273,16 +330,8 @@ class AlbumServer(
 
                 // Server status & diagnostics
                 method == "GET" && rawPath == "/api/status" -> {
-                    val enabledAlbums = Albums.enabled(prefs)
-                    val status = JSONObject()
-                        .put("status", "ok")
-                        .put("version", UpdateChecker.currentVersionName(context))
-                        .put("port", port)
-                        .put("haBridgeMode", prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE))
-                        .put("mqttEnabled", prefs.getBoolean(ConfigReceiver.KEY_MQTT_ENABLED, ConfigReceiver.DEFAULT_MQTT_ENABLED))
-                        .put("albumsCount", enabledAlbums.size)
-                        .put("slideshowUrl", "http://127.0.0.1:$port/slideshow")
-                    sendResponse(socket, 200, "OK", "application/json; charset=utf-8", status.toString().toByteArray(Charsets.UTF_8))
+                    val status = buildStatusJson(context, prefs, port)
+                    sendNoStoreResponse(socket, 200, "OK", "application/json; charset=utf-8", status.toString().toByteArray(Charsets.UTF_8))
                 }
 
                 // Fleet Status: auto-detected city, hardware ID, nickname, presence, media
@@ -2550,8 +2599,281 @@ class AlbumServer(
                 .put("lastCrash", lastCrash ?: org.json.JSONObject.NULL)
                 .put("logcat", logcat)
         }
+        private fun sendNoStoreResponse(
+            socket: Socket,
+            code: Int,
+            statusText: String,
+            contentType: String,
+            body: ByteArray,
+            extraHeaders: String = "",
+        ) {
+            val out = socket.getOutputStream()
+            val headers = "HTTP/1.1 $code $statusText\r\n" +
+                "Content-Type: $contentType\r\n" +
+                "Content-Length: ${body.size}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                extraHeaders +
+                "Connection: close\r\n\r\n"
+            out.write(headers.toByteArray(Charsets.UTF_8))
+            out.write(body)
+            out.flush()
+        }
+
+        private fun loadRemoteOverviewHtml(context: Context): String {
+            return try {
+                context.assets.open("web/remote_overview.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (_: Exception) {
+                "<!DOCTYPE html><html><body style=\"background:#0b0e14;color:#eef2f7;font-family:sans-serif;padding:24px\">" +
+                    "<h2>Portal-Frame Remote Overview</h2><p>Dashboard asset missing; API endpoints remain active.</p>" +
+                    "</body></html>"
+            }
+        }
+
+        private fun captureActiveWindowJpeg(context: Context): ByteArray? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && !pm.isInteractive) return null
+            val activity = PortalFrameApplication.currentActivity() ?: return null
+            val window = activity.window ?: return null
+            val decor = window.decorView
+            val w = decor.width
+            val h = decor.height
+            if (w <= 0 || h <= 0) return null
+
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var copyResult = PixelCopy.ERROR_UNKNOWN
+            val ht = HandlerThread("PixelCopyThread").apply { start() }
+            try {
+                PixelCopy.request(window, bmp, { result ->
+                    copyResult = result
+                    latch.countDown()
+                }, Handler(ht.looper))
+                latch.await(2500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+                bmp.recycle()
+                return null
+            } finally {
+                ht.quitSafely()
+            }
+            if (copyResult != PixelCopy.SUCCESS) {
+                bmp.recycle()
+                return null
+            }
+            return try {
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                out.toByteArray()
+            } finally {
+                bmp.recycle()
+            }
+        }
+
         const val DEFAULT_PORT = 8080
         private const val TAG = "PortalFrameServer"
+
+        @JvmStatic
+        fun parseCommandAction(rawPath: String): String? {
+            if (!rawPath.startsWith("/api/command/")) return null
+            val action = rawPath.removePrefix("/api/command/").trim('/').lowercase(java.util.Locale.US)
+            return action.ifEmpty { null }
+        }
+
+        @JvmStatic
+        fun dispatchCommand(
+            context: Context,
+            prefs: SharedPreferences,
+            action: String?,
+            bodyStr: String = "",
+        ): Pair<Boolean, String> {
+            val act = action?.trim()?.lowercase(java.util.Locale.US) ?: return false to "missing command"
+            when (act) {
+                "next" -> {
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_NEXT_PHOTO).setPackage(context.packageName))
+                    return true to "next"
+                }
+                "prev", "previous" -> {
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_PREV_PHOTO).setPackage(context.packageName))
+                    return true to "prev"
+                }
+                "pause_toggle" -> {
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_PAUSE_TOGGLE).setPackage(context.packageName))
+                    return true to "pause_toggle"
+                }
+                "snooze_current" -> {
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_SNOOZE_CURRENT).setPackage(context.packageName))
+                    return true to "snooze_current"
+                }
+                "refresh_album" -> {
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_REFRESH_ALBUMS).setPackage(context.packageName))
+                    return true to "refresh_album"
+                }
+                "media_play_pause" -> {
+                    MediaMonitor.playPause(context)
+                    return true to "media_play_pause"
+                }
+                "media_next" -> {
+                    MediaMonitor.next(context)
+                    return true to "media_next"
+                }
+                "media_prev" -> {
+                    MediaMonitor.prev(context)
+                    return true to "media_prev"
+                }
+                "brightness" -> {
+                    val v = parseIntValue(bodyStr) ?: return false to "value 0..100 required"
+                    val pct = v.coerceIn(0, 100)
+                    try {
+                        if (Settings.System.canWrite(context)) {
+                            Settings.System.putInt(
+                                context.contentResolver,
+                                Settings.System.SCREEN_BRIGHTNESS,
+                                ((pct / 100f) * 255f).toInt().coerceIn(1, 255),
+                            )
+                        }
+                    } catch (_: Exception) {}
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_BRIGHTNESS)
+                            .setPackage(context.packageName)
+                            .putExtra("value", pct),
+                    )
+                    return true to "brightness=$pct"
+                }
+                "volume" -> {
+                    val v = parseIntValue(bodyStr) ?: return false to "value 0..100 required"
+                    val pct = v.coerceIn(0, 100)
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null) {
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val target = Math.round((pct / 100f) * max).coerceIn(0, max)
+                        try {
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                        } catch (_: Exception) {}
+                    }
+                    MediaMonitor.setVolume(pct)
+                    return true to "volume=$pct"
+                }
+                else -> return false to "unknown command: $act"
+            }
+        }
+
+        private fun parseIntValue(bodyStr: String): Int? {
+            if (bodyStr.isBlank()) return null
+            return try {
+                val obj = JSONObject(bodyStr)
+                if (obj.has("value")) obj.getInt("value") else null
+            } catch (_: Exception) {
+                Regex("""(?:^|&)value=(-?\d+)""").find(bodyStr.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+        }
+
+        @JvmStatic
+        fun buildStatusJson(context: Context, prefs: SharedPreferences, port: Int = DEFAULT_PORT): JSONObject {
+            val enabledAlbums = Albums.enabled(prefs)
+            val version = UpdateChecker.currentVersionName(context)
+            val uptimeMs = if (PortalFrameApplication.processStartElapsedMs > 0L) {
+                SystemClock.elapsedRealtime() - PortalFrameApplication.processStartElapsedMs
+            } else 0L
+
+            val batIntent = try {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: Exception) { null }
+            val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+            val batStatus = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = batStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+                batStatus == BatteryManager.BATTERY_STATUS_FULL
+
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val screenOn = pm?.isInteractive ?: true
+            val rawBright = try {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 200)
+            } catch (_: Exception) { 200 }
+            val brightnessPct = ((rawBright.coerceIn(0, 255) / 255f) * 100f).toInt()
+            val volumePct = MediaMonitor.getStreamVolumePercent(context)
+            val wifiIp = getLocalIpAddress() ?: ""
+
+            val snap = SlideshowController.liveSnapshot
+            var firstAlbumTitle = ""
+            var totalCached = 0
+            var latestUpdatedMs = 0L
+            for (url in enabledAlbums) {
+                if (firstAlbumTitle.isEmpty()) {
+                    firstAlbumTitle = AlbumCache.title(prefs, url) ?: ""
+                }
+                val list = AlbumCache.read(prefs, url)
+                if (list != null) totalCached += list.size
+                val upd = AlbumCache.lastUpdatedMs(url)
+                if (upd > latestUpdatedMs) latestUpdatedMs = upd
+            }
+
+            val mediaState = MediaMonitor.currentState
+            val mediaActiveState = when {
+                mediaState.isPlaying -> "playing"
+                mediaState.title.isNotEmpty() || mediaState.source.isNotEmpty() -> "paused"
+                else -> "idle"
+            }
+
+            val deviceObj = JSONObject()
+                .put("batteryPct", batteryPct)
+                .put("charging", charging)
+                .put("wifiIp", wifiIp)
+                .put("screenOn", screenOn)
+                .put("brightness", brightnessPct)
+                .put("volume", if (mediaState.volume >= 0) mediaState.volume else volumePct)
+                .put("version", version)
+                .put("uptimeMs", uptimeMs)
+
+            val slideshowObj = JSONObject()
+                .put("index", snap.index)
+                .put("total", snap.total)
+                .put("date", snap.date)
+                .put("bucket", snap.bucket)
+                .put("albumTitle", firstAlbumTitle)
+                .put("cachedCount", totalCached)
+                .put("lastUpdatedMs", latestUpdatedMs)
+                .put("paused", snap.paused)
+
+            val mediaObj = JSONObject()
+                .put("state", mediaActiveState)
+                .put("source", mediaState.source)
+                .put("title", mediaState.title)
+                .put("artist", mediaState.artist)
+                .put("album", mediaState.album)
+                .put("speaker", mediaState.deviceName)
+
+            return JSONObject()
+                .put("status", "ok")
+                .put("version", version)
+                .put("port", port)
+                .put("haBridgeMode", prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE))
+                .put("mqttEnabled", prefs.getBoolean(ConfigReceiver.KEY_MQTT_ENABLED, ConfigReceiver.DEFAULT_MQTT_ENABLED))
+                .put("albumsCount", enabledAlbums.size)
+                .put("slideshowUrl", "http://127.0.0.1:$port/slideshow")
+                .put("device", deviceObj)
+                .put("slideshow", slideshowObj)
+                .put("media", mediaObj)
+        }
+
+        private fun getLocalIpAddress(): String? {
+            try {
+                val ifaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return null
+                while (ifaces.hasMoreElements()) {
+                    val iface = ifaces.nextElement()
+                    if (iface.isLoopback || !iface.isUp) continue
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            return null
+        }
 
         @Volatile
         private var instance: AlbumServer? = null

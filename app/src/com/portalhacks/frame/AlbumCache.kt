@@ -57,6 +57,18 @@ internal object AlbumCache {
         return File(dir, Integer.toHexString(url.hashCode()) + ".json")
     }
 
+    @JvmStatic
+    fun lastUpdatedMs(url: String): Long =
+        getFile(url).takeIf { it.exists() }?.lastModified() ?: 0L
+
+    @JvmStatic
+    fun formatCachedStatus(count: Int, updatedMs: Long): String {
+        val unit = if (count == 1) "photo" else "photos"
+        if (updatedMs <= 0L) return "$count $unit cached"
+        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+        return "$count $unit cached · Updated ${fmt.format(java.util.Date(updatedMs))}"
+    }
+
     /** Persist [photos] (and [title]) as the cache for [url], sorted descending by capture time. */
     @JvmStatic
     fun write(prefs: SharedPreferences, url: String, photos: List<Slide>, title: String?) {

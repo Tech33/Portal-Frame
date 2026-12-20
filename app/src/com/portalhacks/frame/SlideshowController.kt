@@ -188,18 +188,12 @@ class SlideshowController(
     private lateinit var fullStageDrawerScrim: View
     private lateinit var fullStageLeftSheet: LinearLayout
     private lateinit var fullStageSpeakerList: LinearLayout
-    private lateinit var fullStageRightSheet: LinearLayout
-    private lateinit var fullStageRightTitle: TextView
-    private lateinit var fullStageRightTabRecent: TextView
-    private lateinit var fullStageRightTabQueue: TextView
-    private lateinit var fullStageRightTabFav: TextView
-    private lateinit var fullStageRightList: LinearLayout
-    private lateinit var fullStageEdgeHandle: ImageView
     private var fullStageBackdropSourceArt: Bitmap? = null
     private var currentFullStageBlurredBitmap: Bitmap? = null
-    private var fullStageRightTab: String = "recent"
     private var fullStageDisplayedElapsedSec: Int = 0
     private var fullStageCurrentDurationSec: Int = 0
+    private var fullStageDisplayedPositionMs: Long = 0L
+    private var fullStageCurrentDurationMs: Long = 0L
     private var fullStageCanSeek: Boolean = true
     private var isDraggingSeekBar: Boolean = false
     private var lastUserSeekMs: Long = 0L
@@ -221,6 +215,9 @@ class SlideshowController(
     private var pendingHideNowPlayingCard: Boolean = false
     var onLaunchMusicAssistant: (() -> Unit)? = null
     var onLaunchSonos: (() -> Unit)? = null
+    var onOpenSpeakerPicker: (() -> Unit)? = null
+    var onOpenMusicLibrary: (() -> Unit)? = null
+    var onDismissOverlaysRequested: (() -> Unit)? = null
     private var currentVolumePercent: Int = 50
     private var lastNonZeroVolume: Int = 50
     private var isVolumeMuted: Boolean = false
@@ -251,12 +248,22 @@ class SlideshowController(
     private val nowPlayingHideRunnable = Runnable { hideNowPlaying() }
     private val stageProgressTick: Runnable = object : Runnable {
         override fun run() {
-            if (!mediaStageOpen || !mediaStageFullScreen || lastMediaState?.isPlaying != true) return
-            if (!isDraggingSeekBar && fullStageCurrentDurationSec > 0 && fullStageDisplayedElapsedSec < fullStageCurrentDurationSec) {
-                fullStageDisplayedElapsedSec++
+            val state = lastMediaState ?: return
+            if (!mediaStageOpen || !mediaStageFullScreen) return
+            if (!MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) return
+            if (!isDraggingSeekBar) {
+                fullStageDisplayedPositionMs = MediaMonitor.computeInterpolatedPositionMs(
+                    isPlaying = state.isPlaying,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    stateUpdatedAtMs = state.stateUpdatedAtMs,
+                )
+                fullStageDisplayedElapsedSec = (fullStageDisplayedPositionMs / 1000L).toInt()
                 syncStageScrubberUi()
             }
-            handler.postDelayed(this, 1000L)
+            if (MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) {
+                handler.postDelayed(this, 1000L)
+            }
         }
     }
     private val autoResumeRunnable: Runnable = object : Runnable {
@@ -475,6 +482,7 @@ class SlideshowController(
     private var recentFirst: Boolean = ConfigReceiver.DEFAULT_RECENT_FIRST // sort newest photos first
     private var forceDescending: Boolean = false // override shuffle to enforce strict reverse-chronological playback
     private var forceAddedOrder: Boolean = false // override shuffle to play newest-added slides first
+    private var forceFreshMix: Boolean = false // preserve Fresh Mix interleaved deck order
     private var pairs: Boolean = ConfigReceiver.DEFAULT_PAIRS // pair two photos to fill the screen (side-by-side or stacked)
     private var kenBurns: Boolean = ConfigReceiver.DEFAULT_KEN_BURNS // cinematic slow pan + zoom while held
     private var showClock: Boolean = ConfigReceiver.DEFAULT_CLOCK // clock + weather overlay
@@ -1024,13 +1032,7 @@ class SlideshowController(
         } else {
             switchMediaStageMode(fullScreen = true)
         }
-        val initialTab = when {
-            SonosMonitor.getCachedFavorites().isNotEmpty() -> "favorites"
-            SonosMonitor.getCachedQueue().isNotEmpty() -> "queue"
-            MediaMonitor.getRecentTracks().isNotEmpty() -> "recent"
-            else -> "favorites"
-        }
-        openRightSheet(initialTab)
+        updateMediaStageFromState(lastMediaState ?: MediaMonitor.currentState)
     }
 
     private fun initMusicShortcutsContainer() {
@@ -1514,6 +1516,11 @@ class SlideshowController(
 
     private fun launchExternalPlayerForSource() {
         if (stageLaunchedAsSonosHub) {
+            if (onOpenMusicLibrary != null && SonosMonitor.hasDiscoveredSpeakers()) {
+                scheduleFullStageIdleDismissIfPaused(forceReset = true)
+                onOpenMusicLibrary?.invoke()
+                return
+            }
             dismissMediaStage(immediate = true)
             if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) {
                 MediaMonitor.launchApp(context)
@@ -1523,6 +1530,11 @@ class SlideshowController(
             return
         }
         val target = currentExternalPlayerTarget(lastMediaState)
+        if (target?.id == "sonos" && onOpenMusicLibrary != null && SonosMonitor.hasDiscoveredSpeakers()) {
+            scheduleFullStageIdleDismissIfPaused(forceReset = true)
+            onOpenMusicLibrary?.invoke()
+            return
+        }
         dismissMediaStage(immediate = true)
         when (target?.id) {
             "ma" -> launchMusicAssistantUi()
@@ -1535,6 +1547,80 @@ class SlideshowController(
                 MediaMonitor.launchApp(context)
             }
             else -> MediaMonitor.launchApp(context)
+        }
+    }
+
+    fun openFullScreenNowPlaying(isSendspin: Boolean, roomName: String, volume: Int?) {
+        if (!::fullStageRoot.isInitialized) return
+        if (!isSendspin && lastMediaState?.isPlaying != true) {
+            stageLaunchedAsSonosHub = true
+        }
+        refreshNowPlayingStageForSelectedSpeaker(
+            isSendspin = isSendspin,
+            roomName = roomName,
+            volume = volume,
+        )
+        if (!mediaStageOpen) {
+            openNowPlayingStage(fullScreen = true)
+        } else if (!mediaStageFullScreen) {
+            switchMediaStageMode(true)
+        }
+    }
+
+    private fun resolveSonosRoomPillLabel(fallbackRoomName: String = ""): String {
+        val groupLabel = SonosMonitor.getActiveGroupLabel().takeIf { it.isNotBlank() && !it.equals("Sonos", ignoreCase = true) }
+        if (groupLabel != null) return groupLabel
+        val fallback = fallbackRoomName.trim().takeIf { it.isNotBlank() && !it.equals("Sonos", ignoreCase = true) }
+        if (fallback != null) return fallback
+        val firstSpk = SonosMonitor.getSpeakersSnapshot().firstOrNull { !it.invisible }
+        return firstSpk?.roomName?.takeIf { it.isNotBlank() } ?: "Sonos"
+    }
+
+    private fun formatSonosHeaderPill(roomLabel: String, subQuality: String = "Sonos"): String {
+        val cleanRoom = roomLabel.trim().ifEmpty { "Sonos" }
+        val cleanSub = subQuality.trim()
+        return if (cleanSub.isNotEmpty() && !cleanRoom.equals(cleanSub, ignoreCase = true) && !cleanRoom.contains(cleanSub, ignoreCase = true)) {
+            "$cleanRoom · $cleanSub ▾"
+        } else {
+            "$cleanRoom ▾"
+        }
+    }
+
+    fun refreshNowPlayingStageForSelectedSpeaker(isSendspin: Boolean, roomName: String, volume: Int?) {
+        if (!::fullStageRoot.isInitialized) return
+        if (isSendspin) {
+            fullStageSourceText.text = "Sendspin · Music Assistant ▾"
+        } else {
+            val label = resolveSonosRoomPillLabel(roomName)
+            fullStageSourceText.text = formatSonosHeaderPill(label, "Sonos")
+        }
+        if (volume != null && volume >= 0) {
+            currentVolumePercent = volume.coerceIn(0, 100)
+            syncVolumeUi()
+        }
+        scheduleFullStageIdleDismissIfPaused(forceReset = true)
+        updateMediaStageFromState(MediaMonitor.currentState)
+    }
+
+    fun isSonosActiveContext(): Boolean {
+        if (stageLaunchedAsSonosHub) return true
+        val state = lastMediaState ?: MediaMonitor.currentState
+        return MediaMonitor.classifySource(state.source, state.packageName) == MediaMonitor.PlaybackOrigin.SONOS
+    }
+
+    fun notifyOverlayInteraction() {
+        scheduleFullStageIdleDismissIfPaused(forceReset = true)
+    }
+
+    fun syncNowPlayingGroupLabelAndVolume(roomName: String, volume: Int?) {
+        if (!::fullStageRoot.isInitialized) return
+        val label = resolveSonosRoomPillLabel(roomName)
+        if (label.isNotBlank()) {
+            fullStageSourceText.text = formatSonosHeaderPill(label, "Sonos")
+        }
+        if (volume != null && volume >= 0) {
+            currentVolumePercent = volume.coerceIn(0, 100)
+            syncVolumeUi()
         }
     }
 
@@ -2617,8 +2703,14 @@ class SlideshowController(
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (SonosMonitor.hasDiscoveredSpeakers()) {
-                    openLeftSpeakersSheet()
+                if (SonosMonitor.hasDiscoveredSpeakers() || SendspinManager.isConnected) {
+                    val cb = onOpenSpeakerPicker
+                    if (cb != null) {
+                        scheduleFullStageIdleDismissIfPaused(forceReset = true)
+                        cb.invoke()
+                    } else if (SonosMonitor.hasDiscoveredSpeakers()) {
+                        openLeftSpeakersSheet()
+                    }
                 }
             }
         }
@@ -2953,12 +3045,14 @@ class SlideshowController(
             onDraggingChanged = { drag -> isDraggingSeekBar = drag }
             onScrubPreview = { sec ->
                 fullStageDisplayedElapsedSec = sec.coerceAtLeast(0)
+                fullStageDisplayedPositionMs = fullStageDisplayedElapsedSec * 1000L
                 fullStageElapsedText.text = formatMmSs(fullStageDisplayedElapsedSec)
             }
             onSeekCommit = { sec ->
                 lastUserSeekMs = SystemClock.uptimeMillis()
                 fullStageDisplayedElapsedSec = sec.coerceAtLeast(0)
-                MediaMonitor.seekTo(sec * 1000L)
+                fullStageDisplayedPositionMs = fullStageDisplayedElapsedSec * 1000L
+                MediaMonitor.seekTo(fullStageDisplayedPositionMs)
             }
         }
         fullStageDurationText = TextView(context).apply {
@@ -3133,25 +3227,6 @@ class SlideshowController(
         contentCol.addView(bottomBar)
         fullStageRoot.addView(contentCol)
 
-        // Right-Edge Pull Handle (mirrors reference screenshot)
-        fullStageEdgeHandle = ImageView(context).apply {
-            setImageResource(R.drawable.ic_queue_music)
-            setColorFilter(0xFF161618.toInt())
-            contentDescription = "Open Recent & Queue"
-            val p = Ui.dp(context, 10f)
-            setPadding(p, p, p, p)
-            background = Ui.roundRect(0xF0FFFFFF.toInt(), Ui.dp(context, 22f))
-            elevation = Ui.dp(context, 8f).toFloat()
-            layoutParams = FrameLayout.LayoutParams(Ui.dp(context, 44f), Ui.dp(context, 84f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = Ui.dp(context, 14f)
-                rightMargin = Ui.dp(context, 14f)
-            }
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { openRightSheet("recent") }
-        }
-        fullStageRoot.addView(fullStageEdgeHandle)
-
         // Drawer Backdrop Scrim + Frosted Slide-Over Drawers
         fullStageDrawerScrim = View(context).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -3166,10 +3241,8 @@ class SlideshowController(
         fullStageRoot.addView(fullStageDrawerScrim)
 
         initFullStageLeftSpeakersSheet()
-        initFullStageRightLibrarySheet()
         initFullStageKnobOverlay()
         fullStageRoot.addView(fullStageLeftSheet)
-        fullStageRoot.addView(fullStageRightSheet)
         fullStageRoot.addView(fullStageKnobOverlay)
     }
 
@@ -3557,90 +3630,6 @@ class SlideshowController(
         fullStageLeftSheet.addView(scroll)
     }
 
-    private fun initFullStageRightLibrarySheet() {
-        val sheetW = min((reqW * 0.36f).toInt().coerceAtLeast(Ui.dp(context, 290f)), Ui.dp(context, 340f))
-        fullStageRightSheet = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = Ui.dp(context, 16f)
-            setPadding(pad, pad, pad, pad)
-            background = Ui.roundRect(0xEE181C24.toInt(), Ui.dp(context, 24f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x38FFFFFF)
-            }
-            elevation = Ui.dp(context, 20f).toFloat()
-            layoutParams = FrameLayout.LayoutParams(sheetW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
-                val m = Ui.dp(context, 14f)
-                setMargins(m, m, m, m)
-            }
-            visibility = View.GONE
-            isClickable = true
-        }
-        val hdr = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(context, 10f)
-            }
-        }
-        fullStageRightTitle = TextView(context).apply {
-            text = "RECENTLY PLAYED"
-            setTextColor(0xFFE5E5EA.toInt())
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val closeBtn = TextView(context).apply {
-            text = "✕"
-            setTextColor(0xFF1C1C1E.toInt())
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            gravity = Gravity.CENTER
-            val s = Ui.dp(context, 30f)
-            layoutParams = LinearLayout.LayoutParams(s, s)
-            background = Ui.roundRect(0x14000000, Ui.dp(context, 15f))
-            isClickable = true
-            setOnClickListener { closeFullStageSheets() }
-        }
-        hdr.addView(fullStageRightTitle)
-        hdr.addView(closeBtn)
-
-        val segRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(Ui.dp(context, 3f), Ui.dp(context, 3f), Ui.dp(context, 3f), Ui.dp(context, 3f))
-            background = Ui.roundRect(0x12000000, Ui.dp(context, 12f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(context, 10f)
-            }
-        }
-        fun segBtn(label: String, tabId: String) = TextView(context).apply {
-            text = label
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setPadding(0, Ui.dp(context, 7f), 0, Ui.dp(context, 7f))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            isClickable = true
-            setOnClickListener { switchRightSheetTab(tabId) }
-        }
-        fullStageRightTabRecent = segBtn("Recent", "recent")
-        fullStageRightTabQueue = segBtn("Up Next", "queue")
-        fullStageRightTabFav = segBtn("Favorites", "favorites")
-        segRow.addView(fullStageRightTabRecent)
-        segRow.addView(fullStageRightTabQueue)
-        segRow.addView(fullStageRightTabFav)
-
-        val scroll = android.widget.ScrollView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        fullStageRightList = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        }
-        scroll.addView(fullStageRightList)
-        fullStageRightSheet.addView(hdr)
-        fullStageRightSheet.addView(segRow)
-        fullStageRightSheet.addView(scroll)
-    }
-
     private fun openLeftSpeakersSheet() {
         if (!::fullStageLeftSheet.isInitialized) return
         closeFullStageSheets()
@@ -3770,225 +3759,6 @@ class SlideshowController(
         }
     }
 
-    private fun openRightSheet(tab: String) {
-        if (!::fullStageRightSheet.isInitialized) return
-        closeFullStageSheets()
-        fullStageDrawerScrim.visibility = View.VISIBLE
-        fullStageRightSheet.visibility = View.VISIBLE
-        fullStageRightSheet.bringToFront()
-        scheduleFullStageIdleDismissIfPaused(forceReset = true)
-        switchRightSheetTab(tab)
-    }
-
-    private fun switchRightSheetTab(tab: String) {
-        fullStageRightTab = tab
-        fullStageRightTitle.text = when (tab) {
-            "queue" -> "UP NEXT (QUEUE)"
-            "favorites" -> "SONOS FAVORITES"
-            else -> "RECENTLY PLAYED"
-        }
-        fun styleSeg(tv: TextView, active: Boolean) {
-            tv.setTextColor(if (active) 0xFF1C1C1E.toInt() else 0xFF6E6E73.toInt())
-            tv.background = if (active) Ui.roundRect(Color.WHITE, Ui.dp(context, 9f)) else null
-        }
-        styleSeg(fullStageRightTabRecent, tab == "recent")
-        styleSeg(fullStageRightTabQueue, tab == "queue")
-        styleSeg(fullStageRightTabFav, tab == "favorites")
-
-        when (tab) {
-            "recent" -> renderRecentHistoryRows()
-            "queue" -> {
-                val cached = SonosMonitor.getCachedQueue()
-                if (cached.isNotEmpty()) {
-                    renderSonosBrowseRows(cached, isQueue = true)
-                } else {
-                    renderRightLoading("Loading Sonos queue…")
-                }
-                SonosMonitor.browseQueue(25) { items ->
-                    if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "queue") return@browseQueue
-                    renderSonosBrowseRows(items, isQueue = true)
-                }
-            }
-            "favorites" -> {
-                val cached = SonosMonitor.getCachedFavorites()
-                if (cached.isNotEmpty()) {
-                    renderSonosBrowseRows(cached, isQueue = false)
-                } else {
-                    renderRightLoading("Loading Sonos favorites…")
-                }
-                SonosMonitor.browseFavorites(25) { items ->
-                    if (!mediaStageOpen || fullStageRightSheet.visibility != View.VISIBLE || fullStageRightTab != "favorites") return@browseFavorites
-                    renderSonosBrowseRows(items, isQueue = false)
-                }
-            }
-        }
-    }
-
-    private fun renderRightLoading(msg: String) {
-        fullStageRightList.removeAllViews()
-        fullStageRightList.addView(TextView(context).apply {
-            text = msg
-            setTextColor(0xFF6E6E73.toInt())
-            typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(Ui.dp(context, 6f), Ui.dp(context, 14f), Ui.dp(context, 6f), Ui.dp(context, 14f))
-        })
-    }
-
-    private fun renderRecentHistoryRows() {
-        fullStageRightList.removeAllViews()
-        val recent = MediaMonitor.getRecentTracks()
-        if (recent.isEmpty()) {
-            renderRightLoading("Played tracks will appear here automatically.")
-            return
-        }
-        val curKey = "${(lastMediaState?.title ?: "").trim().lowercase()}|${(lastMediaState?.artist ?: "").trim().lowercase()}"
-        for (item in recent) {
-            val isNow = item.key == curKey
-            val thumb = MediaMonitor.getCachedThumb(item.thumbKey)
-            val row = buildRightSheetRow(
-                title = item.title,
-                subtitle = item.artist.ifEmpty { item.subLabel },
-                badgeText = if (isNow) "NOW" else if (item.durationSec > 0) formatMmSs(item.durationSec) else "",
-                isHighlighted = isNow,
-                thumb = thumb,
-                asyncArtKey = null,
-                asyncArtUrl = null
-            ) {
-                if (item.sonosUri.isNotEmpty() && SonosMonitor.hasDiscoveredSpeakers()) {
-                    SonosMonitor.playUriAsync(item.sonosUri, item.sonosMeta)
-                    closeFullStageSheets()
-                } else {
-                    android.widget.Toast.makeText(
-                        context,
-                        "Replay works directly for Sonos Queue / Favorites tracks",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-            fullStageRightList.addView(row)
-        }
-    }
-
-    private fun renderSonosBrowseRows(items: List<SonosMonitor.BrowseItem>, isQueue: Boolean) {
-        fullStageRightList.removeAllViews()
-        if (items.isEmpty()) {
-            renderRightLoading(
-                if (isQueue) "No Sonos queue items (Spotify Connect / AirPlay control queues from phone)."
-                else "No Sonos Favorites or Playlists found on speaker."
-            )
-            return
-        }
-        val curTitle = lastMediaState?.title?.trim().orEmpty()
-        for (item in items) {
-            val isNow = isQueue && curTitle.isNotEmpty() && item.title.equals(curTitle, ignoreCase = true)
-            val row = buildRightSheetRow(
-                title = item.title,
-                subtitle = item.subtitle,
-                badgeText = if (isNow) "NOW" else if (isQueue) "#${item.trackNumber}" else "▶",
-                isHighlighted = isNow,
-                thumb = null,
-                asyncArtKey = "browse|${item.id}",
-                asyncArtUrl = item.artUrl
-            ) {
-                if (isQueue) {
-                    SonosMonitor.jumpToQueueTrackAsync(item.trackNumber)
-                } else {
-                    SonosMonitor.playUriAsync(item.uri, item.metaXml)
-                }
-                closeFullStageSheets()
-            }
-            fullStageRightList.addView(row)
-        }
-    }
-
-    private fun buildRightSheetRow(
-        title: String,
-        subtitle: String,
-        badgeText: String,
-        isHighlighted: Boolean,
-        thumb: Bitmap?,
-        asyncArtKey: String?,
-        asyncArtUrl: String?,
-        onClick: () -> Unit,
-    ): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val pH = Ui.dp(context, 10f)
-            val pV = Ui.dp(context, 9f)
-            setPadding(pH, pV, pH, pV)
-            background = Ui.roundRect(Color.WHITE, Ui.dp(context, 14f)).apply {
-                if (isHighlighted) setStroke(Ui.dp(context, 1.5f), 0xFFE87722.toInt())
-            }
-            elevation = Ui.dp(context, 2f).toFloat()
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(context, 8f)
-            }
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-        val thumbSize = Ui.dp(context, 42f)
-        val thumbView = ImageView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
-                marginEnd = Ui.dp(context, 10f)
-                rightMargin = Ui.dp(context, 10f)
-            }
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = Ui.roundRect(0x14000000, Ui.dp(context, 10f))
-            clipToOutline = true
-            if (thumb != null && !thumb.isRecycled) {
-                setImageBitmap(thumb)
-            } else {
-                setImageResource(R.drawable.ic_music)
-            }
-        }
-        if (thumb == null && !asyncArtKey.isNullOrBlank() && !asyncArtUrl.isNullOrBlank()) {
-            thumbView.tag = asyncArtKey
-            MediaMonitor.loadThumbAsync(asyncArtKey, asyncArtUrl) { bmp ->
-                if (bmp != null && !bmp.isRecycled && thumbView.tag == asyncArtKey) {
-                    thumbView.setImageBitmap(bmp)
-                }
-            }
-        }
-        val col = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        col.addView(TextView(context).apply {
-            text = title
-            setTextColor(0xFF1C1C1E.toInt())
-            typeface = Ui.bold(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        })
-        col.addView(TextView(context).apply {
-            text = subtitle
-            setTextColor(0xFF6E6E73.toInt())
-            typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        })
-        row.addView(thumbView)
-        row.addView(col)
-        if (badgeText.isNotEmpty()) {
-            row.addView(TextView(context).apply {
-                text = badgeText
-                setTextColor(if (isHighlighted) 0xFFE87722.toInt() else 0xFF8E8E93.toInt())
-                typeface = Ui.bold(context)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = Ui.dp(context, 8f)
-                    leftMargin = Ui.dp(context, 8f)
-                }
-            })
-        }
-        return row
-    }
-
     private fun closeFullStageSheets() {
         closeFullStageKnobOverlay()
         if (::fullStageDrawerScrim.isInitialized) fullStageDrawerScrim.visibility = View.GONE
@@ -3996,17 +3766,12 @@ class SlideshowController(
             fullStageLeftSheet.visibility = View.GONE
             if (::fullStageSpeakerList.isInitialized) fullStageSpeakerList.removeAllViews()
         }
-        if (::fullStageRightSheet.isInitialized) {
-            fullStageRightSheet.visibility = View.GONE
-            if (::fullStageRightList.isInitialized) fullStageRightList.removeAllViews()
-        }
     }
 
     fun closeFullStageSheetsIfOpen(): Boolean {
         val knobOpen = ::fullStageKnobOverlay.isInitialized && fullStageKnobOverlay.visibility == View.VISIBLE
         val leftOpen = ::fullStageLeftSheet.isInitialized && fullStageLeftSheet.visibility == View.VISIBLE
-        val rightOpen = ::fullStageRightSheet.isInitialized && fullStageRightSheet.visibility == View.VISIBLE
-        if (!knobOpen && !leftOpen && !rightOpen) return false
+        if (!knobOpen && !leftOpen) return false
         closeFullStageSheets()
         return true
     }
@@ -4061,7 +3826,8 @@ class SlideshowController(
         updateMediaStageFromState(lastMediaState)
         updateClock()
         handler.removeCallbacks(stageProgressTick)
-        if (fullScreen && lastMediaState?.isPlaying == true) {
+        val curState = lastMediaState
+        if (fullScreen && curState != null && MediaMonitor.shouldAdvanceProgressTicker(curState.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) {
             handler.postDelayed(stageProgressTick, 1000L)
         }
         if (!isDraggingVolume && SystemClock.uptimeMillis() - lastUserVolumeChangeMs > 1500L) {
@@ -4104,7 +3870,8 @@ class SlideshowController(
         updateMediaStageFromState(lastMediaState)
         updateClock()
         handler.removeCallbacks(stageProgressTick)
-        if (fullScreen && lastMediaState?.isPlaying == true) {
+        val curState = lastMediaState
+        if (fullScreen && curState != null && MediaMonitor.shouldAdvanceProgressTicker(curState.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) {
             handler.postDelayed(stageProgressTick, 1000L)
         }
     }
@@ -4125,6 +3892,7 @@ class SlideshowController(
 
     @JvmOverloads
     fun dismissMediaStage(immediate: Boolean = false) {
+        onDismissOverlaysRequested?.invoke()
         if (!::nowPlayingStageBackdrop.isInitialized) return
         handler.removeCallbacks(stageProgressTick)
         isFullStageIdleDismissScheduled = false
@@ -4167,20 +3935,27 @@ class SlideshowController(
         if (state == null || (state.title.isEmpty() && !state.isPlaying)) {
             if (!stageLaunchedAsSonosHub || !::fullStageRoot.isInitialized) return
             val sonosAccent = 0xFFE87722.toInt()
-            val groupLabel = SonosMonitor.getActiveGroupLabel()
-            fullStageSourceText.text = "$groupLabel · Sonos ▾"
+            val groupLabel = resolveSonosRoomPillLabel()
+            fullStageSourceText.text = formatSonosHeaderPill(groupLabel, "Sonos")
             fullStageSourceDot.background = Ui.roundRect(sonosAccent, Ui.dp(context, 5.5f))
-            fullStageTitleView.text = "Tap a Favorite or Queue"
-            fullStageArtistView.text = "Instant Local Sonos Launcher · Press ▶ to Resume"
+            fullStageTitleView.text = "Open Music Library to play"
+            fullStageArtistView.text = "Browse Favorites, Playlists & Radio · or press ▶ to Resume"
             if (::fullStageQualityBadge.isInitialized) fullStageQualityBadge.visibility = View.GONE
             fullStagePlayBtn.setImageResource(R.drawable.ic_play)
             fullStageVisualizer.setColor(sonosAccent)
             fullStageVisualizer.setPlaying(false)
-            fullStageOpenAppBtn.text = if (isPackageInstalled("com.sonos.acr2") || isPackageInstalled("com.sonos.acr")) "Sonos App ↗" else "Sonos Web ↗"
-            fullStageOpenAppBtn.visibility = View.VISIBLE
+            if (SonosMonitor.hasDiscoveredSpeakers()) {
+                fullStageOpenAppBtn.text = "Music Library"
+                fullStageOpenAppBtn.visibility = View.VISIBLE
+            } else {
+                fullStageOpenAppBtn.visibility = View.GONE
+            }
+            fullStageCurrentDurationMs = 0L
+            fullStageDisplayedPositionMs = 0L
             fullStageCurrentDurationSec = 0
             fullStageDisplayedElapsedSec = 0
             fullStageCanSeek = false
+            handler.removeCallbacks(stageProgressTick)
             syncStageScrubberUi()
             val prevBlurred = currentFullStageBlurredBitmap
             currentFullStageBlurredBitmap = null
@@ -4271,19 +4046,14 @@ class SlideshowController(
                 }
             }
             val roomBase = when {
-                isSonosSource && state.groupLabel.isNotEmpty() -> state.groupLabel
-                isSonosSource -> SonosMonitor.getActiveGroupLabel()
+                isSonosSource -> resolveSonosRoomPillLabel(state.groupLabel)
                 origin == MediaMonitor.PlaybackOrigin.SENDSPIN -> "Sendspin"
                 else -> sourceLabel
             }
             val subQuality = state.subLabel.ifEmpty {
                 if (isMusicAssistantPlayback(state, lastLaunchedMusicId)) "Music Assistant" else ""
             }
-            val mergedHeader = if (subQuality.isNotEmpty() && !roomBase.contains(subQuality, ignoreCase = true)) {
-                "$roomBase · $subQuality ▾"
-            } else {
-                "$roomBase ▾"
-            }
+            val mergedHeader = formatSonosHeaderPill(roomBase, subQuality)
             fullStageSourceText.text = mergedHeader
             fullStageSourceDot.background = Ui.roundRect(accent, Ui.dp(context, 5.5f))
 
@@ -4294,23 +4064,40 @@ class SlideshowController(
                 lastLaunchedMusicId = ""
             }
             val isMa = isMusicAssistantPlayback(state, lastLaunchedMusicId)
+            val resolvedTarget = currentExternalPlayerTarget(state)
             val resolvedAppLabel = appLabel ?: if (isMa) "Music Assistant" else null
-            if (resolvedAppLabel != null) {
+            if (resolvedTarget?.id == "sonos") {
+                if (SonosMonitor.hasDiscoveredSpeakers()) {
+                    fullStageOpenAppBtn.text = "Music Library"
+                    fullStageOpenAppBtn.visibility = View.VISIBLE
+                } else {
+                    fullStageOpenAppBtn.visibility = View.GONE
+                }
+            } else if (resolvedAppLabel != null) {
                 fullStageOpenAppBtn.text = "$resolvedAppLabel ↗"
                 fullStageOpenAppBtn.visibility = View.VISIBLE
             } else {
                 fullStageOpenAppBtn.visibility = View.GONE
             }
 
-            // Progress Scrubber sync
-            fullStageCurrentDurationSec = state.durationSec.coerceAtLeast(0)
+            // Progress Scrubber sync (strictly gated by isPlaying && durationMs > 0 && positionMs < durationMs)
+            handler.removeCallbacks(stageProgressTick)
+            fullStageCurrentDurationMs = state.durationMs.coerceAtLeast(0L)
+            fullStageCurrentDurationSec = (fullStageCurrentDurationMs / 1000L).toInt()
             if (!isDraggingSeekBar && SystemClock.uptimeMillis() - lastUserSeekMs > 1800L) {
-                fullStageDisplayedElapsedSec = state.elapsedSec.coerceAtLeast(0)
+                fullStageDisplayedPositionMs = MediaMonitor.computeInterpolatedPositionMs(
+                    isPlaying = state.isPlaying,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    stateUpdatedAtMs = state.stateUpdatedAtMs,
+                )
+                fullStageDisplayedElapsedSec = (fullStageDisplayedPositionMs / 1000L).toInt()
             }
             fullStageCanSeek = state.canSeek
             syncStageScrubberUi()
-            handler.removeCallbacks(stageProgressTick)
-            if (mediaStageOpen && mediaStageFullScreen && state.isPlaying && fullStageCurrentDurationSec > 0) {
+            if (mediaStageOpen && mediaStageFullScreen &&
+                MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)
+            ) {
                 handler.postDelayed(stageProgressTick, 1000L)
             }
 
@@ -4794,10 +4581,11 @@ class SlideshowController(
                 val transitionedToPaused = prevState?.isPlaying == true || prevState?.title != state.title
                 if (!isMediaIdleDismissScheduled || transitionedToPaused) {
                     handler.removeCallbacks(mediaIdleDismissRunnable)
-                    val idleTimeoutMs = prefs.getLong(
+                    val configuredTimeoutMs = prefs.getLong(
                         ConfigReceiver.KEY_MEDIA_WIDGET_IDLE_TIMEOUT,
                         ConfigReceiver.DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT
                     )
+                    val idleTimeoutMs = computeMediaPillIdleTimeoutMs(state, configuredTimeoutMs)
                     if (idleTimeoutMs > 0L) {
                         isMediaIdleDismissScheduled = true
                         handler.postDelayed(mediaIdleDismissRunnable, idleTimeoutMs)
@@ -4931,11 +4719,17 @@ class SlideshowController(
 
 
 
+    fun togglePause() {
+        if (slideshowPaused) resumeSlideshow() else pauseSlideshow()
+    }
+
     fun pauseSlideshow() {
         if (slideshowPaused) {
             return
         }
         slideshowPaused = true
+        liveSnapshot = liveSnapshot.copy(paused = true)
+        PortalLogBuffer.append("Slideshow paused")
         handler.removeCallbacks(autoTick)
         handler.removeCallbacks(autoResumeRunnable)
         handler.postDelayed(autoResumeRunnable, PAUSE_AUTO_RESUME_TIMEOUT_MS)
@@ -4952,6 +4746,8 @@ class SlideshowController(
             return
         }
         slideshowPaused = false
+        liveSnapshot = liveSnapshot.copy(paused = false)
+        PortalLogBuffer.append("Slideshow resumed")
         handler.removeCallbacks(autoResumeRunnable)
         refreshActionMenuLabels()
         if (running && items.isNotEmpty()) {
@@ -6487,6 +6283,7 @@ class SlideshowController(
             if (::musicShortcutsContainer.isInitialized) musicShortcutsContainer.visibility = View.GONE
             setVolumeDrawerExpanded(false)
             dismissMediaStage(immediate = true)
+            onDismissOverlaysRequested?.invoke()
             nowPlayingCard.visibility = View.GONE
             clockOnlyBox.visibility = View.VISIBLE // big centered clock instead
             clockExit.visibility = View.VISIBLE
@@ -6555,6 +6352,7 @@ class SlideshowController(
      * normal user shuffle/recentFirst preferences).
      */
     fun setShowcaseOrder(mode: String?, applyNow: Boolean = true) {
+        forceFreshMix = (mode == "fresh_mix")
         forceAddedOrder = (mode == "recently_added")
         forceDescending = (mode != "recently_added") && ShowcaseCommandParser.isDescendingShowcaseMode(mode)
         if (applyNow && items.isNotEmpty()) {
@@ -6584,10 +6382,25 @@ class SlideshowController(
         forwardHistory.clear()
         isNavigatingHistory = false
         transitionDirection = 0
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        var initialIndex = 0
         if (syncPortals) {
             val nowMs = System.currentTimeMillis()
             lastSyncEpochDay = nowMs / 86_400_000L
             items = ArrayList(computeSyncedPermutation(items, shuffle, lastSyncEpochDay))
+            initialIndex = computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
+        } else if (forceFreshMix) {
+            val persisted = ShuffleDeckStore.loadDeck(prefs, DECK_FRESH_MIX)
+            val deck = ShuffleDeckStore.reconcileDeck(
+                persistedIds = persisted.ids,
+                persistedCursor = persisted.cursor,
+                currentSlides = items,
+                lastShownId = lastShownId,
+                freshOrderProvider = { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } },
+            )
+            ShuffleDeckStore.saveDeck(prefs, DECK_FRESH_MIX, deck)
+            items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, deck.ids))
+            initialIndex = deck.cursor.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         } else if (forceAddedOrder) {
             items = ArrayList(sortByAddedDescending(items))
         } else if (forceDescending) {
@@ -6595,9 +6408,18 @@ class SlideshowController(
         } else if (recentFirst && !shuffle) {
             items.sortByDescending { it.timeMs }
         } else if (shuffle) {
-            smartShuffle(items)
+            val persisted = ShuffleDeckStore.loadDeck(prefs, DECK_SHUFFLE)
+            val deck = ShuffleDeckStore.reconcileDeck(
+                persistedIds = persisted.ids,
+                persistedCursor = persisted.cursor,
+                currentSlides = items,
+                lastShownId = lastShownId,
+            )
+            ShuffleDeckStore.saveDeck(prefs, DECK_SHUFFLE, deck)
+            items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, deck.ids))
+            initialIndex = deck.cursor.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         }
-        if (onThisDay && !forceDescending && !forceAddedOrder && !syncPortals) {
+        if (onThisDay && !forceFreshMix && !forceDescending && !forceAddedOrder && !syncPortals) {
             promoteOnThisDay(items)
         }
         remote = true
@@ -6615,11 +6437,6 @@ class SlideshowController(
         }
         front.animate().cancel()
         front.alpha = 0f
-        val initialIndex = if (syncPortals) {
-            computeSyncedSlideSlotIndex(System.currentTimeMillis(), intervalMs, items.size)
-        } else {
-            0
-        }
         index = initialIndex
         running = true
         Log.i(TAG, "Source switched to " + items.size + " album photos (syncPortals=$syncPortals start=$initialIndex)")
@@ -6727,8 +6544,27 @@ class SlideshowController(
             if (index + step >= items.size) {
                 // Wrapped a full loop: reshuffle so the next loop differs and
                 // doesn't open with a photo we just showed.
-                if (shuffle && !forceDescending && !forceAddedOrder && items.size > 2) {
-                    smartShuffle(items)
+                if (forceFreshMix && items.size > 2) {
+                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                    val freshDeck = ShuffleDeckStore.reconcileDeck(
+                        persistedIds = emptyList(),
+                        persistedCursor = 0,
+                        currentSlides = items,
+                        lastShownId = lastShownId,
+                        freshOrderProvider = { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } },
+                    )
+                    ShuffleDeckStore.saveDeck(prefs, DECK_FRESH_MIX, freshDeck)
+                    items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, freshDeck.ids))
+                } else if (shuffle && !forceDescending && !forceAddedOrder && items.size > 2) {
+                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                    val freshDeck = ShuffleDeckStore.reconcileDeck(
+                        persistedIds = emptyList(),
+                        persistedCursor = 0,
+                        currentSlides = items,
+                        lastShownId = lastShownId,
+                    )
+                    ShuffleDeckStore.saveDeck(prefs, DECK_SHUFFLE, freshDeck)
+                    items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, freshDeck.ids))
                 }
                 next = 0
             } else {
@@ -7170,7 +7006,67 @@ class SlideshowController(
                     slideHistory.removeFirst()
                 }
             }
+            if (!syncPortals && items.isNotEmpty()) {
+                val deckName = when {
+                    forceFreshMix -> DECK_FRESH_MIX
+                    shuffle && !forceDescending && !forceAddedOrder -> DECK_SHUFFLE
+                    else -> null
+                }
+                if (deckName != null) {
+                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                    ShuffleDeckStore.saveCursor(prefs, deckName, (i + 1).coerceAtMost(items.size))
+                }
+            }
         }
+        logSlideAdvance(i)
+    }
+
+    private fun logSlideAdvance(i: Int) {
+        if (i !in items.indices) return
+        val slide = items[i]
+        val dateStr = if (slide.timeMs == Slide.NO_DATE) {
+            "undated"
+        } else {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(slide.timeMs))
+        }
+        val bucket = classifySlideBucket(slide)
+        val msg = "Slide advance: (${i + 1}/${items.size}, date=$dateStr, bucket=$bucket)"
+        Log.i(TAG, msg)
+        PortalLogBuffer.append(msg)
+        liveSnapshot = liveSnapshot.copy(
+            index = i + 1,
+            total = items.size,
+            date = dateStr,
+            bucket = bucket,
+            paused = slideshowPaused,
+        )
+    }
+
+    private fun classifySlideBucket(slide: Slide, nowMs: Long = System.currentTimeMillis()): String {
+        if (syncPortals) return "synced"
+        if (forceFreshMix) {
+            if (slide.timeMs == Slide.NO_DATE) return "fresh_mix:archive"
+            if (slide.timeMs >= nowMs - 60L * 86_400_000L) return "fresh_mix:recent"
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.timeInMillis = nowMs
+            val currentYear = cal.get(Calendar.YEAR)
+            val currentMonth = cal.get(Calendar.MONTH)
+            val currentDayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+            cal.timeInMillis = slide.timeMs
+            val y = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH)
+            val doy = cal.get(Calendar.DAY_OF_YEAR)
+            val diff = kotlin.math.abs(doy - currentDayOfYear)
+            return if (y < currentYear && (m == currentMonth || diff <= 14 || diff >= 351)) {
+                "fresh_mix:seasonal"
+            } else {
+                "fresh_mix:archive"
+            }
+        }
+        if (forceAddedOrder) return "recently_added"
+        if (forceDescending) return "date_descending"
+        if (shuffle) return "shuffle"
+        return "ordered"
     }
 
     /**
@@ -8088,6 +7984,35 @@ class SlideshowController(
     }
 
     companion object {
+        private const val DECK_SHUFFLE = "shuffle"
+        private const val DECK_FRESH_MIX = "fresh_mix"
+
+        data class SlideshowSnapshot(
+            val index: Int = 0,
+            val total: Int = 0,
+            val date: String = "",
+            val bucket: String = "",
+            val paused: Boolean = false,
+        )
+
+        @Volatile
+        var liveSnapshot: SlideshowSnapshot = SlideshowSnapshot()
+            private set
+
+        internal const val SONOS_MINI_PILL_GRACE_MS = 60_000L
+
+        @JvmStatic
+        fun computeMediaPillIdleTimeoutMs(
+            state: MediaMonitor.State?,
+            configuredIdleTimeoutMs: Long,
+        ): Long {
+            if (configuredIdleTimeoutMs <= 0L) return 0L
+            if (state != null && MediaMonitor.classifySource(state.source, state.packageName) == MediaMonitor.PlaybackOrigin.SONOS) {
+                return maxOf(configuredIdleTimeoutMs, SONOS_MINI_PILL_GRACE_MS)
+            }
+            return configuredIdleTimeoutMs
+        }
+
         @JvmStatic
         fun shouldShowMediaPill(
             state: MediaMonitor.State?,
@@ -8463,16 +8388,22 @@ class SlideshowController(
          * - 15% "On This Day" / Seasonal: photos matching currentMonth or +/- 14 days of dayOfYear across prior years
          */
         @JvmStatic
+        @JvmOverloads
         fun buildFreshMixPool(
             allSlides: List<Slide>,
             nowMs: Long = System.currentTimeMillis(),
+            random: java.util.Random = java.util.Random(),
         ): List<Slide> {
             if (allSlides.size <= 1) return allSlides
 
-            val deepArchive = allSlides.shuffled()
+            val deepArchive = allSlides.toMutableList().also {
+                ShuffleDeckStore.fisherYatesShuffle(it, random)
+            }
             val recentCutoff = nowMs - 60L * 86400000L
             val recentRaw = allSlides.filter { it.timeMs != Slide.NO_DATE && it.timeMs >= recentCutoff }
-            val recentCluster = (if (recentRaw.isNotEmpty()) recentRaw else extractRecentTrip(allSlides)).shuffled()
+            val recentCluster = (if (recentRaw.isNotEmpty()) recentRaw else extractRecentTrip(allSlides))
+                .toMutableList()
+                .also { ShuffleDeckStore.fisherYatesShuffle(it, random) }
 
             val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
             cal.timeInMillis = nowMs
@@ -8489,7 +8420,9 @@ class SlideshowController(
                 val doy = cal.get(Calendar.DAY_OF_YEAR)
                 val diff = kotlin.math.abs(doy - currentDayOfYear)
                 m == currentMonth || diff <= 14 || diff >= 351
-            }.shuffled()
+            }.toMutableList().also {
+                ShuffleDeckStore.fisherYatesShuffle(it, random)
+            }
 
             // 20-slot weighted pattern: 10 Deep (50%), 7 Recent (35%), 3 Seasonal (15%)
             // 0=Deep, 1=Recent, 2=Deep, 3=Recent, 4=Seasonal, ...

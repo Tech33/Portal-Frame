@@ -18,6 +18,7 @@ import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -65,7 +66,8 @@ object SonosMonitor {
         var durationSec: Int = 0,
         var playMode: String = "NORMAL",
         var sleepTimerSec: Int = 0,
-        var lastUpdated: Long = System.currentTimeMillis()
+        var lastUpdated: Long = System.currentTimeMillis(),
+        var invisible: Boolean = false,
     )
 
     data class SpeakerSummary(
@@ -77,6 +79,8 @@ object SonosMonitor {
         val isPlaying: Boolean,
         val volume: Int,
         val subtitle: String,
+        val coordinatorUuid: String = "",
+        val invisible: Boolean = false,
     )
 
     data class BrowseItem(
@@ -87,6 +91,29 @@ object SonosMonitor {
         val metaXml: String,
         val artUrl: String,
         val trackNumber: Int,
+        val isContainer: Boolean = false,
+        val upnpClass: String = "",
+    )
+
+    data class BrowsePage(
+        val items: List<BrowseItem>,
+        val startingIndex: Int,
+        val numberReturned: Int,
+        val totalMatches: Int,
+    ) {
+        val hasMore: Boolean get() = numberReturned > 0 && startingIndex + numberReturned < totalMatches
+    }
+
+    data class SpeakerMiniState(
+        val ip: String,
+        val roomName: String,
+        val isPlaying: Boolean,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val artUrl: String,
+        val artBitmap: Bitmap?,
+        val volume: Int,
     )
 
     data class ZoneGroupMemberInfo(
@@ -106,14 +133,28 @@ object SonosMonitor {
     var activeSpeakerIp: String? = null
         private set
     @Volatile
+    var activeCoordinatorUuid: String? = null
+        private set
+    @Volatile
+    private var pinnedSpeakerIp: String? = null
+    @Volatile
     private var wasPlayingSonos: Boolean = false
     @Volatile
     private var pollCycleCount: Int = 0
     @Volatile
     private var stoppedPollStreak: Int = 0
+    @Volatile
+    private var stoppedSinceMs: Long = 0L
+    @Volatile
+    private var lastCoordinatorScanMs: Long = 0L
+    @Volatile
+    private var coordinatorHandoffUntilMs: Long = 0L
 
     private val actionExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "Sonos-Action").apply { isDaemon = true }
+    }
+    private val libraryExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "Sonos-Library").apply { isDaemon = true }
     }
     private val resolveExecutor = Executors.newFixedThreadPool(2) { r ->
         Thread(r, "Sonos-Resolve").apply { isDaemon = true }
@@ -131,6 +172,42 @@ object SonosMonitor {
     private var groupMuted: Boolean = false
     private val needUnmuteOnNextVol = AtomicBoolean(false)
     private val artCache = LruCache<String, Bitmap>(10)
+    internal data class OptimisticGroupOverride(
+        val expectedCoordinatorUuid: String,
+        val expiresAtMs: Long,
+    )
+
+    private const val OPTIMISTIC_SETTLE_WINDOW_MS = 3000L
+    private const val COORDINATOR_SCAN_INTERVAL_MS = 4500L
+    private const val STOPPED_SAFETY_CLEAR_MS = 65_000L
+    private val optimisticOverrides = ConcurrentHashMap<String, OptimisticGroupOverride>()
+    private val stateListeners = CopyOnWriteArrayList<() -> Unit>()
+    @Volatile
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    @Volatile
+    internal var retryDelaysMs: List<Long> = listOf(700L, 1500L)
+    @Volatile
+    internal var soapTransportForTest: ((ip: String, endpoint: String, service: String, action: String, bodyXml: String) -> String?)? = null
+
+    fun addStateListener(listener: () -> Unit) {
+        if (!stateListeners.contains(listener)) {
+            stateListeners.add(listener)
+        }
+    }
+
+    fun removeStateListener(listener: () -> Unit) {
+        stateListeners.remove(listener)
+    }
+
+    private fun notifyStateListeners() {
+        mainHandler.post {
+            onSpeakersDiscovered?.invoke()
+            for (listener in stateListeners) {
+                listener()
+            }
+        }
+    }
+
     @Volatile
     var onSpeakersDiscovered: (() -> Unit)? = null
     @Volatile
@@ -140,9 +217,102 @@ object SonosMonitor {
     @Volatile
     private var lastLibraryWarmMs: Long = 0L
 
+    internal data class TransportStateDecision(
+        val isPlaying: Boolean,
+        val shouldQueryPosition: Boolean,
+        val resetPosition: Boolean,
+    )
+
+    internal fun parseCurrentTransportState(transportState: String?): TransportStateDecision {
+        return when (transportState?.trim()?.uppercase()) {
+            "PLAYING" -> TransportStateDecision(isPlaying = true, shouldQueryPosition = true, resetPosition = false)
+            "PAUSED_PLAYBACK", "TRANSITIONING" -> TransportStateDecision(isPlaying = false, shouldQueryPosition = true, resetPosition = false)
+            else -> TransportStateDecision(isPlaying = false, shouldQueryPosition = false, resetPosition = true)
+        }
+    }
+
+    @Volatile
+    private var optimisticPlayPauseUntilMs: Long = 0L
+    @Volatile
+    private var optimisticExpectedPlaying: Boolean = false
+    private val optimisticPlayPauseSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     fun clearActiveSpeaker() {
         activeSpeakerIp = null
+        activeCoordinatorUuid = null
+        pinnedSpeakerIp = null
         wasPlayingSonos = false
+        optimisticPlayPauseUntilMs = 0L
+        coordinatorHandoffUntilMs = 0L
+        stoppedSinceMs = 0L
+    }
+
+    private fun setActiveSpeakerInternal(ip: String?) {
+        activeSpeakerIp = ip
+        activeCoordinatorUuid = ip?.let { speakers[it]?.let { spk -> spk.coordinatorUuid.ifEmpty { spk.uuid } } }
+    }
+
+    internal fun resolveCoordinatorIp(ip: String): String {
+        val spk = speakers[ip] ?: return ip
+        val coordUuid = spk.coordinatorUuid
+        if (coordUuid.isEmpty() || coordUuid == spk.uuid) return ip
+        return speakers.values.firstOrNull { it.uuid == coordUuid }?.ip ?: ip
+    }
+
+    fun getSpeakerMiniState(targetIp: String? = null): SpeakerMiniState? {
+        val ip = targetIp ?: activeSpeakerIp ?: preferredBrowseIp() ?: return null
+        val coordIp = resolveCoordinatorIp(ip)
+        val spk = speakers[coordIp] ?: speakers[ip] ?: return null
+        val roomSpk = speakers[ip] ?: spk
+        return SpeakerMiniState(
+            ip = coordIp,
+            roomName = roomSpk.roomName,
+            isPlaying = spk.isPlaying,
+            title = spk.title,
+            artist = spk.artist,
+            album = spk.album,
+            artUrl = spk.artUrl,
+            artBitmap = spk.artBitmap,
+            volume = roomSpk.volume,
+        )
+    }
+
+    fun setActiveSpeaker(ip: String, onUpdated: (() -> Unit)? = null) {
+        if (!speakers.containsKey(ip)) return
+        val coordIp = resolveCoordinatorIp(ip)
+        pinnedSpeakerIp = coordIp
+        setActiveSpeakerInternal(coordIp)
+        actionExecutor.execute {
+            pollSpeakers()
+            val spk = speakers[coordIp]
+            if (spk != null && !spk.isPlaying && spk.title.isEmpty()) {
+                MediaMonitor.update(
+                    isPlaying = false,
+                    title = "",
+                    artist = "",
+                    album = "",
+                    art = null,
+                    source = "Sonos",
+                    deviceName = "${spk.roomName} Sonos",
+                    volume = getActiveGroupAverageVolume(),
+                    elapsedSec = 0,
+                    durationSec = 0,
+                    subLabel = "",
+                    groupLabel = getActiveGroupLabel(),
+                    shuffleEnabled = false,
+                    repeatEnabled = false,
+                    sleepTimerSec = 0,
+                    canSeek = false,
+                    trackUri = "",
+                    sonosMeta = "",
+                    audioQuality = ""
+                )
+            }
+            mainHandler.post {
+                onSpeakersDiscovered?.invoke()
+                onUpdated?.invoke()
+            }
+        }
     }
 
     private val isRunning = AtomicBoolean(false)
@@ -172,12 +342,9 @@ object SonosMonitor {
                     "mute_set" -> if (arg is Boolean) {
                         volumePool.execute { setActiveGroupMute(arg) }
                     }
+                    "play_pause" -> togglePlayPause(ip)
                     else -> actionExecutor.execute {
                         when (action) {
-                            "play_pause" -> {
-                                val spk = speakers[ip]
-                                if (spk?.isPlaying == true) pause(ip) else play(ip)
-                            }
                             "next" -> next(ip)
                             "prev" -> prev(ip)
                             "seek" -> if (arg is Int) seekToSeconds(ip, arg)
@@ -333,10 +500,44 @@ object SonosMonitor {
 
         var foundPlayingSpeaker: Speaker? = null
         var foundPausedSpeaker: Speaker? = null
+        val pinned = pinnedSpeakerIp?.let { resolveCoordinatorIp(it) }?.takeIf { speakers.containsKey(it) }
+        val active = activeSpeakerIp?.let { resolveCoordinatorIp(it) }?.takeIf { speakers.containsKey(it) }
+        val orderedSpeakers = if (pinned != null) {
+            listOfNotNull(speakers[pinned]) + speakers.values.filter { it.ip != pinned }
+        } else {
+            if (active != null) {
+                listOfNotNull(speakers[active]) + speakers.values.filter { it.ip != active }
+            } else {
+                speakers.values.toList()
+            }
+        }
 
-        for ((_, speaker) in speakers) {
+        val nowMs = clockMs()
+        val inOptimisticWindow = nowMs < optimisticPlayPauseUntilMs
+        val expectedOptimisticPlaying = optimisticExpectedPlaying
+        val trackedIp = pinned ?: active
+        val inCoordinatorHandoff = nowMs < coordinatorHandoffUntilMs
+        val shouldScanOtherCoordinators = lastCoordinatorScanMs == 0L || (nowMs - lastCoordinatorScanMs >= COORDINATOR_SCAN_INTERVAL_MS)
+        var scannedOtherCoordinator = false
+        var promotedFromBackgroundScan = false
+
+        for (speaker in orderedSpeakers) {
+            val coordinatorIp = resolveCoordinatorIp(speaker.ip)
+            if (coordinatorIp != speaker.ip && speakers.containsKey(coordinatorIp)) {
+                speaker.isPlaying = false
+                continue
+            }
+            val isTracked = trackedIp != null && speaker.ip == trackedIp
+            if (trackedIp != null && !isTracked) {
+                if (!shouldScanOtherCoordinators || inCoordinatorHandoff) {
+                    continue
+                }
+                scannedOtherCoordinator = true
+            } else if (trackedIp == null) {
+                scannedOtherCoordinator = true
+            }
             val stateXml = sendSoap(
-                ip = speaker.ip,
+                ip = coordinatorIp,
                 endpoint = "/MediaRenderer/AVTransport/Control",
                 service = "AVTransport:1",
                 action = "GetTransportInfo",
@@ -344,16 +545,27 @@ object SonosMonitor {
                 timeoutMs = 800
             )
             if (stateXml == null) {
-                speaker.isPlaying = false
+                if (!(inOptimisticWindow && coordinatorIp == active)) {
+                    speaker.isPlaying = false
+                }
                 continue
             }
-            speaker.lastUpdated = System.currentTimeMillis()
+            speaker.lastUpdated = clockMs()
 
-            val transportState = extractTag(stateXml, "CurrentTransportState").uppercase()
-            val isTransportPlaying = (transportState == "PLAYING" || transportState == "TRANSITIONING")
-            val isTransportPaused = (transportState == "PAUSED_PLAYBACK")
+            val transportState = extractTag(stateXml, "CurrentTransportState")
+            val decision = parseCurrentTransportState(transportState)
+            var isTransportPlaying = decision.isPlaying
 
-            if (!isTransportPlaying && !isTransportPaused) {
+            if (inOptimisticWindow && coordinatorIp == active) {
+                if (isTransportPlaying == expectedOptimisticPlaying) {
+                    optimisticPlayPauseUntilMs = 0L
+                } else {
+                    // Hold optimistic state during the 2.0s settling window against stale in-flight polls.
+                    isTransportPlaying = expectedOptimisticPlaying
+                }
+            }
+
+            if (decision.resetPosition && !(inOptimisticWindow && coordinatorIp == active && expectedOptimisticPlaying)) {
                 speaker.isPlaying = false
                 speaker.title = ""
                 speaker.artist = ""
@@ -369,9 +581,9 @@ object SonosMonitor {
                 continue
             }
 
-            // Get Position & Track Metadata
+            // Get Position & Track Metadata from the group coordinator
             val posXml = sendSoap(
-                ip = speaker.ip,
+                ip = coordinatorIp,
                 endpoint = "/MediaRenderer/AVTransport/Control",
                 service = "AVTransport:1",
                 action = "GetPositionInfo",
@@ -379,18 +591,20 @@ object SonosMonitor {
             )
 
             if (posXml == null) {
-                speaker.isPlaying = false
-                speaker.title = ""
-                speaker.artist = ""
-                speaker.album = ""
-                speaker.artBitmap = null
-                speaker.artUrl = ""
-                speaker.trackUri = ""
-                speaker.trackMetaXml = ""
-                speaker.audioQuality = ""
-                speaker.queueTrackNumber = 0
-                speaker.elapsedSec = 0
-                speaker.durationSec = 0
+                if (!(inOptimisticWindow && coordinatorIp == active)) {
+                    speaker.isPlaying = false
+                    speaker.title = ""
+                    speaker.artist = ""
+                    speaker.album = ""
+                    speaker.artBitmap = null
+                    speaker.artUrl = ""
+                    speaker.trackUri = ""
+                    speaker.trackMetaXml = ""
+                    speaker.audioQuality = ""
+                    speaker.queueTrackNumber = 0
+                    speaker.elapsedSec = 0
+                    speaker.durationSec = 0
+                }
                 continue
             }
 
@@ -459,11 +673,20 @@ object SonosMonitor {
             }
 
             if (isTransportPlaying) {
-                foundPlayingSpeaker = speaker
-                break
-            } else if (speaker.ip == activeSpeakerIp) {
+                if (trackedIp == null || speaker.ip == trackedIp) {
+                    foundPlayingSpeaker = speaker
+                    break
+                } else {
+                    foundPlayingSpeaker = speaker
+                    promotedFromBackgroundScan = true
+                    break
+                }
+            } else if (speaker.ip == (pinned ?: activeSpeakerIp)) {
                 foundPausedSpeaker = speaker
             }
+        }
+        if (scannedOtherCoordinator) {
+            lastCoordinatorScanMs = nowMs
         }
 
         if (foundPlayingSpeaker != null) {
@@ -478,9 +701,18 @@ object SonosMonitor {
                 return
             }
             MediaDiagnostics.clearSonosDefer()
-            activeSpeakerIp = foundPlayingSpeaker.ip
+            val prevActiveIp = activeSpeakerIp
+            if (promotedFromBackgroundScan) {
+                pinnedSpeakerIp = null
+                Log.i(TAG, "Auto-caught external Sonos playback on ${foundPlayingSpeaker.roomName} (${foundPlayingSpeaker.ip})")
+            }
+            setActiveSpeakerInternal(foundPlayingSpeaker.ip)
             wasPlayingSonos = true
             stoppedPollStreak = 0
+            stoppedSinceMs = 0L
+            if (promotedFromBackgroundScan || prevActiveIp != foundPlayingSpeaker.ip) {
+                notifyStateListeners()
+            }
             fetchPlayModeAndSleepTimer(foundPlayingSpeaker)
             if (pendingGroupVolume.get() < 0) {
                 for (m in getActiveGroupMembers()) {
@@ -513,6 +745,8 @@ object SonosMonitor {
                 volume = groupAvgVol,
                 elapsedSec = foundPlayingSpeaker.elapsedSec,
                 durationSec = foundPlayingSpeaker.durationSec,
+                positionMs = foundPlayingSpeaker.elapsedSec * 1000L,
+                durationMs = foundPlayingSpeaker.durationSec * 1000L,
                 subLabel = detectSourceSubLabel(foundPlayingSpeaker.trackUri),
                 groupLabel = getActiveGroupLabel(),
                 shuffleEnabled = isShuffle,
@@ -523,10 +757,19 @@ object SonosMonitor {
                 sonosMeta = foundPlayingSpeaker.trackMetaXml,
                 audioQuality = foundPlayingSpeaker.audioQuality
             )
-        } else if (wasPlayingSonos && activeSpeakerIp != null && foundPausedSpeaker != null && foundPausedSpeaker.title.isNotEmpty()) {
-            // Sonos was actively streaming and just transitioned to paused; report once
+        } else if (foundPausedSpeaker != null && foundPausedSpeaker.title.isNotEmpty() &&
+            (wasPlayingSonos || MediaMonitor.currentState.source.contains("Sonos", ignoreCase = true) || pinned != null)
+        ) {
+            val current = MediaMonitor.currentState
+            val ctrlPlaying = MediaMonitor.activeController?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+            val isSendspinActive = current.isPlaying &&
+                MediaMonitor.classifySource(current.source, current.packageName) == MediaMonitor.PlaybackOrigin.SENDSPIN
+            if (ctrlPlaying || isSendspinActive) {
+                return
+            }
             wasPlayingSonos = false
             stoppedPollStreak = 0
+            stoppedSinceMs = 0L
             val isShuffle = foundPausedSpeaker.playMode.contains("SHUFFLE", ignoreCase = true)
             val isRepeat = foundPausedSpeaker.playMode.contains("REPEAT", ignoreCase = true)
             MediaMonitor.update(
@@ -540,6 +783,8 @@ object SonosMonitor {
                 volume = getActiveGroupAverageVolume(),
                 elapsedSec = foundPausedSpeaker.elapsedSec,
                 durationSec = foundPausedSpeaker.durationSec,
+                positionMs = foundPausedSpeaker.elapsedSec * 1000L,
+                durationMs = foundPausedSpeaker.durationSec * 1000L,
                 subLabel = detectSourceSubLabel(foundPausedSpeaker.trackUri),
                 groupLabel = getActiveGroupLabel(),
                 shuffleEnabled = isShuffle,
@@ -553,37 +798,47 @@ object SonosMonitor {
         } else if (foundPausedSpeaker == null) {
             // Sonos stopped completely, AirPlay disconnected, or all speakers idle
             val current = MediaMonitor.currentState
-            if (current.source.contains("Sonos", ignoreCase = true) && (current.isPlaying || current.title.isNotEmpty())) {
-                if (wasPlayingSonos) {
+            if (inCoordinatorHandoff) {
+                // Hold current media state during active coordinator handoff
+            } else if (current.source.contains("Sonos", ignoreCase = true) && (current.isPlaying || current.title.isNotEmpty())) {
+                if (wasPlayingSonos || current.isPlaying) {
                     wasPlayingSonos = false
                     stoppedPollStreak = 1
-                    if (current.isPlaying) {
-                        MediaMonitor.update(
-                            isPlaying = false,
-                            title = current.title,
-                            artist = current.artist,
-                            album = current.album,
-                            art = current.art,
-                            source = current.source,
-                            deviceName = current.deviceName,
-                            volume = current.volume,
-                            elapsedSec = current.elapsedSec,
-                            durationSec = current.durationSec,
-                            subLabel = current.subLabel,
-                            groupLabel = current.groupLabel,
-                            shuffleEnabled = current.shuffleEnabled,
-                            repeatEnabled = current.repeatEnabled,
-                            sleepTimerSec = 0,
-                            canSeek = current.canSeek,
-                            trackUri = current.trackUri
-                        )
-                    }
+                    stoppedSinceMs = nowMs
+                    MediaMonitor.update(
+                        isPlaying = false,
+                        title = current.title,
+                        artist = current.artist,
+                        album = current.album,
+                        art = current.art,
+                        source = current.source,
+                        deviceName = current.deviceName,
+                        volume = current.volume,
+                        elapsedSec = 0,
+                        durationSec = 0,
+                        positionMs = 0L,
+                        durationMs = 0L,
+                        subLabel = current.subLabel,
+                        groupLabel = current.groupLabel,
+                        shuffleEnabled = current.shuffleEnabled,
+                        repeatEnabled = current.repeatEnabled,
+                        sleepTimerSec = 0,
+                        canSeek = false,
+                        trackUri = current.trackUri
+                    )
                 } else {
                     stoppedPollStreak++
+                    if (stoppedSinceMs == 0L) stoppedSinceMs = nowMs
                     MediaDiagnostics.record("SonosMonitor", "stopped_streak", "streak=$stoppedPollStreak title='${current.title}'")
-                    if (stoppedPollStreak >= 2) {
+                    val shouldClearNow = if (isVirtualLineInUri(current.trackUri)) {
+                        stoppedPollStreak >= 2
+                    } else {
+                        nowMs - stoppedSinceMs >= STOPPED_SAFETY_CLEAR_MS
+                    }
+                    if (shouldClearNow) {
                         stoppedPollStreak = 0
-                        activeSpeakerIp = null
+                        stoppedSinceMs = 0L
+                        setActiveSpeakerInternal(null)
                         MediaDiagnostics.record("SonosMonitor", "stopped_clear", "cleared stale Sonos playback")
                         MediaMonitor.clear()
                     }
@@ -591,6 +846,7 @@ object SonosMonitor {
             } else {
                 wasPlayingSonos = false
                 stoppedPollStreak = 0
+                stoppedSinceMs = 0L
             }
         } else {
             stoppedPollStreak = 0
@@ -622,29 +878,213 @@ object SonosMonitor {
         }
     }
 
-    fun play(ip: String) {
-        sendSoap(
-            ip = ip,
+    fun play(ip: String): Boolean {
+        val coordIp = resolveCoordinatorIp(ip)
+        return sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Play",
             bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>"
-        )
+        ) != null
     }
 
-    fun pause(ip: String) {
-        sendSoap(
-            ip = ip,
+    fun pause(ip: String): Boolean {
+        val coordIp = resolveCoordinatorIp(ip)
+        return sendSoap(
+            ip = coordIp,
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Pause",
             bodyXml = "<InstanceID>0</InstanceID>"
-        )
+        ) != null
+    }
+
+    /**
+     * Optimistically toggles Play/Pause immediately, holds a ~2.0s settling window against
+     * stale in-flight polls, and confirms via GetTransportInfo + GetPositionInfo on the
+     * group coordinator (reverting only if UPnP fails).
+     */
+    fun togglePlayPause(targetIp: String? = null) {
+        val rawIp = targetIp ?: activeSpeakerIp ?: preferredBrowseIp() ?: return
+        val coordIp = resolveCoordinatorIp(rawIp)
+        val spk = speakers[coordIp] ?: speakers[rawIp]
+        val cur = MediaMonitor.currentState
+        val isSonosState = cur.source.contains("Sonos", ignoreCase = true)
+        val wasPlaying = if (isSonosState) cur.isPlaying else (spk?.isPlaying == true)
+        val targetPlaying = !wasPlaying
+        val nowMs = clockMs()
+        val seq = optimisticPlayPauseSeq.incrementAndGet()
+
+        val frozenPositionMs = if (isSonosState) {
+            MediaMonitor.computeInterpolatedPositionMs(
+                isPlaying = cur.isPlaying,
+                positionMs = cur.positionMs,
+                durationMs = cur.durationMs,
+                stateUpdatedAtMs = cur.stateUpdatedAtMs,
+                nowMs = nowMs,
+            )
+        } else {
+            ((spk?.elapsedSec ?: 0).coerceAtLeast(0)) * 1000L
+        }
+        val currentDurationMs = if (isSonosState) cur.durationMs else ((spk?.durationSec ?: 0).coerceAtLeast(0)) * 1000L
+
+        optimisticExpectedPlaying = targetPlaying
+        optimisticPlayPauseUntilMs = nowMs + 2000L
+        spk?.isPlaying = targetPlaying
+        wasPlayingSonos = targetPlaying
+
+        if (isSonosState || spk != null) {
+            val title = if (isSonosState && cur.title.isNotBlank()) cur.title else spk?.title.orEmpty()
+            val artist = if (isSonosState && cur.artist.isNotBlank()) cur.artist else spk?.artist.orEmpty()
+            val album = if (isSonosState && cur.album.isNotBlank()) cur.album else spk?.album.orEmpty()
+            val art = if (isSonosState) cur.art else spk?.artBitmap
+            val deviceName = if (isSonosState && cur.deviceName.isNotBlank()) cur.deviceName else "${spk?.roomName ?: "Sonos"} Sonos"
+            if (title.isNotBlank()) {
+                MediaMonitor.update(
+                    isPlaying = targetPlaying,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    art = art,
+                    source = "Sonos",
+                    deviceName = deviceName,
+                    volume = if (isSonosState) cur.volume else getActiveGroupAverageVolume(),
+                    elapsedSec = (frozenPositionMs / 1000L).toInt(),
+                    durationSec = (currentDurationMs / 1000L).toInt(),
+                    positionMs = frozenPositionMs,
+                    durationMs = currentDurationMs,
+                    stateUpdatedAtMs = nowMs,
+                    subLabel = if (isSonosState) cur.subLabel else detectSourceSubLabel(spk?.trackUri.orEmpty()),
+                    groupLabel = if (isSonosState && cur.groupLabel.isNotBlank()) cur.groupLabel else getActiveGroupLabel(),
+                    shuffleEnabled = if (isSonosState) cur.shuffleEnabled else (spk?.playMode?.contains("SHUFFLE", ignoreCase = true) == true),
+                    repeatEnabled = if (isSonosState) cur.repeatEnabled else (spk?.playMode?.contains("REPEAT", ignoreCase = true) == true),
+                    sleepTimerSec = if (isSonosState) cur.sleepTimerSec else (spk?.sleepTimerSec ?: 0),
+                    canSeek = if (isSonosState) cur.canSeek else (currentDurationMs > 0L),
+                    trackUri = if (isSonosState) cur.trackUri else spk?.trackUri.orEmpty(),
+                    audioQuality = if (isSonosState) cur.audioQuality else spk?.audioQuality.orEmpty(),
+                )
+            }
+        }
+
+        actionExecutor.execute {
+            val ok = if (targetPlaying) play(coordIp) else pause(coordIp)
+            if (optimisticPlayPauseSeq.get() != seq) return@execute
+            if (!ok) {
+                // Revert optimistic state if UPnP failed
+                optimisticPlayPauseUntilMs = 0L
+                spk?.isPlaying = wasPlaying
+                wasPlayingSonos = wasPlaying
+                val revertCur = MediaMonitor.currentState
+                if (revertCur.source.contains("Sonos", ignoreCase = true) && revertCur.title.isNotBlank()) {
+                    MediaMonitor.update(
+                        isPlaying = wasPlaying,
+                        title = revertCur.title,
+                        artist = revertCur.artist,
+                        album = revertCur.album,
+                        art = revertCur.art,
+                        source = revertCur.source,
+                        deviceName = revertCur.deviceName,
+                        volume = revertCur.volume,
+                        elapsedSec = (frozenPositionMs / 1000L).toInt(),
+                        durationSec = (currentDurationMs / 1000L).toInt(),
+                        positionMs = frozenPositionMs,
+                        durationMs = currentDurationMs,
+                        subLabel = revertCur.subLabel,
+                        groupLabel = revertCur.groupLabel,
+                        shuffleEnabled = revertCur.shuffleEnabled,
+                        repeatEnabled = revertCur.repeatEnabled,
+                        sleepTimerSec = revertCur.sleepTimerSec,
+                        canSeek = revertCur.canSeek,
+                        trackUri = revertCur.trackUri,
+                        audioQuality = revertCur.audioQuality,
+                    )
+                }
+                return@execute
+            }
+
+            try { Thread.sleep(250L) } catch (_: InterruptedException) {}
+            if (optimisticPlayPauseSeq.get() != seq) return@execute
+            confirmCoordinatorTransportState(coordIp, seq)
+        }
+    }
+
+    private fun confirmCoordinatorTransportState(coordIp: String, seq: Long) {
+        val stateXml = sendSoap(
+            ip = coordIp,
+            endpoint = "/MediaRenderer/AVTransport/Control",
+            service = "AVTransport:1",
+            action = "GetTransportInfo",
+            bodyXml = "<InstanceID>0</InstanceID>",
+            timeoutMs = 1000,
+        ) ?: return
+        if (optimisticPlayPauseSeq.get() != seq) return
+
+        val rawState = extractTag(stateXml, "CurrentTransportState")
+        val decision = parseCurrentTransportState(rawState)
+        if (rawState.trim().equals("TRANSITIONING", ignoreCase = true)) {
+            return
+        }
+
+        val posXml = if (decision.shouldQueryPosition) {
+            sendSoap(
+                ip = coordIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "GetPositionInfo",
+                bodyXml = "<InstanceID>0</InstanceID>",
+                timeoutMs = 1000,
+            )
+        } else null
+        if (optimisticPlayPauseSeq.get() != seq) return
+
+        val spk = speakers[coordIp]
+        val elapsedSec = when {
+            decision.resetPosition -> 0
+            posXml != null -> parseHmsSeconds(extractTag(posXml, "RelTime"))
+            else -> spk?.elapsedSec ?: 0
+        }
+        val durationSec = when {
+            decision.resetPosition -> 0
+            posXml != null -> parseHmsSeconds(extractTag(posXml, "TrackDuration"))
+            else -> spk?.durationSec ?: 0
+        }
+        spk?.isPlaying = decision.isPlaying
+        spk?.elapsedSec = elapsedSec
+        spk?.durationSec = durationSec
+        wasPlayingSonos = decision.isPlaying
+        optimisticPlayPauseUntilMs = 0L
+
+        val cur = MediaMonitor.currentState
+        if (cur.source.contains("Sonos", ignoreCase = true) && cur.title.isNotBlank()) {
+            MediaMonitor.update(
+                isPlaying = decision.isPlaying,
+                title = cur.title,
+                artist = cur.artist,
+                album = cur.album,
+                art = cur.art,
+                source = cur.source,
+                deviceName = cur.deviceName,
+                volume = cur.volume,
+                elapsedSec = elapsedSec,
+                durationSec = durationSec,
+                positionMs = elapsedSec * 1000L,
+                durationMs = durationSec * 1000L,
+                subLabel = cur.subLabel,
+                groupLabel = cur.groupLabel,
+                shuffleEnabled = cur.shuffleEnabled,
+                repeatEnabled = cur.repeatEnabled,
+                sleepTimerSec = cur.sleepTimerSec,
+                canSeek = durationSec > 0 && cur.canSeek,
+                trackUri = cur.trackUri,
+                audioQuality = cur.audioQuality,
+            )
+        }
     }
 
     fun next(ip: String) {
         sendSoap(
-            ip = ip,
+            ip = resolveCoordinatorIp(ip),
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Next",
@@ -654,7 +1094,7 @@ object SonosMonitor {
 
     fun prev(ip: String) {
         sendSoap(
-            ip = ip,
+            ip = resolveCoordinatorIp(ip),
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Previous",
@@ -849,7 +1289,7 @@ object SonosMonitor {
     fun seekToSeconds(ip: String, seconds: Int) {
         val target = formatHmsSeconds(seconds.coerceAtLeast(0))
         sendSoap(
-            ip = ip,
+            ip = resolveCoordinatorIp(ip),
             endpoint = "/MediaRenderer/AVTransport/Control",
             service = "AVTransport:1",
             action = "Seek",
@@ -964,13 +1404,20 @@ object SonosMonitor {
 
     fun getActiveGroupLabel(): String {
         val activeIp = activeSpeakerIp
-        val active = activeIp?.let { speakers[it] } ?: speakers.values.firstOrNull { it.isPlaying } ?: return "Sonos"
+        val active = activeIp?.let { speakers[it] }?.takeIf { !it.invisible }
+            ?: speakers.values.firstOrNull { !it.invisible && it.isPlaying }
+            ?: speakers.values.firstOrNull { !it.invisible && it.isCoordinator }
+            ?: speakers.values.firstOrNull { !it.invisible }
+            ?: return "Sonos"
         val coord = active.coordinatorUuid.ifEmpty { active.uuid }
         if (coord.isEmpty()) return active.roomName
-        val members = speakers.values.filter { it.coordinatorUuid == coord || it.uuid == coord }
-            .sortedByDescending { it.isCoordinator }
+        val members = speakers.values
+            .filter { !it.invisible && (it.coordinatorUuid == coord || it.uuid == coord) }
+            .sortedByDescending { it.uuid == coord || it.isCoordinator }
         if (members.size <= 1) return active.roomName
-        val others = members.filter { it.ip != active.ip }.joinToString(", ") { it.roomName }
+        val others = members.filter {
+            if (active.uuid.isNotEmpty() && it.uuid.isNotEmpty()) it.uuid != active.uuid else it.ip != active.ip
+        }.joinToString(", ") { it.roomName }
         return if (others.isNotEmpty()) "${active.roomName} + $others (${members.size})" else active.roomName
     }
 
@@ -980,6 +1427,7 @@ object SonosMonitor {
         val seenRooms = HashSet<String>()
         val out = ArrayList<SpeakerSummary>(list.size)
         for (s in list) {
+            if (s.invisible) continue
             val uKey = s.uuid.trim()
             val rKey = s.roomName.trim().lowercase()
             if (uKey.isNotEmpty() && !seenUuids.add(uKey)) continue
@@ -991,12 +1439,20 @@ object SonosMonitor {
 
     fun getSpeakersSnapshot(): List<SpeakerSummary> {
         val activeIp = activeSpeakerIp
-        val active = activeIp?.let { speakers[it] } ?: speakers.values.firstOrNull { it.isPlaying }
+        val visibleSpeakers = speakers.values.filter { !it.invisible }
+        val active = activeIp?.let { speakers[it] }?.takeIf { !it.invisible }
+            ?: visibleSpeakers.firstOrNull { it.isPlaying }
         val activeCoord = active?.let { it.coordinatorUuid.ifEmpty { it.uuid } } ?: ""
-        return speakers.values.map { s ->
-            val joined = activeCoord.isNotEmpty() && (s.coordinatorUuid == activeCoord || s.uuid == activeCoord)
+        return visibleSpeakers.map { s ->
+            val sCoord = s.coordinatorUuid.ifEmpty { s.uuid }
+            val joined = activeCoord.isNotEmpty() && (sCoord == activeCoord || s.uuid == activeCoord)
+            val isActiveRoom = if (active != null && active.uuid.isNotEmpty() && s.uuid.isNotEmpty()) {
+                s.uuid == active.uuid
+            } else {
+                s.ip == activeIp
+            }
             val sub = when {
-                s.ip == activeIp || (s.isCoordinator && s.isPlaying) -> "Coordinator · Playing"
+                isActiveRoom || (s.isCoordinator && s.isPlaying) -> "Coordinator · Playing"
                 joined -> "Grouped"
                 s.isPlaying -> "Playing separately"
                 else -> "Idle"
@@ -1005,11 +1461,13 @@ object SonosMonitor {
                 ip = s.ip,
                 uuid = s.uuid,
                 roomName = s.roomName,
-                isCoordinator = s.ip == activeIp || (s.isCoordinator && joined),
+                isCoordinator = isActiveRoom || (s.isCoordinator && joined),
                 isJoinedToActive = joined,
                 isPlaying = s.isPlaying,
                 volume = s.volume,
                 subtitle = sub,
+                coordinatorUuid = sCoord,
+                invisible = s.invisible,
             )
         }.sortedWith(compareByDescending<SpeakerSummary> { it.isCoordinator }.thenByDescending { it.isJoinedToActive }.thenBy { it.roomName })
     }
@@ -1033,6 +1491,481 @@ object SonosMonitor {
             mainHandler.post { onResult(snap) }
         }
     }
+
+    internal fun applyOptimisticGroupChange(
+        memberUuid: String,
+        memberIp: String,
+        expectedCoordinatorUuid: String,
+    ): String {
+        val key = memberUuid.ifEmpty { memberIp }
+        val spk = (if (memberUuid.isNotEmpty()) speakers.values.firstOrNull { it.uuid == memberUuid } else null)
+            ?: speakers[memberIp]
+        val previousCoord = spk?.coordinatorUuid?.ifEmpty { spk.uuid } ?: memberUuid
+        if (key.isNotEmpty() && expectedCoordinatorUuid.isNotEmpty()) {
+            optimisticOverrides[key] = OptimisticGroupOverride(
+                expectedCoordinatorUuid = expectedCoordinatorUuid,
+                expiresAtMs = clockMs() + OPTIMISTIC_SETTLE_WINDOW_MS,
+            )
+        }
+        if (spk != null && expectedCoordinatorUuid.isNotEmpty()) {
+            spk.coordinatorUuid = expectedCoordinatorUuid
+            spk.isCoordinator = (spk.uuid == expectedCoordinatorUuid)
+        }
+        notifyStateListeners()
+        return previousCoord
+    }
+
+    internal fun revertOptimisticGroupChange(
+        memberUuid: String,
+        memberIp: String,
+        previousCoordinatorUuid: String,
+    ) {
+        val key = memberUuid.ifEmpty { memberIp }
+        optimisticOverrides.remove(key)
+        val spk = (if (memberUuid.isNotEmpty()) speakers.values.firstOrNull { it.uuid == memberUuid } else null)
+            ?: speakers[memberIp]
+        if (spk != null && previousCoordinatorUuid.isNotEmpty()) {
+            spk.coordinatorUuid = previousCoordinatorUuid
+            spk.isCoordinator = (spk.uuid == previousCoordinatorUuid)
+        }
+        notifyStateListeners()
+    }
+
+    fun joinSpeakerToGroup(
+        memberIp: String,
+        coordinatorUuid: String,
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
+        if (memberIp.isBlank() || coordinatorUuid.isBlank()) {
+            mainHandler.post { onDone?.invoke(false) }
+            return
+        }
+        val memberSpk = speakers[memberIp]
+        val memberUuid = memberSpk?.uuid.orEmpty()
+        val previousCoord = applyOptimisticGroupChange(memberUuid, memberIp, coordinatorUuid)
+        actionExecutor.execute {
+            val res = sendSoap(
+                ip = memberIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "SetAVTransportURI",
+                bodyXml = buildJoinGroupSoapBody(coordinatorUuid),
+            )
+            var ok = false
+            if (res != null) {
+                ok = confirmTopologyForMember(
+                    memberIp = memberIp,
+                    memberUuid = memberUuid,
+                    expectedCoordinatorUuid = coordinatorUuid,
+                )
+            }
+            if (ok) {
+                refreshGroupVolumesSync(coordinatorUuid)
+                syncMediaMonitorGroupLabelAndVolume()
+            } else {
+                revertOptimisticGroupChange(memberUuid, memberIp, previousCoord)
+            }
+            notifyStateListeners()
+            mainHandler.post {
+                onDone?.invoke(ok)
+            }
+        }
+    }
+
+    fun ungroupSpeaker(
+        memberIp: String,
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
+        if (memberIp.isBlank()) {
+            mainHandler.post { onDone?.invoke(false) }
+            return
+        }
+        val memberSpk = speakers[memberIp]
+        val memberUuid = memberSpk?.uuid.orEmpty()
+        val coordUuid = memberSpk?.coordinatorUuid?.ifEmpty { memberUuid }.orEmpty()
+        val isGroupCoordinator = memberSpk != null && (memberSpk.isCoordinator || (memberUuid.isNotEmpty() && memberUuid == coordUuid))
+        val groupMembers = if (coordUuid.isNotEmpty()) {
+            speakers.values.filter { !it.invisible && (it.coordinatorUuid == coordUuid || it.uuid == coordUuid) }
+        } else emptyList()
+        if (isGroupCoordinator && groupMembers.size > 1) {
+            ungroupCoordinator(memberIp, onDone)
+            return
+        }
+        val previousCoord = applyOptimisticGroupChange(memberUuid, memberIp, memberUuid)
+        actionExecutor.execute {
+            val res = sendSoap(
+                ip = memberIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "BecomeCoordinatorOfStandaloneGroup",
+                bodyXml = buildUngroupSoapBody(),
+            )
+            var ok = false
+            if (res != null) {
+                ok = confirmTopologyForMember(
+                    memberIp = memberIp,
+                    memberUuid = memberUuid,
+                    expectedCoordinatorUuid = memberUuid,
+                )
+            }
+            if (ok) {
+                refreshGroupVolumesSync(previousCoord)
+                refreshGroupVolumesSync(memberUuid)
+                syncMediaMonitorGroupLabelAndVolume()
+            } else {
+                revertOptimisticGroupChange(memberUuid, memberIp, previousCoord)
+            }
+            notifyStateListeners()
+            mainHandler.post {
+                onDone?.invoke(ok)
+            }
+        }
+    }
+
+    fun ungroupCoordinator(
+        coordinatorIp: String,
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
+        val oldCoord = speakers[coordinatorIp]
+        if (coordinatorIp.isBlank() || oldCoord == null) {
+            mainHandler.post { onDone?.invoke(false) }
+            return
+        }
+        val oldCoordUuid = oldCoord.coordinatorUuid.ifEmpty { oldCoord.uuid }
+        val otherGroupMembers = speakers.values
+            .filter { !it.invisible && (it.coordinatorUuid == oldCoordUuid || it.uuid == oldCoordUuid) && it.ip != oldCoord.ip && it.uuid.isNotEmpty() }
+            .sortedBy { it.roomName }
+        val newCoordinator = otherGroupMembers.firstOrNull()
+        if (newCoordinator == null) {
+            mainHandler.post { onDone?.invoke(false) }
+            return
+        }
+
+        val prevActiveIp = activeSpeakerIp
+        val prevActiveCoordUuid = activeCoordinatorUuid
+        val prevPinnedIp = pinnedSpeakerIp
+        val prevWasPlaying = oldCoord.isPlaying || wasPlayingSonos
+        val prevStates = (listOf(oldCoord) + otherGroupMembers).map { Triple(it, it.coordinatorUuid, it.isCoordinator) }
+
+        val settleUntil = clockMs() + OPTIMISTIC_SETTLE_WINDOW_MS
+        coordinatorHandoffUntilMs = settleUntil
+        val oldKey = oldCoord.uuid.ifEmpty { oldCoord.ip }
+        if (oldCoord.uuid.isNotEmpty()) {
+            optimisticOverrides[oldKey] = OptimisticGroupOverride(oldCoord.uuid, settleUntil)
+            oldCoord.coordinatorUuid = oldCoord.uuid
+        }
+        oldCoord.isCoordinator = true
+        oldCoord.isPlaying = false
+
+        for (m in otherGroupMembers) {
+            val mKey = m.uuid.ifEmpty { m.ip }
+            optimisticOverrides[mKey] = OptimisticGroupOverride(newCoordinator.uuid, settleUntil)
+            m.coordinatorUuid = newCoordinator.uuid
+            m.isCoordinator = (m.uuid == newCoordinator.uuid)
+        }
+        newCoordinator.isPlaying = prevWasPlaying
+        activeSpeakerIp = newCoordinator.ip
+        activeCoordinatorUuid = newCoordinator.uuid
+        if (pinnedSpeakerIp == oldCoord.ip) {
+            pinnedSpeakerIp = newCoordinator.ip
+        }
+        notifyStateListeners()
+
+        actionExecutor.execute {
+            val delegated = sendSoap(
+                ip = oldCoord.ip,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "DelegateGroupCoordinationTo",
+                bodyXml = buildDelegateGroupCoordinationSoapBody(newCoordinator.uuid, rejoinGroup = false),
+            )
+            val fallbackRes = if (delegated == null) {
+                sendSoap(
+                    ip = oldCoord.ip,
+                    endpoint = "/MediaRenderer/AVTransport/Control",
+                    service = "AVTransport:1",
+                    action = "BecomeCoordinatorOfStandaloneGroup",
+                    bodyXml = buildUngroupSoapBody(),
+                )
+            } else null
+
+            val ok = delegated != null || fallbackRes != null
+            if (ok) {
+                confirmTopologyForMember(
+                    memberIp = newCoordinator.ip,
+                    memberUuid = newCoordinator.uuid,
+                    expectedCoordinatorUuid = newCoordinator.uuid,
+                )
+                pollSingleCoordinatorImmediately(newCoordinator)
+                refreshGroupVolumesSync(newCoordinator.uuid)
+                syncMediaMonitorGroupLabelAndVolume()
+            } else {
+                coordinatorHandoffUntilMs = 0L
+                optimisticOverrides.remove(oldKey)
+                for (m in otherGroupMembers) {
+                    optimisticOverrides.remove(m.uuid.ifEmpty { m.ip })
+                }
+                for ((spk, prevCoord, prevIsCoord) in prevStates) {
+                    spk.coordinatorUuid = prevCoord
+                    spk.isCoordinator = prevIsCoord
+                }
+                oldCoord.isPlaying = prevWasPlaying
+                newCoordinator.isPlaying = false
+                activeSpeakerIp = prevActiveIp
+                activeCoordinatorUuid = prevActiveCoordUuid
+                pinnedSpeakerIp = prevPinnedIp
+            }
+            notifyStateListeners()
+            mainHandler.post {
+                onDone?.invoke(ok)
+            }
+        }
+    }
+
+    private fun pollSingleCoordinatorImmediately(coordinator: Speaker) {
+        val stateXml = sendSoap(
+            ip = coordinator.ip,
+            endpoint = "/MediaRenderer/AVTransport/Control",
+            service = "AVTransport:1",
+            action = "GetTransportInfo",
+            bodyXml = "<InstanceID>0</InstanceID>",
+            timeoutMs = 1000,
+        ) ?: return
+        val transportState = extractTag(stateXml, "CurrentTransportState")
+        val decision = parseCurrentTransportState(transportState)
+        val isPlaying = decision.isPlaying
+        val posXml = sendSoap(
+            ip = coordinator.ip,
+            endpoint = "/MediaRenderer/AVTransport/Control",
+            service = "AVTransport:1",
+            action = "GetPositionInfo",
+            bodyXml = "<InstanceID>0</InstanceID>",
+            timeoutMs = 1500,
+        )
+        if (posXml != null) {
+            val trackUri = extractTag(posXml, "TrackURI").ifEmpty { extractTag(posXml, "URI") }
+            val decodedMeta = unescapeXml(extractTag(posXml, "TrackMetaData"))
+            val trackTitle = extractMetadataTag(decodedMeta, "dc:title")
+            if (!shouldIgnoreTrack(trackUri, trackTitle, isPlaying)) {
+                coordinator.isPlaying = isPlaying
+                coordinator.trackUri = trackUri
+                coordinator.trackMetaXml = decodedMeta
+                coordinator.audioQuality = extractAudioQualityBadge(decodedMeta, trackUri)
+                coordinator.queueTrackNumber = extractTag(posXml, "Track").toIntOrNull() ?: 0
+                coordinator.title = trackTitle
+                coordinator.artist = extractMetadataTag(decodedMeta, "dc:creator").ifEmpty {
+                    extractMetadataTag(decodedMeta, "r:albumArtist")
+                }
+                coordinator.album = sanitizeAlbumText(extractTag(decodedMeta, "upnp:album"))
+                coordinator.elapsedSec = parseHmsSeconds(extractTag(posXml, "RelTime"))
+                coordinator.durationSec = parseHmsSeconds(extractTag(posXml, "TrackDuration"))
+                val rawArtPath = extractTag(decodedMeta, "upnp:albumArtURI").ifEmpty {
+                    extractTag(decodedMeta, "r:albumArtURI")
+                }
+                val artPath = unescapeXml(rawArtPath).replace("&amp;", "&")
+                if (artPath.isNotEmpty()) {
+                    val fullArtUrl = if (artPath.startsWith("http")) artPath else "${httpBaseForIp(coordinator.ip)}$artPath"
+                    if (fullArtUrl != coordinator.artUrl || coordinator.artBitmap == null) {
+                        coordinator.artUrl = fullArtUrl
+                        coordinator.artBitmap = fetchBitmap(fullArtUrl)
+                    }
+                }
+            }
+        }
+        val current = MediaMonitor.currentState
+        if (coordinator.title.isNotEmpty() || isPlaying) {
+            val isShuffle = coordinator.playMode.contains("SHUFFLE", ignoreCase = true)
+            val isRepeat = coordinator.playMode.contains("REPEAT", ignoreCase = true)
+            MediaMonitor.update(
+                isPlaying = isPlaying,
+                title = coordinator.title.ifEmpty { current.title },
+                artist = coordinator.artist.ifEmpty { current.artist },
+                album = coordinator.album.ifEmpty { current.album },
+                art = coordinator.artBitmap ?: current.art,
+                source = "Sonos",
+                deviceName = "${coordinator.roomName} Sonos",
+                volume = getActiveGroupAverageVolume(),
+                elapsedSec = coordinator.elapsedSec,
+                durationSec = coordinator.durationSec,
+                positionMs = coordinator.elapsedSec * 1000L,
+                durationMs = coordinator.durationSec * 1000L,
+                subLabel = detectSourceSubLabel(coordinator.trackUri).ifEmpty { current.subLabel },
+                groupLabel = getActiveGroupLabel(),
+                shuffleEnabled = isShuffle,
+                repeatEnabled = isRepeat,
+                sleepTimerSec = coordinator.sleepTimerSec,
+                canSeek = coordinator.durationSec > 0 && !isVirtualLineInUri(coordinator.trackUri),
+                trackUri = coordinator.trackUri,
+                sonosMeta = coordinator.trackMetaXml,
+                audioQuality = coordinator.audioQuality,
+            )
+        }
+    }
+
+    private fun confirmTopologyForMember(
+        memberIp: String,
+        memberUuid: String,
+        expectedCoordinatorUuid: String,
+    ): Boolean {
+        val delays = retryDelaysMs
+        val attempts = 1 + delays.size
+        for (attempt in 0 until attempts) {
+            if (attempt > 0) {
+                val delayMs = delays[attempt - 1]
+                if (delayMs > 0) {
+                    try {
+                        Thread.sleep(delayMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
+            }
+            val groups = fetchZoneGroupStateWithFallback(preferredIp = memberIp)
+            if (groups != null) {
+                val matchedMember = groups.firstNotNullOfOrNull { g ->
+                    val found = g.members.firstOrNull { m ->
+                        !m.invisible && (if (memberUuid.isNotEmpty() && m.uuid.isNotEmpty()) m.uuid == memberUuid else m.ip == memberIp)
+                    }
+                    if (found != null) g to found else null
+                }
+                if (matchedMember != null) {
+                    val (group, _) = matchedMember
+                    val converged = if (expectedCoordinatorUuid.isNotEmpty()) {
+                        group.coordinatorUuid == expectedCoordinatorUuid
+                    } else {
+                        group.coordinatorUuid == matchedMember.second.uuid
+                    }
+                    if (converged) {
+                        applyZoneGroupState(groups)
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun refreshGroupVolumesSync(coordinatorUuid: String) {
+        if (coordinatorUuid.isEmpty()) return
+        val groupMembers = speakers.values.filter {
+            !it.invisible && (it.coordinatorUuid == coordinatorUuid || it.uuid == coordinatorUuid)
+        }
+        for (s in groupMembers) {
+            val volXml = sendSoap(
+                ip = s.ip,
+                endpoint = "/MediaRenderer/RenderingControl/Control",
+                service = "RenderingControl:1",
+                action = "GetVolume",
+                bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel>"
+            )
+            if (volXml != null) {
+                s.volume = extractTag(volXml, "CurrentVolume").toIntOrNull() ?: s.volume
+            }
+        }
+        if (groupMembers.size > 1) {
+            val coordSpk = groupMembers.firstOrNull { it.uuid == coordinatorUuid || it.isCoordinator }
+            if (coordSpk != null) {
+                sendSoap(
+                    ip = coordSpk.ip,
+                    endpoint = "/MediaRenderer/GroupRenderingControl/Control",
+                    service = "GroupRenderingControl:1",
+                    action = "GetGroupVolume",
+                    bodyXml = "<InstanceID>0</InstanceID>",
+                )
+            }
+        }
+    }
+
+    private fun syncMediaMonitorGroupLabelAndVolume() {
+        val current = MediaMonitor.currentState
+        if (MediaMonitor.classifySource(current.source, current.packageName) == MediaMonitor.PlaybackOrigin.SONOS) {
+            MediaMonitor.update(
+                isPlaying = current.isPlaying,
+                title = current.title,
+                artist = current.artist,
+                album = current.album,
+                art = current.art,
+                source = current.source,
+                packageName = current.packageName,
+                deviceName = current.deviceName,
+                volume = getActiveGroupAverageVolume(),
+                groupLabel = getActiveGroupLabel(),
+                audioQuality = current.audioQuality,
+                subLabel = current.subLabel,
+                trackUri = current.trackUri,
+            )
+        }
+    }
+
+    fun setGroupVolume(
+        coordinatorIp: String,
+        volumePct: Int,
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
+        val clamped = volumePct.coerceIn(0, 100)
+        actionExecutor.execute {
+            val coordIp = resolveCoordinatorIp(coordinatorIp)
+            val spk = speakers[coordIp]
+            val coordUuid = spk?.coordinatorUuid?.ifEmpty { spk.uuid } ?: ""
+            val groupMembers = if (coordUuid.isNotEmpty()) {
+                speakers.values.filter { it.coordinatorUuid == coordUuid || it.uuid == coordUuid }
+            } else {
+                listOfNotNull(spk)
+            }
+            val groupRes = if (groupMembers.size > 1) {
+                sendSoap(
+                    ip = coordIp,
+                    endpoint = "/MediaRenderer/GroupRenderingControl/Control",
+                    service = "GroupRenderingControl:1",
+                    action = "SnapshotGroupVolume",
+                    bodyXml = buildSnapshotGroupVolumeSoapBody(),
+                )
+                sendSoap(
+                    ip = coordIp,
+                    endpoint = "/MediaRenderer/GroupRenderingControl/Control",
+                    service = "GroupRenderingControl:1",
+                    action = "SetGroupVolume",
+                    bodyXml = buildSetGroupVolumeSoapBody(clamped),
+                )
+            } else null
+            val ok = if (groupRes != null) {
+                groupMembers.forEach { it.volume = clamped }
+                true
+            } else {
+                val singleRes = sendSoap(
+                    ip = coordIp,
+                    endpoint = "/MediaRenderer/RenderingControl/Control",
+                    service = "RenderingControl:1",
+                    action = "SetVolume",
+                    bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>$clamped</DesiredVolume>",
+                )
+                if (singleRes != null) {
+                    spk?.volume = clamped
+                    true
+                } else {
+                    false
+                }
+            }
+            mainHandler.post { onDone?.invoke(ok) }
+        }
+    }
+
+    internal fun buildJoinGroupSoapBody(coordinatorUuid: String): String =
+        "<InstanceID>0</InstanceID><CurrentURI>x-rincon:${escapeXml(coordinatorUuid)}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
+
+    internal fun buildUngroupSoapBody(): String = "<InstanceID>0</InstanceID>"
+
+    internal fun buildDelegateGroupCoordinationSoapBody(
+        newCoordinatorUuid: String,
+        rejoinGroup: Boolean = false,
+    ): String =
+        "<InstanceID>0</InstanceID><NewCoordinator>${escapeXml(newCoordinatorUuid)}</NewCoordinator><RejoinGroup>${if (rejoinGroup) "true" else "false"}</RejoinGroup>"
+
+    internal fun buildSnapshotGroupVolumeSoapBody(): String = "<InstanceID>0</InstanceID>"
+
+    internal fun buildSetGroupVolumeSoapBody(volumePct: Int): String =
+        "<InstanceID>0</InstanceID><DesiredVolume>${volumePct.coerceIn(0, 100)}</DesiredVolume>"
 
     fun joinSpeakerToActive(targetIp: String, onDone: (() -> Unit)? = null) {
         actionExecutor.execute {
@@ -1154,12 +2087,69 @@ object SonosMonitor {
         }
     }
 
+    fun browseLibraryPage(
+        speakerIp: String?,
+        objectId: String,
+        startingIndex: Int = 0,
+        requestedCount: Int = 50,
+        onResult: (BrowsePage) -> Unit,
+    ) {
+        libraryExecutor.execute {
+            val primaryIp = speakerIp?.takeIf { speakers.containsKey(it) } ?: preferredBrowseIp()
+            if (primaryIp == null) {
+                Log.w(TAG, "browseLibraryPage($objectId): no speaker IP available")
+                mainHandler.post { onResult(BrowsePage(emptyList(), startingIndex, 0, 0)) }
+                return@execute
+            }
+            var usedIp = primaryIp
+            var page = browseContentDirectoryPageSync(
+                ip = primaryIp,
+                objectId = objectId,
+                count = requestedCount.coerceIn(1, 100),
+                startIndex = startingIndex.coerceAtLeast(0),
+            )
+            if (page.items.isEmpty() && startingIndex == 0) {
+                val fallbackIp = preferredBrowseIp()?.takeIf { it != primaryIp }
+                    ?: speakers.values.firstOrNull { it.ip != primaryIp }?.ip
+                if (fallbackIp != null) {
+                    val retry = browseContentDirectoryPageSync(
+                        ip = fallbackIp,
+                        objectId = objectId,
+                        count = requestedCount.coerceIn(1, 100),
+                        startIndex = 0,
+                    )
+                    if (retry.items.isNotEmpty()) {
+                        usedIp = fallbackIp
+                        page = retry
+                    }
+                }
+            }
+            if (page.items.isEmpty() && objectId == "FV:2" && startingIndex == 0 && cachedFavorites.isNotEmpty()) {
+                page = BrowsePage(cachedFavorites, 0, cachedFavorites.size, cachedFavorites.size)
+            }
+            Log.i(TAG, "browseLibraryPage($objectId) ip=$usedIp start=$startingIndex returned=${page.items.size} total=${page.totalMatches}")
+            if (objectId == "FV:2" && startingIndex == 0 && page.items.isNotEmpty()) {
+                cachedFavorites = page.items
+            } else if (objectId == "Q:0" && startingIndex == 0 && page.items.isNotEmpty()) {
+                cachedQueue = page.items
+            }
+            mainHandler.post { onResult(page) }
+        }
+    }
+
     private fun browseContentDirectorySync(
         ip: String,
         objectId: String,
         count: Int,
         startIndex: Int = 0,
-    ): List<BrowseItem> {
+    ): List<BrowseItem> = browseContentDirectoryPageSync(ip, objectId, count, startIndex).items
+
+    private fun browseContentDirectoryPageSync(
+        ip: String,
+        objectId: String,
+        count: Int,
+        startIndex: Int = 0,
+    ): BrowsePage {
         val resp = sendSoap(
             ip = ip,
             endpoint = "/MediaServer/ContentDirectory/Control",
@@ -1170,11 +2160,14 @@ object SonosMonitor {
                 "<Filter>*</Filter>" +
                 "<StartingIndex>${startIndex.coerceAtLeast(0)}</StartingIndex>" +
                 "<RequestedCount>$count</RequestedCount>" +
-                "<SortCriteria></SortCriteria>"
-        ) ?: return emptyList()
-        val rawResult = extractTag(resp, "Result")
-        if (rawResult.isEmpty()) return emptyList()
-        return parseDidlBrowseItems(unescapeXml(rawResult), ip, startIndex)
+                "<SortCriteria></SortCriteria>",
+            timeoutMs = 5000,
+        )
+        if (resp == null) {
+            Log.w(TAG, "ContentDirectory Browse null response ip=$ip objectId=$objectId start=$startIndex")
+            return BrowsePage(emptyList(), startIndex, 0, 0)
+        }
+        return parseContentDirectoryBrowseResponse(resp, ip, startIndex)
     }
 
     fun jumpToQueueTrackAsync(trackNumber1Based: Int) {
@@ -1195,14 +2188,54 @@ object SonosMonitor {
         if (uri.isBlank()) return
         actionExecutor.execute {
             val ip = preferredBrowseIp() ?: return@execute
-            playUriSync(ip, uri, metaXml)
+            playUriSync(resolveCoordinatorIp(ip), uri, metaXml)
         }
     }
 
-    private fun playUriSync(ip: String, uri: String, metaXml: String = "") {
-        if (uri.isBlank()) return
+    fun playUriOnSpeakerAsync(
+        targetIp: String?,
+        uri: String,
+        metaXml: String = "",
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        if (uri.isBlank()) {
+            mainHandler.post { onResult?.invoke(false) }
+            return
+        }
+        actionExecutor.execute {
+            val rawIp = targetIp?.takeIf { speakers.containsKey(it) } ?: preferredBrowseIp()
+            if (rawIp == null) {
+                mainHandler.post { onResult?.invoke(false) }
+                return@execute
+            }
+            val coordIp = resolveCoordinatorIp(rawIp)
+            pinnedSpeakerIp = coordIp
+            activeSpeakerIp = coordIp
+            val ok = playUriSync(coordIp, uri, metaXml)
+            if (ok) {
+                try {
+                    Thread.sleep(250L)
+                } catch (_: InterruptedException) {}
+                pollSpeakers()
+            }
+            mainHandler.post {
+                onSpeakersDiscovered?.invoke()
+                onResult?.invoke(ok)
+            }
+        }
+    }
+
+    private fun playUriSync(ip: String, uri: String, metaXml: String = ""): Boolean {
+        if (uri.isBlank()) return false
         val spk = speakers[ip]
         if (isQueueableFavoriteUri(uri) && spk != null && spk.uuid.isNotEmpty()) {
+            sendSoap(
+                ip = ip,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "RemoveAllTracksFromQueue",
+                bodyXml = "<InstanceID>0</InstanceID>",
+            )
             val addRes = sendSoap(
                 ip = ip,
                 endpoint = "/MediaRenderer/AVTransport/Control",
@@ -1212,18 +2245,18 @@ object SonosMonitor {
                     "<EnqueuedURI>${escapeXml(uri)}</EnqueuedURI>" +
                     "<EnqueuedURIMetaData>${escapeXml(metaXml)}</EnqueuedURIMetaData>" +
                     "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>" +
-                    "<EnqueueAsNext>1</EnqueueAsNext>"
+                    "<EnqueueAsNext>0</EnqueueAsNext>"
             )
-            val firstTrack = addRes?.let { extractTag(it, "FirstTrackNumberEnqueued").toIntOrNull() } ?: 0
-            val coordUuid = spk.coordinatorUuid.ifEmpty { spk.uuid }
-            sendSoap(
-                ip = ip,
-                endpoint = "/MediaRenderer/AVTransport/Control",
-                service = "AVTransport:1",
-                action = "SetAVTransportURI",
-                bodyXml = "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:${escapeXml(coordUuid)}#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
-            )
-            if (firstTrack > 0) {
+            if (addRes != null) {
+                val firstTrack = (extractTag(addRes, "FirstTrackNumberEnqueued").toIntOrNull() ?: 1).coerceAtLeast(1)
+                val coordUuid = spk.coordinatorUuid.ifEmpty { spk.uuid }
+                sendSoap(
+                    ip = ip,
+                    endpoint = "/MediaRenderer/AVTransport/Control",
+                    service = "AVTransport:1",
+                    action = "SetAVTransportURI",
+                    bodyXml = "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:${escapeXml(coordUuid)}#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
+                )
                 sendSoap(
                     ip = ip,
                     endpoint = "/MediaRenderer/AVTransport/Control",
@@ -1231,49 +2264,114 @@ object SonosMonitor {
                     action = "Seek",
                     bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>$firstTrack</Target>"
                 )
+                val playRes = sendSoap(
+                    ip = ip,
+                    endpoint = "/MediaRenderer/AVTransport/Control",
+                    service = "AVTransport:1",
+                    action = "Play",
+                    bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>"
+                )
+                return playRes != null
             }
-            play(ip)
-        } else {
-            sendSoap(
-                ip = ip,
-                endpoint = "/MediaRenderer/AVTransport/Control",
-                service = "AVTransport:1",
-                action = "SetAVTransportURI",
-                bodyXml = "<InstanceID>0</InstanceID>" +
-                    "<CurrentURI>${escapeXml(uri)}</CurrentURI>" +
-                    "<CurrentURIMetaData>${escapeXml(metaXml)}</CurrentURIMetaData>"
-            )
-            play(ip)
         }
+        val setRes = sendSoap(
+            ip = ip,
+            endpoint = "/MediaRenderer/AVTransport/Control",
+            service = "AVTransport:1",
+            action = "SetAVTransportURI",
+            bodyXml = "<InstanceID>0</InstanceID>" +
+                "<CurrentURI>${escapeXml(uri)}</CurrentURI>" +
+                "<CurrentURIMetaData>${escapeXml(metaXml)}</CurrentURIMetaData>"
+        )
+        val playRes = sendSoap(
+            ip = ip,
+            endpoint = "/MediaRenderer/AVTransport/Control",
+            service = "AVTransport:1",
+            action = "Play",
+            bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>"
+        )
+        return setRes != null && playRes != null
+    }
+
+    private fun fetchZoneGroupStateWithFallback(preferredIp: String? = null): List<ZoneGroupInfo>? {
+        val candidates = ArrayList<String>(speakers.size + 1)
+        preferredIp?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        activeSpeakerIp?.takeIf { it.isNotBlank() && it !in candidates }?.let { candidates.add(it) }
+        for (k in speakers.keys) {
+            if (k !in candidates) candidates.add(k)
+        }
+        var xml: String? = null
+        for (probeIp in candidates) {
+            xml = sendSoap(
+                ip = probeIp,
+                endpoint = "/ZoneGroupTopology/Control",
+                service = "ZoneGroupTopology:1",
+                action = "GetZoneGroupState",
+                bodyXml = ""
+            )
+            if (xml != null) break
+        }
+        if (xml == null) return null
+        val rawState = extractTag(xml, "ZoneGroupState")
+        if (rawState.isEmpty()) return null
+        return parseZoneGroupStateXml(unescapeXml(rawState))
     }
 
     private fun refreshTopologyInternal() {
-        val probeIp = activeSpeakerIp ?: speakers.keys.firstOrNull() ?: return
-        val xml = sendSoap(
-            ip = probeIp,
-            endpoint = "/ZoneGroupTopology/Control",
-            service = "ZoneGroupTopology:1",
-            action = "GetZoneGroupState",
-            bodyXml = ""
-        ) ?: return
-        val rawState = extractTag(xml, "ZoneGroupState")
-        if (rawState.isEmpty()) return
-        val groups = parseZoneGroupStateXml(unescapeXml(rawState))
+        val groups = fetchZoneGroupStateWithFallback() ?: return
+        applyZoneGroupState(groups)
+        notifyStateListeners()
+    }
+
+    internal fun applyZoneGroupState(groups: List<ZoneGroupInfo>) {
+        val now = clockMs()
+        val visibleIps = HashSet<String>()
+        val invisibleUuids = HashSet<String>()
         for (g in groups) {
             for (m in g.members) {
-                if (m.invisible || m.ip.isEmpty()) continue
+                if (m.invisible || m.ip.isEmpty()) {
+                    if (m.uuid.isNotEmpty()) invisibleUuids.add(m.uuid)
+                    continue
+                }
                 val existingKey = (if (m.uuid.isNotEmpty()) speakers.values.firstOrNull { it.uuid == m.uuid } else null)?.ip
                     ?: speakers.values.firstOrNull { it.ip == m.ip }?.ip
                     ?: speakers.values.firstOrNull {
                         it.ip.substringBefore(':') == m.ip && (it.uuid.isEmpty() || m.uuid.isEmpty())
                     }?.ip
                     ?: m.ip
+                visibleIps.add(existingKey)
                 val existing = speakers[existingKey] ?: Speaker(ip = existingKey).also { speakers[existingKey] = it }
                 if (m.zoneName.isNotEmpty()) existing.roomName = m.zoneName
                 if (m.uuid.isNotEmpty()) existing.uuid = m.uuid
-                existing.coordinatorUuid = g.coordinatorUuid
-                existing.isCoordinator = (m.uuid == g.coordinatorUuid)
-                existing.lastUpdated = System.currentTimeMillis()
+                existing.invisible = false
+
+                val overrideKey = m.uuid.ifEmpty { existingKey }
+                val override = optimisticOverrides[overrideKey]
+                val effectiveCoordUuid = if (override != null && now < override.expiresAtMs) {
+                    if (g.coordinatorUuid == override.expectedCoordinatorUuid) {
+                        optimisticOverrides.remove(overrideKey)
+                        g.coordinatorUuid
+                    } else {
+                        override.expectedCoordinatorUuid
+                    }
+                } else {
+                    if (override != null) optimisticOverrides.remove(overrideKey)
+                    g.coordinatorUuid
+                }
+                existing.coordinatorUuid = effectiveCoordUuid
+                existing.isCoordinator = (m.uuid == effectiveCoordUuid)
+                existing.lastUpdated = now
+            }
+        }
+        if (visibleIps.isNotEmpty()) {
+            val it = speakers.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (entry.key !in visibleIps || entry.value.uuid in invisibleUuids) {
+                    it.remove()
+                    if (activeSpeakerIp == entry.key) activeSpeakerIp = null
+                    if (pinnedSpeakerIp == entry.key) pinnedSpeakerIp = null
+                }
             }
         }
     }
@@ -1286,6 +2384,7 @@ object SonosMonitor {
         bodyXml: String,
         timeoutMs: Int = 2500,
     ): String? {
+        soapTransportForTest?.let { return it(ip, endpoint, service, action, bodyXml) }
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("${httpBaseForIp(ip)}$endpoint")
@@ -1305,7 +2404,16 @@ object SonosMonitor {
 
             conn.outputStream.use { it.write(envelope) }
 
-            if (conn.responseCode in 200..299) {
+            val code = conn.responseCode
+            if (service.startsWith("GroupRenderingControl") ||
+                service.startsWith("ZoneGroupTopology") ||
+                action == "SetAVTransportURI" ||
+                action == "BecomeCoordinatorOfStandaloneGroup" ||
+                action == "DelegateGroupCoordinationTo"
+            ) {
+                Log.i(TAG, "UPnP $service#$action ip=$ip -> HTTP $code")
+            }
+            if (code in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
             } else {
                 null
@@ -1417,20 +2525,13 @@ object SonosMonitor {
     internal fun isQueueableFavoriteUri(uri: String): Boolean {
         val lower = uri.trim().lowercase()
         if (lower.isEmpty()) return false
-        if (lower.startsWith("x-sonosapi-stream:") ||
+        return !(lower.startsWith("x-sonosapi-stream:") ||
             lower.startsWith("x-sonosapi-hls:") ||
+            lower.startsWith("x-sonosapi-hls-static:") ||
             lower.startsWith("x-sonosapi-radio:") ||
+            lower.startsWith("x-rincon-mp3radio:") ||
             lower.startsWith("hls-radio:") ||
-            lower.startsWith("aac:")
-        ) {
-            return false
-        }
-        return lower.startsWith("x-rincon-cpcontainer:") ||
-            lower.startsWith("x-sonos-spotify:") ||
-            lower.startsWith("x-sonos-http:") ||
-            lower.startsWith("x-file-cifs:") ||
-            lower.contains(":playlist:") ||
-            lower.contains(":album:")
+            lower.startsWith("aac:"))
     }
 
     internal fun parseHmsSeconds(hms: String?): Int {
@@ -1484,27 +2585,72 @@ object SonosMonitor {
         return groups
     }
 
+    internal fun parseContentDirectoryBrowseResponse(
+        soapResponseXml: String,
+        speakerIp: String,
+        startingIndex: Int = 0,
+    ): BrowsePage {
+        val rawResult = extractTag(soapResponseXml, "Result")
+        val items = if (rawResult.isEmpty()) {
+            emptyList()
+        } else {
+            parseDidlBrowseItems(unescapeXml(rawResult), speakerIp, startingIndex)
+        }
+        val returned = extractTag(soapResponseXml, "NumberReturned").toIntOrNull() ?: items.size
+        val total = extractTag(soapResponseXml, "TotalMatches").toIntOrNull() ?: (startingIndex + items.size)
+        return BrowsePage(
+            items = items,
+            startingIndex = startingIndex.coerceAtLeast(0),
+            numberReturned = returned.coerceAtLeast(0),
+            totalMatches = total.coerceAtLeast(items.size),
+        )
+    }
+
     internal fun parseDidlBrowseItems(didlXml: String, speakerIp: String, startIndex: Int = 0): List<BrowseItem> {
         val items = ArrayList<BrowseItem>()
         val nodeRegex = Regex("""<(item|container)\b([^>]*)>(.*?)</\1>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         var idx = startIndex.coerceAtLeast(0) + 1
         for (m in nodeRegex.findAll(didlXml)) {
+            val isContainer = m.groupValues[1].equals("container", ignoreCase = true)
             val attrs = m.groupValues[2]
             val body = m.groupValues[3]
             val id = extractXmlAttr(attrs, "id")
             val title = extractMetadataTag(body, "dc:title")
             if (title.isEmpty()) continue
+            val resMd = unescapeXml(extractTag(body, "r:resMD").trim())
             val creator = extractMetadataTag(body, "dc:creator")
                 .ifEmpty { extractMetadataTag(body, "upnp:artist") }
                 .ifEmpty { extractMetadataTag(body, "r:albumArtist") }
                 .ifEmpty { extractMetadataTag(body, "r:description") }
+                .ifEmpty {
+                    if (resMd.isNotEmpty()) {
+                        extractMetadataTag(resMd, "dc:creator")
+                            .ifEmpty { extractMetadataTag(resMd, "upnp:artist") }
+                            .ifEmpty { extractMetadataTag(resMd, "r:albumArtist") }
+                            .ifEmpty { extractMetadataTag(resMd, "r:description") }
+                    } else ""
+                }
+            val outerClass = extractMetadataTag(body, "upnp:class")
+            val upnpClass = if (outerClass.contains("sonos-favorite", ignoreCase = true) && resMd.isNotEmpty()) {
+                extractMetadataTag(resMd, "upnp:class").ifEmpty { outerClass }
+            } else {
+                outerClass.ifEmpty { if (resMd.isNotEmpty()) extractMetadataTag(resMd, "upnp:class") else "" }
+            }
             val uri = unescapeXml(extractTag(body, "res").trim())
-            val resMd = unescapeXml(extractTag(body, "r:resMD").trim())
+                .ifEmpty { if (resMd.isNotEmpty()) unescapeXml(extractTag(resMd, "res").trim()) else "" }
             val rawArt = unescapeXml(extractTag(body, "upnp:albumArtURI").ifEmpty { extractTag(body, "r:albumArtURI") })
+                .ifEmpty {
+                    if (resMd.isNotEmpty()) {
+                        unescapeXml(extractTag(resMd, "upnp:albumArtURI").ifEmpty { extractTag(resMd, "r:albumArtURI") })
+                    } else ""
+                }
             val fullArt = when {
                 rawArt.isEmpty() -> ""
                 rawArt.startsWith("http", ignoreCase = true) -> rawArt
-                speakerIp.isNotEmpty() -> "${httpBaseForIp(speakerIp)}$rawArt"
+                speakerIp.isNotEmpty() -> {
+                    val path = if (rawArt.startsWith("/")) rawArt else "/$rawArt"
+                    "${httpBaseForIp(speakerIp)}$path"
+                }
                 else -> rawArt
             }
             val fullMeta = resMd.ifEmpty { "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">${m.value}</DIDL-Lite>" }
@@ -1516,7 +2662,9 @@ object SonosMonitor {
                     uri = uri,
                     metaXml = fullMeta,
                     artUrl = fullArt,
-                    trackNumber = idx
+                    trackNumber = idx,
+                    isContainer = isContainer,
+                    upnpClass = upnpClass,
                 )
             )
             idx++
@@ -1675,15 +2823,28 @@ object SonosMonitor {
     internal fun resetForTest() {
         speakers.clear()
         activeSpeakerIp = null
+        activeCoordinatorUuid = null
+        pinnedSpeakerIp = null
         wasPlayingSonos = false
         pollCycleCount = 0
         stoppedPollStreak = 0
+        stoppedSinceMs = 0L
+        lastCoordinatorScanMs = 0L
+        coordinatorHandoffUntilMs = 0L
         pendingGroupVolume.set(-1)
         groupVolumeSnapshot.clear()
         snapshotGroupKey = ""
         groupMuted = false
         needUnmuteOnNextVol.set(false)
         onSpeakersDiscovered = null
+        stateListeners.clear()
+        optimisticOverrides.clear()
+        optimisticPlayPauseUntilMs = 0L
+        optimisticExpectedPlaying = false
+        optimisticPlayPauseSeq.set(0L)
+        clockMs = { System.currentTimeMillis() }
+        retryDelaysMs = listOf(700L, 1500L)
+        soapTransportForTest = null
         cachedFavorites = emptyList()
         cachedQueue = emptyList()
         lastLibraryWarmMs = 0L
@@ -1696,6 +2857,7 @@ object SonosMonitor {
         coordinatorUuid: String = uuid,
         isCoordinator: Boolean = (uuid == coordinatorUuid),
         volume: Int = 50,
+        invisible: Boolean = false,
     ) {
         speakers[ip] = Speaker(
             ip = ip,
@@ -1704,6 +2866,7 @@ object SonosMonitor {
             coordinatorUuid = coordinatorUuid,
             isCoordinator = isCoordinator,
             volume = volume,
+            invisible = invisible,
         )
     }
 

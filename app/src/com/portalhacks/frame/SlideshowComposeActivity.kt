@@ -33,7 +33,11 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Calendar
@@ -58,8 +62,52 @@ class SlideshowComposeActivity : ComponentActivity() {
     private lateinit var loader: ImageLoader
     private lateinit var controller: SlideshowController
     private var flipWebView: WebView? = null
+    internal var showSpeakerPicker by mutableStateOf(false)
+    internal var showMusicLibrary by mutableStateOf(false)
+    internal var pendingGroupMemberIds by mutableStateOf<Set<String>>(emptySet())
+    private var speakerOptions by mutableStateOf<List<SpeakerOption>>(emptyList())
+    private var speakerPickerIncludeSendspin by mutableStateOf(true)
+    private var selectedSonosIp by mutableStateOf<String?>(null)
+    private var selectedSonosName by mutableStateOf("")
+    private var lastObservedSonosActiveIp: String? = null
+    private var isSendspinSelected by mutableStateOf(false)
     private var slideshowContainer: FrameLayout? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val musicLibraryIdleRunnable = Runnable { dismissOverlays() }
+    private val sonosStateListener: () -> Unit = {
+        val currentActiveIp = SonosMonitor.activeSpeakerIp
+        if (!isSendspinSelected && currentActiveIp != null && currentActiveIp != lastObservedSonosActiveIp) {
+            lastObservedSonosActiveIp = currentActiveIp
+            selectedSonosIp = currentActiveIp
+            val snap = SonosMonitor.getSpeakersSnapshot()
+            val room = snap.firstOrNull { it.ip == currentActiveIp }?.roomName
+            if (!room.isNullOrBlank()) {
+                selectedSonosName = room
+            }
+        } else if (currentActiveIp == null) {
+            lastObservedSonosActiveIp = null
+        }
+        if (showSpeakerPicker) {
+            speakerOptions = buildSpeakerOptions(speakerPickerIncludeSendspin)
+        }
+        if (showMusicLibrary) {
+            val snap = SonosMonitor.getSpeakersSnapshot()
+            val curIp = selectedSonosIp ?: SonosMonitor.activeSpeakerIp
+            val room = snap.firstOrNull { it.ip == curIp }?.roomName
+            if (!room.isNullOrBlank()) {
+                selectedSonosName = room
+            }
+        }
+        if (::controller.isInitialized && controller.isMediaStageOpen() && !isSendspinSelected && SonosMonitor.activeSpeakerIp != null) {
+            val mini = SonosMonitor.getSpeakerMiniState(selectedSonosIp ?: SonosMonitor.activeSpeakerIp)
+            if (mini != null) {
+                controller.syncNowPlayingGroupLabelAndVolume(
+                    roomName = mini.roomName,
+                    volume = mini.volume,
+                )
+            }
+        }
+    }
 
     private var currentAlbums: List<String> = emptyList()
     private var currentIds: List<String> = ArrayList()
@@ -127,7 +175,10 @@ class SlideshowComposeActivity : ComponentActivity() {
                 ConfigReceiver.ACTION_SHOW_DASHBOARD -> showHomeAssistant()
                 ConfigReceiver.ACTION_SHOW_MUSIC_ASSISTANT -> showMusicAssistant()
                 ConfigReceiver.ACTION_SHOW_SONOS -> showSonosWeb()
-                ConfigReceiver.ACTION_SHOW_SLIDESHOW -> hideHomeAssistant()
+                ConfigReceiver.ACTION_SHOW_SLIDESHOW -> {
+                    dismissOverlays()
+                    hideHomeAssistant()
+                }
                 ConfigReceiver.ACTION_NEXT_PHOTO -> {
                     if (!isClockModeActive()) controller.next()
                 }
@@ -143,7 +194,26 @@ class SlideshowComposeActivity : ComponentActivity() {
                 ConfigReceiver.ACTION_REFRESH_ALBUMS -> {
                     currentAlbums = Albums.enabled(prefs)
                     rebuildFromCaches(showHint = false, forceReapply = true)
+                    fetchAllAndApply(showHint = false)
                     controller.showTemporaryBanner("🖼️ Albums synced ✓")
+                }
+                ConfigReceiver.ACTION_PAUSE_TOGGLE -> {
+                    controller.togglePause()
+                }
+                ConfigReceiver.ACTION_SNOOZE_CURRENT -> {
+                    val snoozedId = controller.hideCurrentPhoto()
+                    if (snoozedId != null) {
+                        PortalLogBuffer.append("Snoozed photo via Remote Overview: $snoozedId")
+                    }
+                }
+                ConfigReceiver.ACTION_SET_BRIGHTNESS -> {
+                    val pct = intent?.getIntExtra("value", -1) ?: -1
+                    if (pct in 0..100) {
+                        val lp = window.attributes
+                        lp.screenBrightness = (pct / 100f).coerceIn(0.01f, 1f)
+                        window.attributes = lp
+                        PortalLogBuffer.append("Brightness set via Remote Overview: $pct%")
+                    }
                 }
                 ConfigReceiver.ACTION_ENABLE_ALL_ALBUMS -> handleEnableAllAlbums()
                 ConfigReceiver.ACTION_CLEAR_MESSAGE -> handleClearBroadcastMessage()
@@ -405,6 +475,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     private var sleepCover: SleepCover? = null
 
     private fun sleepScreen(lockHardware: Boolean = false) {
+        dismissOverlays()
         if (isScreenAsleep) return
         isScreenAsleep = true
         ScreenControl.markAsleep()
@@ -565,7 +636,17 @@ class SlideshowComposeActivity : ComponentActivity() {
             onLaunchSonos = {
                 showSonosWeb()
             }
+            onOpenSpeakerPicker = {
+                openSpeakerPickerOverlay(includeSendspin = !controller.isSonosActiveContext())
+            }
+            onOpenMusicLibrary = {
+                openMusicLibraryOverlay()
+            }
+            onDismissOverlaysRequested = {
+                dismissOverlays()
+            }
         }
+        SonosMonitor.addStateListener(sonosStateListener)
         root.addView(slideshowContainer)
 
         // 2. Build the WebView for the Immortal Flip clock style (hidden by default)
@@ -622,6 +703,9 @@ class SlideshowComposeActivity : ComponentActivity() {
             addAction(ConfigReceiver.ACTION_ENABLE_ALL_ALBUMS)
             addAction(ConfigReceiver.ACTION_RELOAD_SETTINGS)
             addAction(ConfigReceiver.ACTION_REFRESH_ALBUMS)
+            addAction(ConfigReceiver.ACTION_PAUSE_TOGGLE)
+            addAction(ConfigReceiver.ACTION_SNOOZE_CURRENT)
+            addAction(ConfigReceiver.ACTION_SET_BRIGHTNESS)
         }
         registerReceiver(commandReceiver, cmdFilter)
 
@@ -658,8 +742,225 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
 
         setContent {
-            AndroidView(factory = { root }, modifier = Modifier.fillMaxSize())
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(factory = { root }, modifier = Modifier.fillMaxSize())
+                if (showMusicLibrary) {
+                    SonosMusicLibraryOverlay(
+                        selectedSpeakerIp = selectedSonosIp ?: SonosMonitor.activeSpeakerIp,
+                        selectedSpeakerName = selectedSonosName.ifBlank {
+                            SonosMonitor.getSpeakersSnapshot().firstOrNull {
+                                it.ip == (selectedSonosIp ?: SonosMonitor.activeSpeakerIp)
+                            }?.roomName ?: SonosMonitor.getSpeakersSnapshot().firstOrNull()?.roomName.orEmpty()
+                        },
+                        onOpenSpeakerPicker = { openSpeakerPickerOverlay(includeSendspin = false) },
+                        onOpenNowPlaying = {
+                            dismissOverlays()
+                            val ip = selectedSonosIp ?: SonosMonitor.activeSpeakerIp
+                            val mini = SonosMonitor.getSpeakerMiniState(ip)
+                            controller.openFullScreenNowPlaying(
+                                isSendspin = false,
+                                roomName = mini?.roomName ?: selectedSonosName,
+                                volume = mini?.volume,
+                            )
+                        },
+                        onUserInteraction = { resetMusicLibraryIdleTimer() },
+                        onClose = {
+                            handler.removeCallbacks(musicLibraryIdleRunnable)
+                            showMusicLibrary = false
+                        },
+                    )
+                }
+                if (showSpeakerPicker) {
+                    SpeakerPickerOverlay(
+                        speakers = speakerOptions,
+                        pendingGroupMemberIds = pendingGroupMemberIds,
+                        onSelectSpeaker = { option ->
+                            handleSpeakerSelected(option)
+                        },
+                        onToggleGroupMember = { member, join ->
+                            handleToggleGroupMember(member, join)
+                        },
+                        onVolumeChange = { speaker, pct ->
+                            handleSpeakerVolumeChange(speaker, pct)
+                        },
+                        onDismiss = { showSpeakerPicker = false },
+                    )
+                }
+            }
         }
+    }
+
+    internal fun dismissOverlays() {
+        handler.removeCallbacks(musicLibraryIdleRunnable)
+        showSpeakerPicker = false
+        showMusicLibrary = false
+        pendingGroupMemberIds = emptySet()
+    }
+
+    internal fun resetMusicLibraryIdleTimer() {
+        handler.removeCallbacks(musicLibraryIdleRunnable)
+        if (showMusicLibrary) {
+            val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            val timeoutMs = prefs.getLong(
+                ConfigReceiver.KEY_MEDIA_WIDGET_IDLE_TIMEOUT,
+                ConfigReceiver.DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT
+            )
+            if (timeoutMs > 0L) {
+                handler.postDelayed(musicLibraryIdleRunnable, timeoutMs)
+            }
+        }
+        if (::controller.isInitialized) {
+            controller.notifyOverlayInteraction()
+        }
+    }
+
+    private fun isSonosPlaybackContext(): Boolean {
+        if (showMusicLibrary) return true
+        if (::controller.isInitialized && controller.isSonosActiveContext()) return true
+        val origin = MediaMonitor.classifySource(MediaMonitor.currentState.source, MediaMonitor.currentState.packageName)
+        return origin == MediaMonitor.PlaybackOrigin.SONOS
+    }
+
+    internal fun openSpeakerPickerOverlay(includeSendspin: Boolean = true) {
+        val effectiveIncludeSendspin = includeSendspin && !isSonosPlaybackContext()
+        speakerPickerIncludeSendspin = effectiveIncludeSendspin
+        speakerOptions = buildSpeakerOptions(effectiveIncludeSendspin)
+        showSpeakerPicker = true
+        SonosMonitor.refreshSpeakersAndVolumes {
+            if (showSpeakerPicker) {
+                speakerOptions = buildSpeakerOptions(speakerPickerIncludeSendspin)
+            }
+        }
+    }
+
+    internal fun handleToggleGroupMember(member: SpeakerOption, join: Boolean) {
+        val memberIp = member.ip ?: return
+        val memberKey = member.uuid.ifEmpty { member.id }
+        if (memberKey in pendingGroupMemberIds) return
+        val activeOpt = speakerOptions.firstOrNull { it.isActive && !it.isSendspin } ?: return
+        val coordUuid = activeOpt.coordinatorUuid.ifEmpty { activeOpt.uuid }
+        if (coordUuid.isEmpty()) return
+        val groupMembers = speakerOptions.filter { !it.isSendspin && it.isJoinedToActive }
+        val isCoordinatorMember = (member.uuid.isNotEmpty() && member.uuid == coordUuid) ||
+            (member.ip == activeOpt.ip && activeOpt.uuid == coordUuid)
+        if (!join && isCoordinatorMember && groupMembers.size <= 1) {
+            return
+        }
+        pendingGroupMemberIds = pendingGroupMemberIds + memberKey
+        val onComplete: (Boolean) -> Unit = { ok ->
+            pendingGroupMemberIds = pendingGroupMemberIds - memberKey
+            if (!ok) {
+                android.widget.Toast.makeText(this, "Could not update Sonos group", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            val updatedActiveIp = SonosMonitor.activeSpeakerIp
+            if (!isSendspinSelected && updatedActiveIp != null) {
+                selectedSonosIp = updatedActiveIp
+                lastObservedSonosActiveIp = updatedActiveIp
+                val room = SonosMonitor.getSpeakersSnapshot().firstOrNull { it.ip == updatedActiveIp }?.roomName
+                if (!room.isNullOrBlank()) selectedSonosName = room
+            }
+            if (showSpeakerPicker) {
+                speakerOptions = buildSpeakerOptions(speakerPickerIncludeSendspin)
+            }
+        }
+        if (join) {
+            SonosMonitor.joinSpeakerToGroup(memberIp, coordUuid, onComplete)
+        } else if (isCoordinatorMember) {
+            SonosMonitor.ungroupCoordinator(memberIp, onComplete)
+            val newIp = SonosMonitor.activeSpeakerIp
+            if (newIp != null) {
+                selectedSonosIp = newIp
+                lastObservedSonosActiveIp = newIp
+                val room = SonosMonitor.getSpeakersSnapshot().firstOrNull { it.ip == newIp }?.roomName
+                if (!room.isNullOrBlank()) selectedSonosName = room
+            }
+        } else {
+            SonosMonitor.ungroupSpeaker(memberIp, onComplete)
+        }
+        if (showSpeakerPicker) {
+            speakerOptions = buildSpeakerOptions(speakerPickerIncludeSendspin)
+        }
+    }
+
+    internal fun handleSpeakerVolumeChange(speaker: SpeakerOption, volumePct: Int) {
+        if (speaker.isSendspin) {
+            MediaMonitor.setVolume(volumePct, this)
+            controller.refreshNowPlayingStageForSelectedSpeaker(
+                isSendspin = true,
+                roomName = "Sendspin",
+                volume = volumePct,
+            )
+            return
+        }
+        val ip = speaker.ip ?: return
+        SonosMonitor.setGroupVolume(ip, volumePct) {
+            if (showSpeakerPicker) {
+                speakerOptions = buildSpeakerOptions(speakerPickerIncludeSendspin)
+            }
+        }
+        controller.refreshNowPlayingStageForSelectedSpeaker(
+            isSendspin = false,
+            roomName = speaker.name,
+            volume = volumePct,
+        )
+    }
+
+    internal fun openMusicLibraryOverlay() {
+        val snap = SonosMonitor.getSpeakersSnapshot()
+        val currentIp = selectedSonosIp ?: SonosMonitor.activeSpeakerIp ?: snap.firstOrNull()?.ip
+        if (currentIp != null) {
+            selectedSonosIp = currentIp
+            selectedSonosName = snap.firstOrNull { it.ip == currentIp }?.roomName ?: selectedSonosName
+        }
+        showMusicLibrary = true
+        resetMusicLibraryIdleTimer()
+    }
+
+    internal fun handleSpeakerSelected(option: SpeakerOption) {
+        if (option.isSendspin) {
+            isSendspinSelected = true
+            SonosMonitor.clearActiveSpeaker()
+            controller.refreshNowPlayingStageForSelectedSpeaker(
+                isSendspin = true,
+                roomName = "Sendspin",
+                volume = null,
+            )
+        } else if (option.ip != null) {
+            isSendspinSelected = false
+            selectedSonosIp = option.ip
+            selectedSonosName = option.name
+            SonosMonitor.setActiveSpeaker(option.ip) {
+                controller.refreshNowPlayingStageForSelectedSpeaker(
+                    isSendspin = false,
+                    roomName = option.name,
+                    volume = option.volumePercent,
+                )
+            }
+            controller.refreshNowPlayingStageForSelectedSpeaker(
+                isSendspin = false,
+                roomName = option.name,
+                volume = option.volumePercent,
+            )
+        }
+        showSpeakerPicker = false
+    }
+
+    private fun buildSpeakerOptions(includeSendspin: Boolean = true): List<SpeakerOption> {
+        val sonosList = SonosMonitor.deduplicateSpeakers(SonosMonitor.getSpeakersSnapshot())
+        val activeIp = selectedSonosIp ?: SonosMonitor.activeSpeakerIp
+        val isSonosContext = !includeSendspin || isSonosPlaybackContext()
+        val sendspinActive = includeSendspin && !isSonosContext && (SendspinManager.isConnected ||
+            MediaMonitor.classifySource(MediaMonitor.currentState.source, MediaMonitor.currentState.packageName) == MediaMonitor.PlaybackOrigin.SENDSPIN)
+        val sendspinIsTarget = includeSendspin && !isSonosContext &&
+            (isSendspinSelected || (activeIp == null && sendspinActive && !sonosList.any { it.isPlaying }))
+        return buildSpeakerOptionsList(
+            sonosSpeakers = sonosList,
+            activeSonosIp = activeIp,
+            sendspinActive = sendspinActive,
+            sendspinSelected = sendspinIsTarget,
+            sendspinServerName = SendspinManager.statusSummary(this),
+            isSonosContext = isSonosContext,
+        )
     }
 
     private var haLoadingView: ProgressBar? = null
@@ -1177,8 +1478,15 @@ class SlideshowComposeActivity : ComponentActivity() {
         System.gc()
     }
 
+    override fun onStop() {
+        super.onStop()
+        dismissOverlays()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        SonosMonitor.removeStateListener(sonosStateListener)
+        handler.removeCallbacks(musicLibraryIdleRunnable)
         if (!isExiting) {
             exitToHome()
         }
@@ -1190,6 +1498,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         val useFlipForNight = prefs.getBoolean(ConfigReceiver.KEY_CLOCK_FLIP, ConfigReceiver.DEFAULT_CLOCK_FLIP)
 
         if (clockOnlyActive) {
+            dismissOverlays()
             // Proactively sweep 100% photo bitmap cache to drop RAM to <25MB during night/clock mode
             if (::loader.isInitialized) {
                 loader.clearMemory()
@@ -1381,6 +1690,66 @@ class SlideshowComposeActivity : ComponentActivity() {
     companion object {
         private const val TAG = "PortalFrame"
         private const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L // 5 min
+
+        internal fun buildSpeakerOptionsList(
+            sonosSpeakers: List<SonosMonitor.SpeakerSummary>,
+            activeSonosIp: String?,
+            sendspinActive: Boolean,
+            sendspinSelected: Boolean,
+            sendspinServerName: String = "",
+            isSonosContext: Boolean = false,
+        ): List<SpeakerOption> {
+            val visibleSonos = sonosSpeakers.filter { !it.invisible }
+            val effectiveSendspinActive = sendspinActive && !isSonosContext
+            val effectiveSendspinSelected = sendspinSelected && !isSonosContext
+            val out = ArrayList<SpeakerOption>(visibleSonos.size + 1)
+            if (effectiveSendspinActive) {
+                out.add(
+                    SpeakerOption(
+                        id = "sendspin",
+                        name = "Portal Go (Sendspin)",
+                        subtitle = sendspinServerName.ifBlank { "Music Assistant · This device" },
+                        volumePercent = null,
+                        isActive = effectiveSendspinSelected,
+                        isPlaying = MediaMonitor.currentState.isPlaying &&
+                            MediaMonitor.classifySource(MediaMonitor.currentState.source, MediaMonitor.currentState.packageName) == MediaMonitor.PlaybackOrigin.SENDSPIN,
+                        isSendspin = true,
+                        ip = null,
+                    )
+                )
+            }
+            val effectiveActiveIp = if (effectiveSendspinSelected) null else (activeSonosIp ?: visibleSonos.firstOrNull { it.isCoordinator }?.ip ?: visibleSonos.firstOrNull()?.ip)
+            val activeSpk = visibleSonos.firstOrNull { it.ip == effectiveActiveIp }
+            val activeCoordUuid = activeSpk?.let {
+                it.coordinatorUuid.ifEmpty { it.uuid }
+            }.orEmpty()
+            for (spk in visibleSonos) {
+                val spkCoord = spk.coordinatorUuid.ifEmpty { spk.uuid }
+                val joined = activeCoordUuid.isNotEmpty() &&
+                    (spkCoord == activeCoordUuid || spk.uuid == activeCoordUuid)
+                val isActive = activeSpk != null && if (activeSpk.uuid.isNotEmpty() && spk.uuid.isNotEmpty()) {
+                    spk.uuid == activeSpk.uuid
+                } else {
+                    spk.ip == activeSpk.ip
+                }
+                out.add(
+                    SpeakerOption(
+                        id = "sonos_${spk.ip}",
+                        name = spk.roomName,
+                        subtitle = spk.subtitle,
+                        volumePercent = spk.volume,
+                        isActive = isActive,
+                        isPlaying = spk.isPlaying,
+                        isSendspin = false,
+                        ip = spk.ip,
+                        uuid = spk.uuid,
+                        coordinatorUuid = spkCoord,
+                        isJoinedToActive = joined,
+                    )
+                )
+            }
+            return out
+        }
 
         // Lux thresholds for clock-only mode, with hysteresis to avoid flicker near the edge.
         private const val LOW_LUX = 8f

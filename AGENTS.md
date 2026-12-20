@@ -106,3 +106,20 @@ Before declaring any task complete:
    - New or updated test files and test method names.
    - The specific edge cases and cleanup paths verified by those tests.
    - Anything that still requires a visual/hardware sanity check on the Meta Portal Go (e.g., animation smoothness, contrast, or live Sonos/MA network behavior).
+
+## Mandatory Adversarial Diff Review (Before Finishing Any Task)
+
+Before reporting a task as complete, you MUST switch hats from **author** to **skeptical reviewer**, run `git diff`, and actively try to break your own changes against this checklist:
+
+1. **Single Source of Truth (State Sync):**
+   - Do two UI surfaces (e.g., Now Playing pill vs. Speakers popover, mini-bar vs. full-screen player) display the same underlying state? If yes, verify they observe the exact same live state model (`StateFlow` / shared observable), never a stale one-time snapshot or separate IP-based lookup.
+2. **Lifecycle & Overlay Cleanup:**
+   - If you added or modified a Compose overlay, dialog, or popover, verify what happens when the slideshow resumes, the idle screensaver activates, the screen turns off, or `onStop()` runs. No modal may remain stranded on top of photos or the screensaver.
+3. **Async & Network Race Conditions:**
+   - For any UPnP, HTTP, or WebSocket action (e.g., Sonos grouping, volume, playback), verify: What happens on a rapid double-tap? What happens if a background poll returns stale pre-change data 500ms later? What happens if the target speaker times out? Ensure optimistic UI, in-flight guards, and fallback/revert paths exist.
+4. **Context & Source Isolation:**
+   - Verify that source-specific lists do not leak unrelated entities (e.g., Sendspin players must not appear in Sonos-only speaker/group lists; `Invisible="1"` Sonos satellites/subs must not appear as groupable rooms).
+5. **Test Integrity:**
+   - Confirm your new unit/Robolectric tests actually assert the failure modes above—not just the happy path.
+
+**Rule:** If this audit uncovers *any* gap, fix it, add a regression test for it, and re-run `./gradlew testDebugUnitTest` + live device verification before reporting completion. Include a brief **Adversarial Review Findings** line in your final summary stating what you checked and caught (or confirmed clean).

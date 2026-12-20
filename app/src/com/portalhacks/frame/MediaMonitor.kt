@@ -17,6 +17,9 @@ import java.net.URL
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Unified media monitor and transport hub for Portal-Frame.
@@ -48,6 +51,9 @@ object MediaMonitor {
         val timestamp: Long = System.currentTimeMillis(),
         val elapsedSec: Int = 0,
         val durationSec: Int = 0,
+        val positionMs: Long = elapsedSec.coerceAtLeast(0) * 1000L,
+        val durationMs: Long = durationSec.coerceAtLeast(0) * 1000L,
+        val stateUpdatedAtMs: Long = timestamp,
         val subLabel: String = "",
         val groupLabel: String = "",
         val shuffleEnabled: Boolean = false,
@@ -79,6 +85,36 @@ object MediaMonitor {
     @Volatile
     var currentState: State = State()
         private set
+
+    private val _stateFlow = MutableStateFlow(currentState)
+    val stateFlow: StateFlow<State> = _stateFlow.asStateFlow()
+
+    private fun setState(state: State) {
+        currentState = state
+        _stateFlow.value = state
+    }
+
+    fun shouldAdvanceProgressTicker(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+    ): Boolean = isPlaying && durationMs > 0L && positionMs < durationMs
+
+    fun computeInterpolatedPositionMs(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+        stateUpdatedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val clampedBase = if (safeDur > 0L) positionMs.coerceIn(0L, safeDur) else positionMs.coerceAtLeast(0L)
+        if (!isPlaying || safeDur <= 0L || clampedBase >= safeDur) {
+            return clampedBase
+        }
+        val elapsedSinceUpdate = (nowMs - stateUpdatedAtMs).coerceAtLeast(0L)
+        return (clampedBase + elapsedSinceUpdate).coerceIn(0L, safeDur)
+    }
 
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -135,6 +171,9 @@ object MediaMonitor {
         volume: Int = -1,
         elapsedSec: Int = -1,
         durationSec: Int = -1,
+        positionMs: Long = -1L,
+        durationMs: Long = -1L,
+        stateUpdatedAtMs: Long = System.currentTimeMillis(),
         subLabel: String = "",
         groupLabel: String = "",
         shuffleEnabled: Boolean? = null,
@@ -173,18 +212,25 @@ object MediaMonitor {
         val effectiveDevice = deviceName.ifEmpty {
             if (isSonos) "Sonos Speaker" else "Portal Living Room"
         }
-        val effectiveElapsed = if (elapsedSec >= 0) {
-            elapsedSec
-        } else if (!isSonos && safeTitle.isNotEmpty()) {
-            val posMs = getPlaybackPosition()
-            if (posMs > 0L) (posMs / 1000L).toInt() else 0
-        } else 0
-        val effectiveDuration = if (durationSec >= 0) {
-            durationSec
-        } else if (!isSonos && safeTitle.isNotEmpty()) {
-            val durMs = getDuration()
-            if (durMs > 0L) (durMs / 1000L).toInt() else 0
-        } else 0
+        val effectiveDurationMs = when {
+            durationMs >= 0L -> durationMs
+            durationSec >= 0 -> durationSec * 1000L
+            !isSonos && safeTitle.isNotEmpty() -> getDuration().coerceAtLeast(0L)
+            else -> 0L
+        }
+        val rawPositionMs = when {
+            positionMs >= 0L -> positionMs
+            elapsedSec >= 0 -> elapsedSec * 1000L
+            !isSonos && safeTitle.isNotEmpty() -> getPlaybackPosition().coerceAtLeast(0L)
+            else -> 0L
+        }
+        val effectivePositionMs = if (effectiveDurationMs > 0L) {
+            rawPositionMs.coerceIn(0L, effectiveDurationMs)
+        } else {
+            rawPositionMs.coerceAtLeast(0L)
+        }
+        val effectiveElapsed = (effectivePositionMs / 1000L).toInt()
+        val effectiveDuration = (effectiveDurationMs / 1000L).toInt()
         val effectiveArt = art ?: if (safeTitle.isNotEmpty() && safeTitle == currentState.title) currentState.art else null
         val newState = State(
             isPlaying = effectiveIsPlaying,
@@ -196,9 +242,12 @@ object MediaMonitor {
             packageName = packageName,
             deviceName = effectiveDevice,
             volume = if (volume >= 0) volume else currentState.volume,
-            timestamp = System.currentTimeMillis(),
+            timestamp = stateUpdatedAtMs,
             elapsedSec = effectiveElapsed,
             durationSec = effectiveDuration.coerceAtLeast(0),
+            positionMs = effectivePositionMs,
+            durationMs = effectiveDurationMs,
+            stateUpdatedAtMs = stateUpdatedAtMs,
             subLabel = subLabel.trim(),
             groupLabel = groupLabel.trim(),
             shuffleEnabled = shuffleEnabled ?: if (isSonos) false else currentState.shuffleEnabled,
@@ -220,7 +269,7 @@ object MediaMonitor {
                 }
             }
         )
-        currentState = newState
+        setState(newState)
         MediaDiagnostics.recordMediaStateTransition(newState, classifySource(source, packageName))
         if (effectiveIsPlaying && safeTitle.isNotEmpty() && !isDummySonos) {
             recordHistory(newState, sonosMeta)
@@ -343,7 +392,7 @@ object MediaMonitor {
                         decodeDownsampledBitmap(stream, MAX_COVER_DIM_PX)
                     }
                     if (bmp != null && currentState.title == expectedTitle) {
-                        currentState = currentState.copy(art = bmp)
+                        setState(currentState.copy(art = bmp))
                         cacheThumbFromBitmap("${currentState.title}|${currentState.artist}".lowercase(), bmp)
                         notifyListeners()
                     }
@@ -498,7 +547,7 @@ object MediaMonitor {
     }
 
     fun clear() {
-        currentState = State()
+        setState(State())
         MediaDiagnostics.recordMediaClear("clear_called")
         mainHandler.post {
             for (l in listeners) {
@@ -512,7 +561,7 @@ object MediaMonitor {
         lastExternalArtUrl = ""
         isListenerConnected = false
         clearHistoryAndThumbs()
-        currentState = State()
+        setState(State())
     }
 
     fun playPause(context: Context? = null) {
@@ -594,7 +643,7 @@ object MediaMonitor {
         val safeVol = volPercent.coerceIn(0, 100)
         if (currentState.source.contains("Sonos", ignoreCase = true)) {
             sonosActionCallback?.invoke("volume", safeVol)
-            currentState = currentState.copy(volume = safeVol)
+            setState(currentState.copy(volume = safeVol))
             notifyListeners()
             return
         }
@@ -616,7 +665,7 @@ object MediaMonitor {
         if (activeController == null) {
             externalActionCallback?.invoke("volume", safeVol)
         }
-        currentState = currentState.copy(volume = safeVol)
+        setState(currentState.copy(volume = safeVol))
         notifyListeners()
     }
 
@@ -739,13 +788,25 @@ object MediaMonitor {
         val sec = (posMs / 1000L).toInt().coerceAtLeast(0)
         if (currentState.source.contains("Sonos", ignoreCase = true)) {
             sonosActionCallback?.invoke("seek", sec)
-            currentState = currentState.copy(elapsedSec = sec)
+            setState(
+                currentState.copy(
+                    elapsedSec = sec,
+                    positionMs = sec * 1000L,
+                    stateUpdatedAtMs = System.currentTimeMillis(),
+                )
+            )
             notifyListeners()
             return
         }
         if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN && sendspinActionCallback != null) {
             sendspinActionCallback?.invoke("seek", sec)
-            currentState = currentState.copy(elapsedSec = sec)
+            setState(
+                currentState.copy(
+                    elapsedSec = sec,
+                    positionMs = sec * 1000L,
+                    stateUpdatedAtMs = System.currentTimeMillis(),
+                )
+            )
             notifyListeners()
             return
         }

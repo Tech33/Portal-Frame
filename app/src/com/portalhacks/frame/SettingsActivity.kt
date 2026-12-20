@@ -434,6 +434,7 @@ class SettingsActivity : ComponentActivity() {
         CLOCK_CHIME("Clock, Weather & Chime"),
         MEDIA_STREAMING("Media & Audio Streaming"),
         HOME_ASSISTANT("Home Assistant & Web Remote"),
+        REMOTE_OVERVIEW("Remote Overview"),
         SYSTEM_UPDATE("Software Update & System"),
         UNINSTALL("Revert & Uninstall Frame"),
     }
@@ -2119,6 +2120,15 @@ class SettingsActivity : ComponentActivity() {
                 ) {
                     navigateTo(SettingsSection.HOME_ASSISTANT)
                 }
+                Divider()
+                IosMenuRow(
+                    title = "Remote Overview",
+                    subtitle = "LAN live preview, screenshots & quick controls",
+                    iconRes = R.drawable.ic_ambient,
+                    iconBg = Color(0xFF30D158),
+                ) {
+                    navigateTo(SettingsSection.REMOTE_OVERVIEW)
+                }
             }
 
             IosGroupHeader("System")
@@ -2195,6 +2205,10 @@ class SettingsActivity : ComponentActivity() {
                     if (showHeader) IosTopBar("Home Assistant & Web Remote", backText = "Settings", onBack = navigateBack, onDone = { finish() })
                     cardPortalIdentity()
                     cardHomeAssistant()
+                }
+                SettingsSection.REMOTE_OVERVIEW -> {
+                    if (showHeader) IosTopBar("Remote Overview", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                    RemoteOverviewSection(prefs = prefs)
                 }
                 SettingsSection.SYSTEM_UPDATE -> {
                     if (showHeader) IosTopBar("Software Update & System", backText = "Settings", onBack = navigateBack, onDone = { finish() })
@@ -2289,6 +2303,7 @@ class SettingsActivity : ComponentActivity() {
                             Triple(SettingsSection.CLOCK_CHIME, "Clock & Chime", R.drawable.ic_clock_format to Color(0xFFFF2D55)),
                             Triple(SettingsSection.MEDIA_STREAMING, "Media & Sendspin", R.drawable.ic_music to Color(0xFF34C759)),
                             Triple(SettingsSection.HOME_ASSISTANT, "Home Assistant", R.drawable.ic_motion to Color(0xFF0A84FF)),
+                            Triple(SettingsSection.REMOTE_OVERVIEW, "Remote Overview", R.drawable.ic_ambient to Color(0xFF30D158)),
                             Triple(SettingsSection.SYSTEM_UPDATE, "System & Updates", R.drawable.ic_reset to Color(0xFF8E8E93)),
                         )
                         sidebarItems.forEach { (sec, label, iconPair) ->
@@ -3180,6 +3195,7 @@ class SettingsActivity : ComponentActivity() {
         var failed by remember(url) { mutableStateOf(false) }
         var armed by remember(url) { mutableStateOf(false) }
         var cachedCount by remember(url) { mutableIntStateOf(AlbumCache.read(prefs, url)?.size ?: 0) }
+        var cachedUpdatedMs by remember(url) { mutableStateOf(AlbumCache.lastUpdatedMs(url)) }
 
         // Show the photo, or fall back to the error state (don't hang on "Loading…").
         val onBitmap = ImageLoader.Callback { b -> if (b != null) bmp = b else failed = true }
@@ -3187,6 +3203,7 @@ class SettingsActivity : ComponentActivity() {
         LaunchedEffect(url) {
             AlbumCache.title(prefs, url)?.let { title = it }
             cachedCount = AlbumCache.read(prefs, url)?.size ?: 0
+            cachedUpdatedMs = AlbumCache.lastUpdatedMs(url)
             val firstId = AlbumCache.firstId(prefs, url)
             val zoomFill = prefs.getBoolean(ConfigReceiver.KEY_ZOOM_FILL, ConfigReceiver.DEFAULT_ZOOM_FILL)
             if (firstId != null) {
@@ -3201,6 +3218,8 @@ class SettingsActivity : ComponentActivity() {
                             return@execute
                         }
                         AlbumCache.write(prefs, url, a.slides, a.title)
+                        cachedCount = a.slides.size
+                        cachedUpdatedMs = System.currentTimeMillis()
                         val id = a.slides[0].id
                         runOnUiThread {
                             if (Albums.list(prefs).contains(url)) {
@@ -3258,7 +3277,7 @@ class SettingsActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    if (cachedCount > 0) "Cached $cachedCount photo" + if (cachedCount == 1) "" else "s"
+                    if (cachedCount > 0) AlbumCache.formatCachedStatus(cachedCount, cachedUpdatedMs)
                     else if (failed) "Cache unavailable"
                     else "Not cached yet",
                     color = PortalColors.Text.copy(alpha = 0.68f), fontSize = 13.sp,
@@ -4451,6 +4470,211 @@ class SettingsActivity : ComponentActivity() {
                     inactiveTickColor = Color.Transparent,
                 ),
             )
+        }
+    }
+
+    @Composable
+    private fun RemoteOverviewSection(prefs: SharedPreferences) {
+        val ctx = LocalContext.current
+        val localIp = remember { getLocalIpAddress() }
+        var serverEnabled by remember {
+            mutableStateOf(
+                prefs.getBoolean(
+                    ConfigReceiver.KEY_REMOTE_OVERVIEW_ENABLED,
+                    ConfigReceiver.DEFAULT_REMOTE_OVERVIEW_ENABLED,
+                )
+            )
+        }
+        var isRunning by remember { mutableStateOf(AlbumServer.get()?.isRunning == true) }
+        val overviewUrl = if (localIp != null) "http://$localIp:8080" else null
+
+        val snap = SlideshowController.liveSnapshot
+        val enabledAlbums = remember { Albums.enabled(prefs) }
+        val totalCached = remember(enabledAlbums) {
+            enabledAlbums.sumOf { url -> AlbumCache.read(prefs, url)?.size ?: 0 }
+        }
+        val mediaState = MediaMonitor.currentState
+        val mediaStatusText = when {
+            mediaState.isPlaying -> "Playing"
+            mediaState.title.isNotEmpty() || mediaState.source.isNotEmpty() -> "Paused"
+            else -> "Idle"
+        }
+
+        Card("Web Dashboard & URL") {
+            Text(
+                text = "Open this address on your phone or computer (same Wi-Fi) to view a live screen preview, download screenshots, view logs, and control your Portal.",
+                color = PortalColors.TextMuted,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x220A84FF))
+                    .border(1.dp, Color(0x440A84FF), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = overviewUrl ?: "Connect to Wi-Fi to get your LAN URL",
+                        color = if (overviewUrl != null) Color.White else Color(0xFFFF9F0A),
+                        fontSize = if (overviewUrl != null) 20.sp else 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (isRunning) Color(0x2830D158) else Color(0x28FF453A))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = if (isRunning) "● Running" else "○ Stopped",
+                            color = if (isRunning) Color(0xFF30D158) else Color(0xFFFF453A),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                if (overviewUrl != null) {
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Remote Overview URL", overviewUrl))
+                            android.widget.Toast.makeText(ctx, "Copied $overviewUrl", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Copy URL", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Enable Remote Overview Server",
+                        color = PortalColors.Text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Runs lightweight HTTP server on port 8080",
+                        color = PortalColors.TextMuted,
+                        fontSize = 12.5.sp,
+                    )
+                }
+                Switch(
+                    checked = serverEnabled,
+                    onCheckedChange = { checked ->
+                        serverEnabled = checked
+                        prefs.edit().putBoolean(ConfigReceiver.KEY_REMOTE_OVERVIEW_ENABLED, checked).apply()
+                        if (checked) {
+                            try { AlbumServer.startServer(ctx, 8080) } catch (_: Exception) {}
+                        } else {
+                            try { AlbumServer.stopServer() } catch (_: Exception) {}
+                        }
+                        isRunning = AlbumServer.get()?.isRunning == true
+                    },
+                )
+            }
+        }
+
+        Card("Quick Controls") {
+            val runCmd: (String, String) -> Unit = { action, label ->
+                AlbumServer.dispatchCommand(ctx, prefs, action)
+                android.widget.Toast.makeText(ctx, label, android.widget.Toast.LENGTH_SHORT).show()
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { runCmd("prev", "Previous photo") },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0x22FFFFFF)),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("⏮ Previous Photo", color = Color.White, fontSize = 13.sp, maxLines = 1)
+                }
+                Button(
+                    onClick = { runCmd("pause_toggle", "Toggled pause") },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0x330A84FF)),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(if (snap.paused) "▶ Resume" else "⏸ Pause / Resume", color = Color(0xFF64D2FF), fontSize = 13.sp, maxLines = 1)
+                }
+                Button(
+                    onClick = { runCmd("next", "Next photo") },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0x22FFFFFF)),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Next Photo ⏭", color = Color.White, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { runCmd("snooze_current", "Snoozed current photo") },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0x22FF453A)),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("🙈 Snooze Current Photo", color = Color(0xFFFF6961), fontSize = 13.sp, maxLines = 1)
+                }
+                Button(
+                    onClick = { runCmd("refresh_album", "Refreshing album…") },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0x2230D158)),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("🔄 Refresh Album", color = Color(0xFF30D158), fontSize = 13.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x14FFFFFF))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Photo: ${if (snap.total > 0) "${snap.index}/${snap.total}" else "—"}",
+                    color = PortalColors.Text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "Cached: $totalCached",
+                    color = PortalColors.Text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "Media: $mediaStatusText",
+                    color = PortalColors.Text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 

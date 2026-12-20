@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Portal-Frame · Remote Overview</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #141923;
+      --card-border: rgba(255,255,255,0.09);
+      --text: #eef2f7;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59,130,246,0.18);
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    header h1 { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 0.92rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .preview-box {
+      position: relative;
+      background: #05070a;
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 16 / 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--card-border);
+    }
+    .preview-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .preview-err {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .mt { margin-top: 12px; }
+    button, .btn {
+      appearance: none;
+      border: 1px solid var(--card-border);
+      background: #1c2331;
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 9px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button:hover, .btn:hover { background: #263044; }
+    button.primary { background: var(--accent-soft); border-color: rgba(59,130,246,0.45); color: #93c5fd; }
+    button.warn { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+    button.active { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.5); color: #86efac; }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .tile {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .tile .label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .tile .val { font-size: 0.96rem; font-weight: 600; margin-top: 3px; word-break: break-word; }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 95px 1fr 44px;
+      gap: 10px;
+      align-items: center;
+      margin-top: 10px;
+      font-size: 0.86rem;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    details summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.92rem;
+      color: var(--muted);
+      user-select: none;
+    }
+    pre#logsBox {
+      margin: 12px 0 0 0;
+      background: #06080c;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px;
+      max-height: 280px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+    }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.16);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Portal-Frame · Remote Overview</h1>
+      <div id="subline" style="font-size:0.84rem;color:var(--muted);margin-top:2px;">Connecting…</div>
+    </div>
+    <div class="row">
+      <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Online</span></span>
+      <a class="btn" href="/slideshow">Slideshow Stream</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>Live Screen Preview</h2>
+        <div class="preview-box">
+          <img id="shotImg" alt="Portal-Frame live screenshot" />
+          <div class="preview-err" id="shotErr">Screen is off or backgrounded</div>
+        </div>
+        <div class="row mt">
+          <button class="primary" onclick="refreshShot()">↻ Refresh</button>
+          <button id="autoBtn" onclick="toggleAuto()">Auto-refresh (5s): Off</button>
+          <a class="btn" href="/api/screenshot?download=1">⬇ Download Screenshot</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Quick Controls</h2>
+        <div class="row">
+          <button onclick="cmd('prev')">⏮ Prev Photo</button>
+          <button class="primary" id="pauseBtn" onclick="cmd('pause_toggle')">⏸ Pause</button>
+          <button onclick="cmd('next')">Next Photo ⏭</button>
+          <button class="warn" onclick="cmd('snooze_current')">🙈 Snooze Photo</button>
+          <button onclick="cmd('refresh_album')">🔄 Refresh Album</button>
+        </div>
+        <div class="row mt">
+          <button onclick="cmd('media_prev')">⏪ Track Prev</button>
+          <button class="primary" onclick="cmd('media_play_pause')">⏯ Play / Pause Music</button>
+          <button onclick="cmd('media_next')">Track Next ⏩</button>
+        </div>
+        <div class="slider-row">
+          <span>Brightness</span>
+          <input id="brightSlider" type="range" min="0" max="100" value="80" onchange="setSlider('brightness', this.value)" oninput="document.getElementById('brightVal').textContent=this.value+'%'" />
+          <span id="brightVal">80%</span>
+        </div>
+        <div class="slider-row">
+          <span>Volume</span>
+          <input id="volSlider" type="range" min="0" max="100" value="50" onchange="setSlider('volume', this.value)" oninput="document.getElementById('volVal').textContent=this.value+'%'" />
+          <span id="volVal">50%</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Device &amp; Slideshow</h2>
+        <div class="tiles">
+          <div class="tile"><div class="label">Battery</div><div class="val" id="tBattery">—</div></div>
+          <div class="tile"><div class="label">Wi-Fi IP</div><div class="val" id="tIp">—</div></div>
+          <div class="tile"><div class="label">App Version</div><div class="val" id="tVer">—</div></div>
+          <div class="tile"><div class="label">Uptime</div><div class="val" id="tUptime">—</div></div>
+          <div class="tile"><div class="label">Current Slide</div><div class="val" id="tSlide">—</div></div>
+          <div class="tile"><div class="label">Date &amp; Bucket</div><div class="val" id="tBucket">—</div></div>
+          <div class="tile" style="grid-column:span 2;"><div class="label">Album</div><div class="val" id="tAlbum">—</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Now Playing</h2>
+        <div class="tiles">
+          <div class="tile"><div class="label">State</div><div class="val" id="mState">—</div></div>
+          <div class="tile"><div class="label">Source / Speaker</div><div class="val" id="mSource">—</div></div>
+          <div class="tile" style="grid-column:span 2;"><div class="label">Track</div><div class="val" id="mTrack">—</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <details id="logsPanel" ontoggle="if(this.open) refreshLogs()">
+      <summary>Live Logs (last 150 lines)</summary>
+      <div class="row mt">
+        <button onclick="refreshLogs()">↻ Refresh Logs</button>
+      </div>
+      <pre id="logsBox">Open panel to load logs…</pre>
+    </details>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+  let autoTimer = null;
+
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  function fmtUptime(ms) {
+    const s = Math.floor((ms || 0) / 1000);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+  }
+
+  function refreshShot() {
+    const img = document.getElementById('shotImg');
+    const err = document.getElementById('shotErr');
+    img.onload = () => { img.style.display = 'block'; err.style.display = 'none'; };
+    img.onerror = () => { img.style.display = 'none'; err.style.display = 'flex'; };
+    img.src = '/api/screenshot?t=' + Date.now();
+  }
+
+  function toggleAuto() {
+    const btn = document.getElementById('autoBtn');
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+      btn.textContent = 'Auto-refresh (5s): Off';
+      btn.classList.remove('active');
+    } else {
+      refreshShot();
+      autoTimer = setInterval(() => { refreshShot(); refreshStatus(); }, 5000);
+      btn.textContent = 'Auto-refresh (5s): On';
+      btn.classList.add('active');
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store' });
+      const d = await r.json();
+      document.getElementById('connDot').style.background = 'var(--green)';
+      document.getElementById('connText').textContent = 'Online';
+
+      const dev = d.device || {};
+      const ss = d.slideshow || {};
+      const med = d.media || {};
+
+      document.getElementById('subline').textContent =
+        `Port ${d.port || 8080} · Screen ${dev.screenOn ? 'On' : 'Off'} · ${ss.cachedCount || 0} cached photos`;
+      document.getElementById('tBattery').textContent =
+        (dev.batteryPct ?? '—') + '%' + (dev.charging ? ' ⚡' : '');
+      document.getElementById('tIp').textContent = dev.wifiIp || '—';
+      document.getElementById('tVer').textContent = dev.version || d.version || '—';
+      document.getElementById('tUptime').textContent = fmtUptime(dev.uptimeMs);
+
+      const idx = ss.index || 0;
+      const tot = ss.total || 0;
+      document.getElementById('tSlide').textContent = tot > 0 ? `${idx} / ${tot}${ss.paused ? ' (Paused)' : ''}` : '—';
+      document.getElementById('tBucket').textContent = `${ss.date || '—'} · ${ss.bucket || '—'}`;
+      document.getElementById('tAlbum').textContent = ss.albumTitle || '—';
+      document.getElementById('pauseBtn').textContent = ss.paused ? '▶ Resume' : '⏸ Pause';
+
+      if (typeof dev.brightness === 'number' && dev.brightness >= 0) {
+        document.getElementById('brightSlider').value = dev.brightness;
+        document.getElementById('brightVal').textContent = dev.brightness + '%';
+      }
+      if (typeof dev.volume === 'number' && dev.volume >= 0) {
+        document.getElementById('volSlider').value = dev.volume;
+        document.getElementById('volVal').textContent = dev.volume + '%';
+      }
+
+      document.getElementById('mState').textContent = med.state || 'idle';
+      document.getElementById('mSource').textContent = [med.source, med.speaker].filter(Boolean).join(' · ') || '—';
+      document.getElementById('mTrack').textContent = [med.title, med.artist].filter(Boolean).join(' — ') || 'Nothing playing';
+    } catch (e) {
+      document.getElementById('connDot').style.background = 'var(--red)';
+      document.getElementById('connText').textContent = 'Offline';
+    }
+  }
+
+  async function cmd(action) {
+    try {
+      const r = await fetch('/api/command/' + action, { method: 'POST' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast('Executed: ' + action);
+      setTimeout(() => { refreshStatus(); refreshShot(); }, 450);
+    } catch (e) {
+      toast('Command failed: ' + action);
+    }
+  }
+
+  async function setSlider(action, val) {
+    try {
+      await fetch('/api/command/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: Number(val) })
+      });
+      toast(`${action}: ${val}%`);
+    } catch (e) {
+      toast(`Failed ${action}`);
+    }
+  }
+
+  async function refreshLogs() {
+    const box = document.getElementById('logsBox');
+    try {
+      const r = await fetch('/api/logs', { cache: 'no-store' });
+      const d = await r.json();
+      box.textContent = (d.logs && d.logs.length) ? d.logs.join('\n') : '(No logs recorded yet)';
+      box.scrollTop = box.scrollHeight;
+    } catch (e) {
+      box.textContent = 'Failed to fetch logs.';
+    }
+  }
+
+  refreshStatus();
+  refreshShot();
+</script>
+</body>
+</html>

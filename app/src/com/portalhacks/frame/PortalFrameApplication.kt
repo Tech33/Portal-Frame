@@ -1,12 +1,15 @@
 package com.portalhacks.frame
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlin.system.exitProcess
 
 /**
@@ -21,6 +24,15 @@ class PortalFrameApplication : Application() {
         @Volatile
         var processStartElapsedMs: Long = 0L
             private set
+
+        @Volatile
+        private var resumedActivityRef: WeakReference<Activity>? = null
+
+        @JvmStatic
+        fun currentActivity(): Activity? {
+            val act = resumedActivityRef?.get() ?: return null
+            return if (act.isFinishing || act.isDestroyed) null else act
+        }
     }
 
     override fun onCreate() {
@@ -29,6 +41,25 @@ class PortalFrameApplication : Application() {
         AlbumCache.setContext(this)
         ScreensaverGuardService.startIfEnabled(this)
         setupCrashWatchdog()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityResumed(activity: Activity) {
+                resumedActivityRef = WeakReference(activity)
+            }
+            override fun onActivityPaused(activity: Activity) {
+                if (resumedActivityRef?.get() === activity) {
+                    resumedActivityRef = null
+                }
+            }
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {
+                if (resumedActivityRef?.get() === activity) {
+                    resumedActivityRef = null
+                }
+            }
+        })
     }
 
     private fun setupCrashWatchdog() {

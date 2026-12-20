@@ -314,6 +314,11 @@ class ConfigReceiver : BroadcastReceiver() {
         const val ACTION_MEDIA_PREV = "com.portalhacks.frame.MEDIA_PREV"
         const val ACTION_RELOAD_SETTINGS = "com.portalhacks.frame.RELOAD_SETTINGS"
         const val ACTION_REFRESH_ALBUMS = "com.portalhacks.frame.REFRESH_ALBUMS"
+        const val ACTION_PAUSE_TOGGLE = "com.portalhacks.frame.PAUSE_TOGGLE"
+        const val ACTION_SNOOZE_CURRENT = "com.portalhacks.frame.SNOOZE_CURRENT"
+        const val ACTION_SET_BRIGHTNESS = "com.portalhacks.frame.SET_BRIGHTNESS"
+        const val KEY_REMOTE_OVERVIEW_ENABLED = "remote_overview_enabled"
+        const val DEFAULT_REMOTE_OVERVIEW_ENABLED = true
 
         /** Stable URL — always serves the latest release's version.json asset. */
         const val UPDATE_MANIFEST_URL =

@@ -96,7 +96,6 @@ internal object ShowcaseCommandParser {
         mode in listOf(
             "last_7_days",
             "last_30_days",
-            "fresh_mix",
             "recent_trip",
             "recently_added",
             "date_descending",
