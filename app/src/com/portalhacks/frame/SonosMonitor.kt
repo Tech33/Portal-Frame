@@ -688,7 +688,7 @@ object SonosMonitor {
             }
             speaker.album = sanitizeAlbumText(extractTag(decodedMeta, "upnp:album"))
             speaker.elapsedSec = parseHmsSeconds(extractTag(posXml, "RelTime"))
-            speaker.durationSec = parseHmsSeconds(extractTag(posXml, "TrackDuration"))
+            speaker.durationSec = extractDurationSec(posXml, decodedMeta)
 
             val rawArtPath = extractTag(decodedMeta, "upnp:albumArtURI").ifEmpty {
                 extractTag(decodedMeta, "r:albumArtURI")
@@ -1096,7 +1096,7 @@ object SonosMonitor {
         }
         val durationSec = when {
             decision.resetPosition -> 0
-            posXml != null -> parseHmsSeconds(extractTag(posXml, "TrackDuration"))
+            posXml != null -> extractDurationSec(posXml, unescapeXml(extractTag(posXml, "TrackMetaData")))
             else -> spk?.durationSec ?: 0
         }
         spk?.isPlaying = decision.isPlaying
@@ -1836,7 +1836,7 @@ object SonosMonitor {
                 }
                 coordinator.album = sanitizeAlbumText(extractTag(decodedMeta, "upnp:album"))
                 coordinator.elapsedSec = parseHmsSeconds(extractTag(posXml, "RelTime"))
-                coordinator.durationSec = parseHmsSeconds(extractTag(posXml, "TrackDuration"))
+                coordinator.durationSec = extractDurationSec(posXml, decodedMeta)
                 val rawArtPath = extractTag(decodedMeta, "upnp:albumArtURI").ifEmpty {
                     extractTag(decodedMeta, "r:albumArtURI")
                 }
@@ -2276,11 +2276,39 @@ object SonosMonitor {
         }
     }
 
+    internal fun extractDurationSec(posXml: String, decodedMeta: String): Int {
+        val rawTrackDuration = extractTag(posXml, "TrackDuration")
+        val fromTrack = parseHmsSeconds(rawTrackDuration)
+        if (fromTrack > 0) return fromTrack
+        if (decodedMeta.isBlank()) return 0
+        val resStart = decodedMeta.indexOf("<res")
+        if (resStart < 0) return 0
+        val resEnd = decodedMeta.indexOf('>', resStart)
+        if (resEnd < 0) return 0
+        val resAttrs = decodedMeta.substring(resStart, resEnd)
+        return parseHmsSeconds(extractXmlAttr(resAttrs, "duration"))
+    }
+
+    internal fun pollCoordinatorAfterPlaybackStart(coord: Speaker) {
+        pollSingleCoordinatorImmediately(coord)
+        if (coord.durationSec <= 0) {
+            mainHandler.postDelayed({
+                actionExecutor.execute {
+                    pollSingleCoordinatorImmediately(coord)
+                }
+            }, 500L)
+        }
+    }
+
     fun playUriAsync(uri: String, metaXml: String = "") {
         if (uri.isBlank()) return
         actionExecutor.execute {
             val ip = preferredBrowseIp() ?: return@execute
-            playUriSync(resolveCoordinatorIp(ip), uri, metaXml)
+            val coordIp = resolveCoordinatorIp(ip)
+            val ok = playUriSync(coordIp, uri, metaXml)
+            if (ok) {
+                speakers[coordIp]?.let { pollCoordinatorAfterPlaybackStart(it) }
+            }
         }
     }
 
@@ -2308,6 +2336,7 @@ object SonosMonitor {
                 try {
                     Thread.sleep(250L)
                 } catch (_: InterruptedException) {}
+                speakers[coordIp]?.let { pollCoordinatorAfterPlaybackStart(it) }
                 pollSpeakers()
             }
             mainHandler.post {

@@ -107,6 +107,13 @@ Before declaring any task complete:
    - The specific edge cases and cleanup paths verified by those tests.
    - Anything that still requires a visual/hardware sanity check on the Meta Portal Go (e.g., animation smoothness, contrast, or live Sonos/MA network behavior).
 
+### 5. Media & UI Test Requirements
+Whenever modifying media playback, progress bars, seekbars, animations, or modal overlays, tests must exercise real-world state sequences and view properties:
+- **Cold-start / unknown duration:** Test `durationMs == 0` transitioning to `durationMs > 0` (asserting seekbar/controls become `View.VISIBLE`).
+- **End-of-track boundary:** Test `positionMs >= durationMs` while `isPlaying == true` and on `STOPPED`/`PAUSED` (asserting animations/tickers actually stop on the View).
+- **Overlay handoff:** Test triggering playback from a modal (e.g., Music Library / Queue) and verifying the underlying stage updates cleanly once dismissed.
+- **Immediate poll triggers:** Any Sonos playback/seek/library command must have a test confirming it triggers an immediate coordinator poll.
+
 ## Mandatory Adversarial Diff Review (Before Finishing Any Task)
 
 Before reporting a task as complete, you MUST switch hats from **author** to **skeptical reviewer**, run `git diff`, and actively try to break your own changes against this checklist:

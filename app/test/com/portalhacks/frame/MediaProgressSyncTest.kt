@@ -144,4 +144,82 @@ class MediaProgressSyncTest {
         assertEquals(0, SquigglySeekBarView.fractionToSeconds(-0.2f, 300))
         assertEquals(300, SquigglySeekBarView.fractionToSeconds(1.5f, 300))
     }
+
+    @Test
+    fun coldStart_unknownDurationThenDurationArrives_updatesStateAndSeekBar() {
+        val t0 = 3_000_000L
+        MediaMonitor.update(
+            isPlaying = true,
+            title = "Library Track",
+            artist = "Artist",
+            source = "Sonos",
+            elapsedSec = 0,
+            durationSec = 0,
+            positionMs = 0L,
+            durationMs = 0L,
+            stateUpdatedAtMs = t0,
+            trackUri = "x-sonos-spotify:lib1",
+        )
+        assertEquals(0L, MediaMonitor.currentState.durationMs)
+
+        // Follow-up GetPositionInfo arrives with real duration
+        MediaMonitor.update(
+            isPlaying = true,
+            title = "Library Track",
+            artist = "Artist",
+            source = "Sonos",
+            elapsedSec = 2,
+            durationSec = 210,
+            positionMs = 2_000L,
+            durationMs = 210_000L,
+            stateUpdatedAtMs = t0 + 500L,
+            trackUri = "x-sonos-spotify:lib1",
+        )
+        assertEquals(210_000L, MediaMonitor.currentState.durationMs)
+        assertEquals(2_000L, MediaMonitor.currentState.positionMs)
+        assertEquals("0:02", SquigglySeekBarView.formatMmSs(MediaMonitor.currentState.elapsedSec))
+        assertEquals("3:30", SquigglySeekBarView.formatMmSs(MediaMonitor.currentState.durationSec))
+    }
+
+    @Test
+    fun squigglySeekBar_stopsAnimationAtTrackEndAndPaused_resumesOnSeekBackOrNewTrack() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val bar = SquigglySeekBarView(activity)
+        val root = android.widget.FrameLayout(activity)
+        root.addView(bar)
+        activity.setContentView(root)
+
+        // Playing mid-track: animation should be scheduled
+        bar.setProgressState(elapsed = 60, duration = 180, isPlayingNow = true, seekEnabled = true)
+        assertTrue("Expected wave animation scheduled while playing mid-track", bar.isAnimationScheduledForTest())
+
+        // Reaches end-of-track while isPlayingNow is still true: animation must stop
+        bar.setProgressState(elapsed = 180, duration = 180, isPlayingNow = true, seekEnabled = true)
+        assertFalse("Expected wave animation stopped at track end", bar.isAnimationScheduledForTest())
+
+        // Paused mid-track: animation must stay stopped
+        bar.setProgressState(elapsed = 60, duration = 180, isPlayingNow = false, seekEnabled = true)
+        assertFalse("Expected wave animation stopped when paused", bar.isAnimationScheduledForTest())
+
+        // Seek backward / new track while playing: animation resumes
+        bar.setProgressState(elapsed = 10, duration = 180, isPlayingNow = true, seekEnabled = true)
+        assertTrue("Expected wave animation to resume on seek backward / new track", bar.isAnimationScheduledForTest())
+    }
+
+    @Test
+    fun extractDurationSec_fallsBackToDidlResDurationWhenTrackDurationZeroOrNotImplemented() {
+        val metaWithDuration = """<DIDL-Lite><item><res protocolInfo="http-get:*:audio/flac:*" duration="0:03:46">http://example/a.flac</res></item></DIDL-Lite>"""
+
+        val posNormal = "<TrackDuration>0:04:10</TrackDuration>"
+        assertEquals(250, SonosMonitor.extractDurationSec(posNormal, metaWithDuration))
+
+        val posZero = "<TrackDuration>0:00:00</TrackDuration>"
+        assertEquals(226, SonosMonitor.extractDurationSec(posZero, metaWithDuration))
+
+        val posNotImpl = "<TrackDuration>NOT_IMPLEMENTED</TrackDuration>"
+        assertEquals(226, SonosMonitor.extractDurationSec(posNotImpl, metaWithDuration))
+
+        assertEquals(0, SonosMonitor.extractDurationSec(posZero, ""))
+        assertEquals(0, SonosMonitor.extractDurationSec(posNotImpl, "<DIDL-Lite><item></item></DIDL-Lite>"))
+    }
 }

@@ -364,7 +364,10 @@ class SlideshowController(
         override fun run() {
             val state = MediaMonitor.stateFlow.value.takeIf { it.title.isNotEmpty() || it.isPlaying } ?: lastMediaState ?: return
             if (!mediaStageOpen || (mediaStageMode != MediaStageMode.FULL && mediaStageMode != MediaStageMode.HALF_SPLIT)) return
-            if (!MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) return
+            if (!MediaMonitor.shouldAdvanceProgressTicker(state.isPlaying, fullStageDisplayedPositionMs, fullStageCurrentDurationMs)) {
+                syncStageScrubberUi()
+                return
+            }
             if (!isDraggingSeekBar && SystemClock.uptimeMillis() - lastUserSeekMs > 1800L) {
                 fullStageDisplayedPositionMs = MediaMonitor.computeInterpolatedPositionMs(
                     isPlaying = state.isPlaying,
@@ -5452,7 +5455,9 @@ class SlideshowController(
 
     private fun syncStageScrubberUi() {
         if (!::fullStageScrubberRow.isInitialized) return
+        val atTrackEnd = fullStageCurrentDurationSec > 0 && fullStageDisplayedElapsedSec >= fullStageCurrentDurationSec
         val isPlayingNow = lastMediaState?.isPlaying == true &&
+            !atTrackEnd &&
             mediaStageOpen && (mediaStageMode == MediaStageMode.FULL || mediaStageMode == MediaStageMode.HALF_SPLIT)
         if (fullStageCurrentDurationSec <= 0) {
             if (isMusicAssistantPlayback(lastMediaState, lastLaunchedMusicId) && isPlayingNow) {
@@ -6596,12 +6601,21 @@ class SlideshowController(
             } else {
                 // Keep explicitly expanded Pop-Up / Full-Screen Now Playing open until the user closes it.
                 pendingHideNowPlayingCard = true
+                handler.removeCallbacks(stageProgressTick)
                 if (::stagePlayBtn.isInitialized) stagePlayBtn.setImageResource(R.drawable.ic_play)
                 if (::fullStagePlayBtn.isInitialized) fullStagePlayBtn.setImageResource(R.drawable.ic_play)
                 if (::stageVisualizer.isInitialized) stageVisualizer.setPlaying(false)
                 if (::fullStageVisualizer.isInitialized) fullStageVisualizer.setPlaying(false)
                 if (::fullStageWaveSeekBar.isInitialized) {
                     fullStageWaveSeekBar.setProgressState(
+                        fullStageDisplayedElapsedSec,
+                        fullStageCurrentDurationSec,
+                        isPlayingNow = false,
+                        seekEnabled = fullStageCanSeek
+                    )
+                }
+                if (::halfStageWaveSeekBar.isInitialized) {
+                    halfStageWaveSeekBar.setProgressState(
                         fullStageDisplayedElapsedSec,
                         fullStageCurrentDurationSec,
                         isPlayingNow = false,

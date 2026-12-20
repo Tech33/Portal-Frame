@@ -86,16 +86,18 @@ class SquigglySeekBarView(context: Context) : View(context) {
     private val frameRunnable = object : Runnable {
         override fun run() {
             animScheduled = false
-            val target = if (playing && durationSec > 0 && isShown) 1f else 0f
+            val atTrackEnd = durationSec > 0 && elapsedSec >= durationSec
+            val shouldWave = playing && durationSec > 0 && !atTrackEnd && isShown
+            val target = if (shouldWave) 1f else 0f
             ampFactor += (target - ampFactor) * 0.22f
             if (kotlin.math.abs(target - ampFactor) < 0.02f) {
                 ampFactor = target
             }
-            if (playing && durationSec > 0 && isShown) {
+            if (shouldWave) {
                 wavePhase = ((wavePhase + 0.14f) % (2f * PI.toFloat()))
             }
             invalidate()
-            if ((playing || ampFactor > 0.01f) && durationSec > 0 && isAttachedToWindow && isShown) {
+            if ((shouldWave || ampFactor > 0.01f) && durationSec > 0 && isAttachedToWindow && isShown) {
                 animScheduled = true
                 postOnAnimation(this)
             }
@@ -116,8 +118,12 @@ class SquigglySeekBarView(context: Context) : View(context) {
         syncAnimation()
     }
 
+    internal fun isAnimationScheduledForTest(): Boolean = animScheduled
+
     fun syncAnimation() {
-        val shouldRun = (playing || ampFactor > 0.01f) && durationSec > 0 && isAttachedToWindow && isShown
+        val atTrackEnd = durationSec > 0 && elapsedSec >= durationSec
+        val shouldWave = playing && durationSec > 0 && !atTrackEnd && isShown
+        val shouldRun = (shouldWave || ampFactor > 0.01f) && durationSec > 0 && isAttachedToWindow && isShown
         if (shouldRun && !animScheduled) {
             animScheduled = true
             postOnAnimation(frameRunnable)
