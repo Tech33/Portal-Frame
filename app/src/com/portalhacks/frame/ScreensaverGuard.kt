@@ -185,8 +185,15 @@ class ScreensaverGuardService : Service() {
         val screenReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> ScreenControl.markAwake()
-                    Intent.ACTION_SCREEN_OFF -> ScreenControl.markAsleep()
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        ScreenControl.markAwake()
+                        handler.removeCallbacks(idleReclaimRunnable)
+                        handler.postDelayed(idleReclaimRunnable, IDLE_RECLAIM_POLL_MS)
+                    }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        ScreenControl.markAsleep()
+                        handler.removeCallbacks(idleReclaimRunnable)
+                    }
                 }
             }
         }
@@ -274,8 +281,17 @@ class ScreensaverGuardService : Service() {
             nowMs: Long = System.currentTimeMillis(),
             audioModeOverride: Int? = null,
             foregroundPackageOverride: String? = null,
+            isInteractiveOverride: Boolean? = null,
         ): Boolean {
-            if (ScreenControl.isAsleep && ScreenControl.isExplicitSleep) {
+            val isInteractive = isInteractiveOverride ?: ScreenControl.isInteractive(ctx)
+            if (!isInteractive) {
+                return false
+            }
+            if (ScreenControl.isAsleep) {
+                return false
+            }
+            val nightClockActive = ScreenControl.isNightClockActive(ctx)
+            if (nightClockActive) {
                 return false
             }
             val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
@@ -295,6 +311,9 @@ class ScreensaverGuardService : Service() {
                     launcherIdleMs = idleMs,
                     audioMode = audioMode,
                     foregroundPackage = foregroundPackage,
+                    isInteractive = isInteractive,
+                    isScreenAsleep = ScreenControl.isAsleep,
+                    isNightClockActive = nightClockActive,
                 )
             ) {
                 return false

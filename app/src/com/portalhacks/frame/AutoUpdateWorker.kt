@@ -19,6 +19,61 @@ import java.util.concurrent.Executors
 object AutoUpdateWorker {
     private const val TAG = "AutoUpdateWorker"
     private const val KEY_PENDING_OTA_FROM_CODE = "pending_ota_from_code"
+    const val KEY_PENDING_UPDATE_VERSION = "pending_update_version"
+    const val KEY_PENDING_UPDATE_URL = "pending_update_url"
+    const val KEY_PENDING_UPDATE_NOTES = "pending_update_notes"
+    const val KEY_PENDING_UPDATE_TS = "pending_update_ts"
+
+    data class PendingUpdate(
+        val version: String,
+        val url: String,
+        val notes: String,
+        val timestampMs: Long,
+    )
+
+    @JvmStatic
+    fun shouldDeferUpdatePrompt(isInteractive: Boolean, isNightClockActive: Boolean): Boolean =
+        !isInteractive || isNightClockActive
+
+    @JvmStatic
+    @JvmOverloads
+    fun persistPendingUpdate(
+        context: Context,
+        version: String,
+        url: String,
+        notes: String = "",
+        timestampMs: Long = System.currentTimeMillis(),
+    ) {
+        context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PENDING_UPDATE_VERSION, version)
+            .putString(KEY_PENDING_UPDATE_URL, url)
+            .putString(KEY_PENDING_UPDATE_NOTES, notes)
+            .putLong(KEY_PENDING_UPDATE_TS, timestampMs)
+            .apply()
+    }
+
+    @JvmStatic
+    fun loadPendingUpdate(context: Context): PendingUpdate? {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val version = prefs.getString(KEY_PENDING_UPDATE_VERSION, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val url = prefs.getString(KEY_PENDING_UPDATE_URL, "").orEmpty()
+        val notes = prefs.getString(KEY_PENDING_UPDATE_NOTES, "").orEmpty()
+        val ts = prefs.getLong(KEY_PENDING_UPDATE_TS, 0L)
+        return PendingUpdate(version = version, url = url, notes = notes, timestampMs = ts)
+    }
+
+    @JvmStatic
+    fun clearPendingUpdate(context: Context) {
+        context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PENDING_UPDATE_VERSION)
+            .remove(KEY_PENDING_UPDATE_URL)
+            .remove(KEY_PENDING_UPDATE_NOTES)
+            .remove(KEY_PENDING_UPDATE_TS)
+            .apply()
+    }
     // keyvalue.immanuel.co rejects URL path values > ~200 chars with HTTP 400.
     // CryptoUtils.encrypt outputs 16-byte IV + PKCS5 ciphertext in hex, so
     // <= 79 UTF-8 plaintext bytes guarantees <= 192 hex chars (<= 96 bytes).
@@ -321,6 +376,25 @@ object AutoUpdateWorker {
                     val msg = "Already on latest version (v${UpdateChecker.currentVersionName(appContext)})"
                     onStatus?.invoke(msg)
                     postUpdateStatus(appContext, "up_to_date", msg, 100)
+                    isUpdating = false
+                    return@execute
+                }
+
+                // Do NOT wake a turned-off display or interrupt Night Mode with an update prompt.
+                // Persist metadata so the next wake/exit surfaces it cleanly.
+                val interactive = ScreenControl.isInteractive(appContext)
+                val nightActive = ScreenControl.isNightClockActive(appContext)
+                if (shouldDeferUpdatePrompt(interactive, nightActive)) {
+                    persistPendingUpdate(
+                        context = appContext,
+                        version = manifest.versionName,
+                        url = manifest.apkUrl,
+                        notes = manifest.releaseNotes.orEmpty(),
+                    )
+                    val deferredMsg = "Update v${manifest.versionName} queued for next wake"
+                    Log.i(TAG, "$deferredMsg (interactive=$interactive, nightClock=$nightActive)")
+                    onStatus?.invoke(deferredMsg)
+                    postUpdateStatus(appContext, "idle", deferredMsg, 0)
                     isUpdating = false
                     return@execute
                 }

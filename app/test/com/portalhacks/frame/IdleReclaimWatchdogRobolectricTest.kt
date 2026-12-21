@@ -139,11 +139,12 @@ class IdleReclaimWatchdogRobolectricTest {
         assertFalse(ScreenControl.isAsleep)
         assertFalse(ScreenControl.isExplicitSleep)
 
-        // Accidental screen timeout / Doze while on Home: watchdog CAN reclaim
+        // Implicit sleep (e.g. Meta Launcher "Turn Off Display" / power button / screen-off):
+        // watchdog must NOT wake a turned-off display.
         ScreenControl.markAsleep(elapsedNowMs = 3_000L, explicit = false)
         assertTrue(ScreenControl.isAsleep)
         assertFalse(ScreenControl.isExplicitSleep)
-        assertTrue(
+        assertFalse(
             ScreensaverGuardService.tickIdleReclaimWatchdog(
                 ctx = ctx,
                 nowMs = 60_000L,
@@ -151,7 +152,7 @@ class IdleReclaimWatchdogRobolectricTest {
                 foregroundPackageOverride = "com.facebook.alohaapps.launcher",
             )
         )
-        assertNotNull(Shadows.shadowOf(ctx).nextStartedActivity)
+        assertNull(Shadows.shadowOf(ctx).nextStartedActivity)
     }
 
     @Test

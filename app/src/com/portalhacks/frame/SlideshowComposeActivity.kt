@@ -480,17 +480,18 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private fun sleepScreen(lockHardware: Boolean = false) {
         dismissOverlays()
-        if (isScreenAsleep) return
-        isScreenAsleep = true
-        ScreenControl.markAsleep(explicit = lockHardware)
-        sleepCover?.show()
         window.clearFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
+        if (isScreenAsleep) return
+        isScreenAsleep = true
+        ScreenControl.markAsleep(explicit = lockHardware)
+        sleepCover?.show()
         val lp = window.attributes
         lp.screenBrightness = 0.001f
         window.attributes = lp
+        controller.stop()
         controller.blank()
         if (lockHardware) {
             ScreenControl.sleep(this)
@@ -501,6 +502,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         isScreenAsleep = false
         ScreenControl.markAwake()
         sleepCover?.hide()
+        updateScheduledClockOnly()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -523,10 +525,21 @@ class SlideshowComposeActivity : ComponentActivity() {
             } else if (!controller.isOverlayPauseActive()) {
                 controller.next()
             }
+            surfacePendingUpdateIfAny()
         } else {
+            controller.stop()
             applyClockOnlyMode()
         }
         sleepCover?.hide()
+    }
+
+    private fun surfacePendingUpdateIfAny() {
+        val pending = AutoUpdateWorker.loadPendingUpdate(this) ?: return
+        val curName = UpdateChecker.currentVersionName(this)
+        if (pending.version.isNotBlank() && pending.version != curName) {
+            controller.showTemporaryBanner("🆕 Update v${pending.version} available — open Settings to install")
+        }
+        AutoUpdateWorker.clearPendingUpdate(this)
     }
 
     private fun applyShowcase(mode: String?, location: String?) {
@@ -1321,6 +1334,11 @@ class SlideshowComposeActivity : ComponentActivity() {
         super.onResume()
         IdleReclaimCoordinator.onSlideshowResumed()
         SendspinManager.ensureConnected(this)
+        val interactive = ScreenControl.isInteractive(this)
+        if (!interactive) {
+            sleepScreen(lockHardware = false)
+            return
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -1607,7 +1625,11 @@ class SlideshowComposeActivity : ComponentActivity() {
         )
         val now = Calendar.getInstance()
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val wasNight = scheduledClockOnly
         scheduledClockOnly = isMinuteInRange(minute, start, end)
+        if (wasNight && !scheduledClockOnly && ScreenControl.isInteractive(this)) {
+            surfacePendingUpdateIfAny()
+        }
     }
 
     private var lastMaintenanceMs = 0L

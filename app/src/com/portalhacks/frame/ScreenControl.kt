@@ -139,6 +139,38 @@ object ScreenControl {
     }
 
     /**
+     * Checks whether the existing "Scheduled full-screen night clock" window is active.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun isNightClockActive(
+        context: Context,
+        nowMinute: Int? = null,
+    ): Boolean {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)) {
+            return false
+        }
+        val start = prefs.getInt(
+            ConfigReceiver.KEY_NIGHT_CLOCK_START_MIN,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_START_MIN,
+        )
+        val end = prefs.getInt(
+            ConfigReceiver.KEY_NIGHT_CLOCK_END_MIN,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_END_MIN,
+        )
+        val minute = nowMinute ?: run {
+            val now = java.util.Calendar.getInstance()
+            now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        }
+        return if (start <= end) {
+            minute in start until end
+        } else {
+            minute >= start || minute < end
+        }
+    }
+
+    /**
      * Checks if PortalAccessibilityService is listed in secure settings.
      */
     fun isAccessibilityEnabled(context: Context): Boolean {

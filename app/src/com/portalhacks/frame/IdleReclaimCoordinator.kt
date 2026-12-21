@@ -96,7 +96,13 @@ object IdleReclaimCoordinator {
         audioMode: Int,
         foregroundPackage: String?,
         idleThresholdMs: Long = DEFAULT_IDLE_THRESHOLD_MS,
+        isInteractive: Boolean = true,
+        isScreenAsleep: Boolean = false,
+        isNightClockActive: Boolean = false,
     ): Boolean {
+        if (!isInteractive) return false
+        if (isScreenAsleep) return false
+        if (isNightClockActive) return false
         if (nowMs < yieldUntilMs) return false
         if (isSlideshowResumed) return false
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) return false
@@ -134,6 +140,18 @@ object IdleReclaimCoordinator {
     @JvmStatic
     @JvmOverloads
     fun reclaimSlideshow(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!ScreenControl.isInteractive(context)) {
+            Log.d(TAG, "reclaimSlideshow skipped: display is non-interactive (screen off)")
+            return false
+        }
+        if (ScreenControl.isAsleep) {
+            Log.d(TAG, "reclaimSlideshow skipped: ScreenControl is asleep")
+            return false
+        }
+        if (ScreenControl.isNightClockActive(context)) {
+            Log.d(TAG, "reclaimSlideshow skipped: night clock schedule is active")
+            return false
+        }
         if (isSlideshowResumed) {
             Log.d(TAG, "reclaimSlideshow skipped: SlideshowComposeActivity already resumed")
             return false
