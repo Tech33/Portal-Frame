@@ -35,8 +35,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -748,6 +750,25 @@ class SlideshowComposeActivity : ComponentActivity() {
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(factory = { root }, modifier = Modifier.fillMaxSize())
                 if (showMusicLibrary) {
+                    val isMaConfigured = remember {
+                        getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                            .getString(ConfigReceiver.KEY_MA_URL, "")
+                            ?.trim()
+                            ?.startsWith("http", ignoreCase = true) == true
+                    }
+                    DisposableEffect(Unit) {
+                        if (::controller.isInitialized) {
+                            controller.setMusicLibraryOverlayVisible(true)
+                        }
+                        resetMusicLibraryIdleTimer()
+                        onDispose {
+                            musicLibraryIdlePaused = false
+                            handler.removeCallbacks(musicLibraryIdleRunnable)
+                            if (::controller.isInitialized) {
+                                controller.setMusicLibraryOverlayVisible(false)
+                            }
+                        }
+                    }
                     SonosMusicLibraryOverlay(
                         selectedSpeakerIp = selectedSonosIp ?: SonosMonitor.activeSpeakerIp,
                         selectedSpeakerName = selectedSonosName.ifBlank {
@@ -755,6 +776,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                                 it.ip == (selectedSonosIp ?: SonosMonitor.activeSpeakerIp)
                             }?.roomName ?: SonosMonitor.getSpeakersSnapshot().firstOrNull()?.roomName.orEmpty()
                         },
+                        isMusicAssistantConfigured = isMaConfigured,
+                        isSpeakerPickerOpen = showSpeakerPicker,
                         onOpenSpeakerPicker = { openSpeakerPickerOverlay(includeSendspin = false) },
                         onOpenNowPlaying = {
                             dismissOverlays()
@@ -767,7 +790,16 @@ class SlideshowComposeActivity : ComponentActivity() {
                             )
                         },
                         onUserInteraction = { resetMusicLibraryIdleTimer() },
+                        onPauseStateChanged = { paused ->
+                            musicLibraryIdlePaused = paused
+                            if (paused) {
+                                handler.removeCallbacks(musicLibraryIdleRunnable)
+                            } else if (showMusicLibrary) {
+                                resetMusicLibraryIdleTimer()
+                            }
+                        },
                         onClose = {
+                            musicLibraryIdlePaused = false
                             handler.removeCallbacks(musicLibraryIdleRunnable)
                             showMusicLibrary = false
                         },
@@ -793,7 +825,10 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
     }
 
+    internal var musicLibraryIdlePaused: Boolean = false
+
     internal fun dismissOverlays() {
+        musicLibraryIdlePaused = false
         handler.removeCallbacks(musicLibraryIdleRunnable)
         showSpeakerPicker = false
         showMusicLibrary = false
@@ -802,15 +837,8 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     internal fun resetMusicLibraryIdleTimer() {
         handler.removeCallbacks(musicLibraryIdleRunnable)
-        if (showMusicLibrary) {
-            val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-            val timeoutMs = prefs.getLong(
-                ConfigReceiver.KEY_MEDIA_WIDGET_IDLE_TIMEOUT,
-                ConfigReceiver.DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT
-            )
-            if (timeoutMs > 0L) {
-                handler.postDelayed(musicLibraryIdleRunnable, timeoutMs)
-            }
+        if (showMusicLibrary && !musicLibraryIdlePaused && !showSpeakerPicker) {
+            handler.postDelayed(musicLibraryIdleRunnable, MusicLibraryLogic.IDLE_TIMEOUT_MS)
         }
         if (::controller.isInitialized) {
             controller.notifyOverlayInteraction()

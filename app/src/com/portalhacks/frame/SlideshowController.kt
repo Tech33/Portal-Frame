@@ -412,8 +412,12 @@ class SlideshowController(
             clearStoppedMediaAndHidePill()
         }
     }
+    private var musicLibraryOverlayVisible: Boolean = false
+    var onMusicLibraryForceDismiss: (() -> Unit)? = null
+
     private val fullStageIdleDismissRunnable = Runnable {
         isFullStageIdleDismissScheduled = false
+        if (musicLibraryOverlayVisible) return@Runnable
         if (mediaStageOpen && lastMediaState?.isPlaying != true) {
             MediaDiagnostics.record("MediaIdle", "full_stage_idle_dismiss", "sonosHub=$stageLaunchedAsSonosHub")
             clearStoppedMediaAndHidePill(dismissFullStage = true)
@@ -441,7 +445,7 @@ class SlideshowController(
     }
 
     private fun scheduleFullStageIdleDismissIfPaused(forceReset: Boolean = false) {
-        if (!mediaStageOpen || lastMediaState?.isPlaying == true) {
+        if (musicLibraryOverlayVisible || !mediaStageOpen || lastMediaState?.isPlaying == true) {
             isFullStageIdleDismissScheduled = false
             handler.removeCallbacks(fullStageIdleDismissRunnable)
             return
@@ -1905,6 +1909,18 @@ class SlideshowController(
         val state = lastMediaState ?: MediaMonitor.currentState
         return MediaMonitor.classifySource(state.source, state.packageName) == MediaMonitor.PlaybackOrigin.SONOS
     }
+
+    fun setMusicLibraryOverlayVisible(visible: Boolean) {
+        musicLibraryOverlayVisible = visible
+        if (visible) {
+            isFullStageIdleDismissScheduled = false
+            handler.removeCallbacks(fullStageIdleDismissRunnable)
+        } else {
+            scheduleFullStageIdleDismissIfPaused(forceReset = true)
+        }
+    }
+
+    fun isMusicLibraryOverlayVisible(): Boolean = musicLibraryOverlayVisible
 
     fun notifyOverlayInteraction() {
         scheduleFullStageIdleDismissIfPaused(forceReset = true)
@@ -8004,6 +8020,8 @@ class SlideshowController(
         }
         dismissMediaStage(immediate = true)
         dismissMusicPicker()
+        musicLibraryOverlayVisible = false
+        onMusicLibraryForceDismiss?.invoke()
         hidePlayButtonOverlay()
     }
 

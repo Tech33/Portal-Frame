@@ -94,6 +94,13 @@ object SonosMonitor {
         val isContainer: Boolean = false,
         val upnpClass: String = "",
         val durationSec: Int = 0,
+        val codecLabel: String = "",
+    )
+
+    data class LibraryCapabilities(
+        val hasNasFolders: Boolean = false,
+        val hasLocalIndex: Boolean = false,
+        val probeFailed: Boolean = false,
     )
 
     enum class RepeatMode { OFF, ALL, ONE }
@@ -2177,6 +2184,132 @@ object SonosMonitor {
         }
     }
 
+    internal fun detectCodecLabel(uri: String, protocolInfo: String = ""): String {
+        val combined = "${uri.lowercase()} ${protocolInfo.lowercase()}"
+        return when {
+            combined.contains(".flac") || combined.contains("audio/flac") || combined.contains("x-flac") -> "FLAC"
+            combined.contains(".alac") || combined.contains("audio/alac") -> "ALAC"
+            combined.contains(".wav") || combined.contains("audio/wav") || combined.contains("x-wav") -> "WAV"
+            combined.contains(".aiff") || combined.contains(".aif") || combined.contains("audio/aiff") -> "AIFF"
+            combined.contains(".dsf") || combined.contains(".dff") || combined.contains("audio/dsd") -> "DSD"
+            combined.contains(".m4a") || combined.contains(".aac") || combined.contains("audio/mp4") || combined.contains("audio/aac") -> "AAC"
+            combined.contains(".ogg") || combined.contains("audio/ogg") -> "OGG"
+            combined.contains(".mp3") || combined.contains("audio/mpeg") -> "MP3"
+            else -> ""
+        }
+    }
+
+    fun probeLibraryCapabilities(
+        speakerIp: String?,
+        onResult: (LibraryCapabilities) -> Unit,
+    ) {
+        libraryExecutor.execute {
+            val primaryIp = speakerIp?.takeIf { speakers.containsKey(it) } ?: preferredBrowseIp()
+            if (primaryIp == null) {
+                mainHandler.post { onResult(LibraryCapabilities(hasNasFolders = false, hasLocalIndex = false, probeFailed = true)) }
+                return@execute
+            }
+            val nasResp = browseContentDirectoryPageSync(ip = primaryIp, objectId = "S:", count = 1, startIndex = 0)
+            val albumResp = browseContentDirectoryPageSync(ip = primaryIp, objectId = "A:ALBUM", count = 1, startIndex = 0)
+            val caps = LibraryCapabilities(
+                hasNasFolders = nasResp.totalMatches > 0 || nasResp.items.isNotEmpty(),
+                hasLocalIndex = albumResp.totalMatches > 0 || albumResp.items.isNotEmpty(),
+                probeFailed = false,
+            )
+            Log.i(TAG, "probeLibraryCapabilities ip=$primaryIp nas=${caps.hasNasFolders} localIndex=${caps.hasLocalIndex}")
+            mainHandler.post { onResult(caps) }
+        }
+    }
+
+    fun playTracksAsync(
+        targetIp: String?,
+        tracks: List<BrowseItem>,
+        shuffle: Boolean = false,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        val playable = tracks.filter { !it.isContainer && it.uri.isNotBlank() }
+        if (playable.isEmpty()) {
+            mainHandler.post { onResult?.invoke(false) }
+            return
+        }
+        actionExecutor.execute {
+            val rawIp = targetIp?.takeIf { speakers.containsKey(it) } ?: preferredBrowseIp()
+            if (rawIp == null) {
+                mainHandler.post { onResult?.invoke(false) }
+                return@execute
+            }
+            val coordIp = resolveCoordinatorIp(rawIp)
+            val spk = speakers[coordIp]
+            if (spk == null || spk.uuid.isEmpty()) {
+                mainHandler.post { onResult?.invoke(false) }
+                return@execute
+            }
+            pinnedSpeakerIp = coordIp
+            activeSpeakerIp = coordIp
+            val queueTracks = if (shuffle) playable.shuffled() else playable
+            sendSoap(
+                ip = coordIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "RemoveAllTracksFromQueue",
+                bodyXml = "<InstanceID>0</InstanceID>",
+            )
+            var addedAny = false
+            for (t in queueTracks) {
+                val addRes = sendSoap(
+                    ip = coordIp,
+                    endpoint = "/MediaRenderer/AVTransport/Control",
+                    service = "AVTransport:1",
+                    action = "AddURIToQueue",
+                    bodyXml = "<InstanceID>0</InstanceID>" +
+                        "<EnqueuedURI>${escapeXml(t.uri)}</EnqueuedURI>" +
+                        "<EnqueuedURIMetaData>${escapeXml(t.metaXml)}</EnqueuedURIMetaData>" +
+                        "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>" +
+                        "<EnqueueAsNext>0</EnqueueAsNext>"
+                )
+                if (addRes != null) addedAny = true
+            }
+            if (!addedAny) {
+                mainHandler.post { onResult?.invoke(false) }
+                return@execute
+            }
+            val coordUuid = spk.coordinatorUuid.ifEmpty { spk.uuid }
+            sendSoap(
+                ip = coordIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "SetAVTransportURI",
+                bodyXml = "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:${escapeXml(coordUuid)}#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
+            )
+            sendSoap(
+                ip = coordIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "Seek",
+                bodyXml = "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>1</Target>"
+            )
+            val playRes = sendSoap(
+                ip = coordIp,
+                endpoint = "/MediaRenderer/AVTransport/Control",
+                service = "AVTransport:1",
+                action = "Play",
+                bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>"
+            )
+            val ok = playRes != null
+            if (ok) {
+                try {
+                    Thread.sleep(250L)
+                } catch (_: InterruptedException) {}
+                speakers[coordIp]?.let { pollCoordinatorAfterPlaybackStart(it) }
+                pollSpeakers()
+            }
+            mainHandler.post {
+                onSpeakersDiscovered?.invoke()
+                onResult?.invoke(ok)
+            }
+        }
+    }
+
     fun browseLibraryPage(
         speakerIp: String?,
         objectId: String,
@@ -2737,7 +2870,7 @@ object SonosMonitor {
             val isContainer = m.groupValues[1].equals("container", ignoreCase = true)
             val attrs = m.groupValues[2]
             val body = m.groupValues[3]
-            val id = extractXmlAttr(attrs, "id")
+            val id = unescapeXml(extractXmlAttr(attrs, "id"))
             val title = extractMetadataTag(body, "dc:title")
             if (title.isEmpty()) continue
             val resMd = unescapeXml(extractTag(body, "r:resMD").trim())
@@ -2783,6 +2916,8 @@ object SonosMonitor {
                     } else ""
                 }
             val durationSec = parseHmsSeconds(extractXmlAttr(resAttrs, "duration"))
+            val protocolInfo = extractXmlAttr(resAttrs, "protocolInfo")
+            val codecLabel = detectCodecLabel(uri, protocolInfo)
             val fullMeta = resMd.ifEmpty { "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">${m.value}</DIDL-Lite>" }
             items.add(
                 BrowseItem(
@@ -2796,6 +2931,7 @@ object SonosMonitor {
                     isContainer = isContainer,
                     upnpClass = upnpClass,
                     durationSec = durationSec,
+                    codecLabel = codecLabel,
                 )
             )
             idx++

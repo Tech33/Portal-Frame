@@ -896,6 +896,92 @@ class SonosMusicLibraryTest {
         assertEquals("Kesariya", items[0].title)
     }
 
+    @Test
+    fun `shouldShowFolderBadge and cardSubtitle only mark NAS Folders containers as Folder`() {
+        val containerFav = SonosMonitor.BrowseItem(
+            id = "FV:2/0",
+            title = "Chandni raatein",
+            subtitle = "Apple Music",
+            uri = "x-rincon-cpcontainer:123",
+            metaXml = "",
+            artUrl = "",
+            isContainer = true,
+            upnpClass = "object.container.playlistContainer",
+            trackNumber = 0,
+        )
+        val blankFav = containerFav.copy(subtitle = "")
+        val albumItem = SonosMonitor.BrowseItem(
+            id = "A:ALBUM/Dil%20Se",
+            title = "Dil Se",
+            subtitle = "A. R. Rahman",
+            uri = "x-rincon-playlist:RINCON_1#A:ALBUM/Dil%20Se",
+            metaXml = "",
+            artUrl = "",
+            isContainer = true,
+            upnpClass = "object.container.album.musicAlbum",
+            trackNumber = 0,
+        )
+        val blankAlbum = albumItem.copy(subtitle = "")
+        val playlistItem = SonosMonitor.BrowseItem(
+            id = "SQ:1",
+            title = "Evening Mix",
+            subtitle = "",
+            uri = "file:///jffs/settings/savedqueues.rsq#1",
+            metaXml = "",
+            artUrl = "",
+            isContainer = true,
+            upnpClass = "object.container.playlistContainer",
+            trackNumber = 0,
+        )
+        val nasFolder = SonosMonitor.BrowseItem(
+            id = "S://nas/music",
+            title = "Bollywood",
+            subtitle = "",
+            uri = "",
+            metaXml = "",
+            artUrl = "",
+            isContainer = true,
+            upnpClass = "object.container.storageFolder",
+            trackNumber = 0,
+        )
+
+        // Favorites / Albums / Playlists must NOT get folder badge or "Folder" subtitle
+        assertFalse(MusicLibraryLogic.shouldShowFolderBadge(SonosLibrarySection.FAVORITES, containerFav))
+        assertEquals("Apple Music", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.FAVORITES, containerFav))
+        assertEquals("Favorite", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.FAVORITES, blankFav))
+
+        assertFalse(MusicLibraryLogic.shouldShowFolderBadge(SonosLibrarySection.ALBUMS, albumItem))
+        assertEquals("A. R. Rahman", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.ALBUMS, albumItem))
+        assertEquals("Album", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.ALBUMS, blankAlbum))
+
+        assertFalse(MusicLibraryLogic.shouldShowFolderBadge(SonosLibrarySection.PLAYLISTS, playlistItem))
+        assertEquals("Playlist", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.PLAYLISTS, playlistItem))
+
+        // Only NAS_FOLDERS containers get folder badge and "Folder" subtitle
+        assertTrue(MusicLibraryLogic.shouldShowFolderBadge(SonosLibrarySection.NAS_FOLDERS, nasFolder))
+        assertEquals("Folder", MusicLibraryLogic.cardSubtitle(SonosLibrarySection.NAS_FOLDERS, nasFolder))
+    }
+
+    @Test
+    fun `shouldShowPlayAllAndShuffle hides buttons on root grids and shows inside drilled containers or Queue`() {
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.FAVORITES, navStackDepth = 0, playableTrackCount = 5))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.ALBUMS, navStackDepth = 0, playableTrackCount = 5))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.ARTISTS, navStackDepth = 0, playableTrackCount = 5))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.PLAYLISTS, navStackDepth = 0, playableTrackCount = 5))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.NAS_FOLDERS, navStackDepth = 0, playableTrackCount = 5))
+
+        // Inside a folder / album / playlist with playable tracks -> visible
+        assertTrue(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.FAVORITES, navStackDepth = 1, playableTrackCount = 5))
+        assertTrue(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.ALBUMS, navStackDepth = 1, playableTrackCount = 3))
+        assertTrue(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.PLAYLISTS, navStackDepth = 1, playableTrackCount = 1))
+        assertTrue(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.NAS_FOLDERS, navStackDepth = 1, playableTrackCount = 2))
+
+        // Queue root with tracks -> visible; empty -> hidden
+        assertTrue(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.QUEUE, navStackDepth = 0, playableTrackCount = 4))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.QUEUE, navStackDepth = 0, playableTrackCount = 0))
+        assertFalse(MusicLibraryLogic.shouldShowPlayAllAndShuffle(SonosLibrarySection.ALBUMS, navStackDepth = 1, playableTrackCount = 0))
+    }
+
     private fun escapeXml(s: String): String = s
         .replace("&", "&amp;")
         .replace("<", "&lt;")
