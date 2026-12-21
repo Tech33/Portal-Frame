@@ -9448,7 +9448,7 @@ class SlideshowController(
         c: Context,
         attrs: android.util.AttributeSet? = null,
         defStyleAttr: Int = 0
-    ) : TextView(c, attrs, defStyleAttr) {
+    ) : androidx.appcompat.widget.AppCompatTextView(c, attrs, defStyleAttr) {
 
         private var textWidth = 0f
         private val gap = Ui.dp(context, 48f).toFloat()

@@ -1515,6 +1515,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     }
 
     @Deprecated("Deprecated in Java")
+    @android.annotation.SuppressLint("MissingSuperCall") // Intentionally routes back to overlay dismissal / exitToHome()
     override fun onBackPressed() {
         if (haContainer?.visibility == View.VISIBLE) {
             hideHomeAssistant()

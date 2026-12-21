@@ -158,7 +158,11 @@ internal object UpdateInstaller {
             if (code != HttpURLConnection.HTTP_OK) {
                 return Result.Error("Download failed (HTTP $code).")
             }
-            val contentLength = c.contentLengthLong
+            val contentLength = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                c.contentLengthLong
+            } else {
+                c.contentLength.toLong()
+            }
             val totalMb = if (contentLength > 0) contentLength / (1024f * 1024f) else 0f
 
             val tmp = File(dest.absolutePath + ".tmp")

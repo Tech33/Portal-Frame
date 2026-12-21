@@ -565,7 +565,7 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun IosGroupHeader(title: String) {
         Text(
-            text = title.uppercase(Locale.getDefault()),
+            text = title.uppercase(Locale.ROOT),
             color = PortalColors.TextMuted,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,

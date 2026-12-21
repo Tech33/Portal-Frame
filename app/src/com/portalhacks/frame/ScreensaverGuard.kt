@@ -255,7 +255,13 @@ class ScreensaverGuardService : Service() {
                 )
             }
         }
-        return Notification.Builder(this, CHANNEL)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
             .setContentTitle("Frame screensaver active")
             .setContentText("Keeping Frame as your Portal screensaver.")
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -327,7 +333,12 @@ class ScreensaverGuardService : Service() {
 
         /** Start the guard immediately (caller has just opted in / claimed). */
         fun start(ctx: Context) {
-            ctx.startForegroundService(Intent(ctx, ScreensaverGuardService::class.java))
+            val intent = Intent(ctx, ScreensaverGuardService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
         }
 
         /** Start the guard only if the user opted in. */
