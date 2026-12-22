@@ -213,7 +213,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     if (pct in 0..100) {
                         lastConfiguredBrightnessPct = if (pct > 0) pct else null
                         val lp = window.attributes
-                        lp.screenBrightness = (pct / 100f).coerceIn(0.01f, 1f)
+                        lp.screenBrightness = ScreenControl.resolveWindowBrightness(lastConfiguredBrightnessPct)
                         window.attributes = lp
                         PortalLogBuffer.append("Brightness set via Remote Overview: $pct%")
                     }
@@ -488,9 +488,6 @@ class SlideshowComposeActivity : ComponentActivity() {
         isScreenAsleep = true
         ScreenControl.markAsleep(explicit = lockHardware)
         sleepCover?.show()
-        val lp = window.attributes
-        lp.screenBrightness = 0.001f
-        window.attributes = lp
         controller.stop()
         controller.blank()
         if (lockHardware) {
@@ -503,21 +500,29 @@ class SlideshowComposeActivity : ComponentActivity() {
         ScreenControl.markAwake()
         sleepCover?.hide()
         updateScheduledClockOnly()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-            val km = getSystemService(android.app.KeyguardManager::class.java)
-            km?.requestDismissKeyguard(this, null)
+        val audioMode = try {
+            (getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode
+                ?: android.media.AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            android.media.AudioManager.MODE_NORMAL
         }
-        @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
+        if (!IdleReclaimCoordinator.isCallActive(audioMode, null)) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+                val km = getSystemService(android.app.KeyguardManager::class.java)
+                km?.requestDismissKeyguard(this, null)
+            }
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+            )
+        }
         val lp = window.attributes
-        lp.screenBrightness = ScreenControl.readSafeWakeBrightness(this, configuredPct = lastConfiguredBrightnessPct)
+        lp.screenBrightness = ScreenControl.resolveWindowBrightness(lastConfiguredBrightnessPct)
         window.attributes = lp
         if (!isClockModeActive()) {
             if (!controller.running) {
@@ -1441,6 +1446,15 @@ class SlideshowComposeActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         IdleReclaimCoordinator.onSlideshowPaused()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        @Suppress("DEPRECATION")
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
         flipWebView?.onPause()
         haWebView?.onPause()
         sensorManager.unregisterListener(lightListener)

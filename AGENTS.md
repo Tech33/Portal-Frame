@@ -107,6 +107,15 @@ Before declaring any task complete:
    - The specific edge cases and cleanup paths verified by those tests.
    - Anything that still requires a visual/hardware sanity check on the Meta Portal Go (e.g., animation smoothness, contrast, or live Sonos/MA network behavior).
 
+### 4a. Pre-Gradle Requirement Checklist
+Before running any Gradle build, test, or lint command, explicitly list each numbered requirement from the user's prompt alongside the exact file(s) edited to satisfy it. Do not invoke Gradle until every requirement is accounted for.
+
+### 4b. UI Visual Verification (1280×800 Portal Go)
+Whenever modifying any Compose UI (`ClockFaces.kt`, `SlideshowComposeActivity.kt`, `ClockSettingsCard.kt`, `SettingsActivity.kt`):
+1. Run `./gradlew :app:recordRoborazziDebug` (or `:app:verifyRoborazziDebug` when no visual change is expected).
+2. Open and visually inspect the generated PNGs in `app/build/outputs/roborazzi/` (or capture a live screenshot from the Portal Go via `adb exec-out screencap -p > /tmp/portal_check.png`).
+3. Confirm no clipped digits, no overlapping text, proper `1280×800` scaling, `mScreenBrightnessOverrideFromWindowManager=-1`, and no unintended battery/HUD overlays **before** reporting completion.
+
 ### 5. Media & UI Test Requirements
 Whenever modifying media playback, progress bars, seekbars, animations, or modal overlays, tests must exercise real-world state sequences and view properties:
 - **Cold-start / unknown duration:** Test `durationMs == 0` transitioning to `durationMs > 0` (asserting seekbar/controls become `View.VISIBLE`).

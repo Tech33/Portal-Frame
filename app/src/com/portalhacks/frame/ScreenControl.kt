@@ -65,6 +65,21 @@ object ScreenControl {
     }
 
     /**
+     * Resolves the window [android.view.WindowManager.LayoutParams.screenBrightness] value.
+     * Unless an explicit user override in 1..100 is configured, returns
+     * [android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE] (`-1f`) so Android
+     * inherits the system brightness from the Meta Portal Launcher.
+     */
+    @JvmStatic
+    fun resolveWindowBrightness(configuredPct: Int?): Float {
+        return if (configuredPct != null && configuredPct in 1..100) {
+            (configuredPct / 100f).coerceIn(0.01f, 1f)
+        } else {
+            android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+    }
+
+    /**
      * Reads [Settings.System.SCREEN_BRIGHTNESS] safely and returns a non-zero window brightness.
      */
     @JvmStatic

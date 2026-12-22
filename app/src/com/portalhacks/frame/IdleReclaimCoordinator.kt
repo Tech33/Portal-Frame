@@ -156,6 +156,21 @@ object IdleReclaimCoordinator {
             Log.d(TAG, "reclaimSlideshow skipped: SlideshowComposeActivity already resumed")
             return false
         }
+        val audioMode = try {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                ?: AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            AudioManager.MODE_NORMAL
+        }
+        val foregroundPackage = try {
+            PortalAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (isCallActive(audioMode, foregroundPackage)) {
+            Log.i(TAG, "reclaimSlideshow skipped: call active (audioMode=$audioMode, fg=${foregroundPackage ?: "unknown"})")
+            return false
+        }
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) {
             Log.d(TAG, "reclaimSlideshow debounced (${nowMs - lastReclaimAttemptMs}ms since last attempt)")
             return false

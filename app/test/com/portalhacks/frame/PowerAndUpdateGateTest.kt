@@ -61,6 +61,64 @@ class PowerAndUpdateGateTest {
     }
 
     @Test
+    fun shouldAutoReclaim_blockedDuringRingtoneAndInCommunication() {
+        assertFalse(
+            IdleReclaimCoordinator.shouldAutoReclaim(
+                nowMs = 100_000L,
+                launcherIdleMs = 60_000L,
+                audioMode = AudioManager.MODE_RINGTONE,
+                foregroundPackage = "com.facebook.aloha.home",
+                isInteractive = true,
+                isScreenAsleep = false,
+            )
+        )
+        assertFalse(
+            IdleReclaimCoordinator.shouldAutoReclaim(
+                nowMs = 100_000L,
+                launcherIdleMs = 60_000L,
+                audioMode = AudioManager.MODE_IN_COMMUNICATION,
+                foregroundPackage = "com.facebook.aloha.home",
+                isInteractive = true,
+                isScreenAsleep = false,
+            )
+        )
+        assertFalse(
+            IdleReclaimCoordinator.shouldAutoReclaim(
+                nowMs = 100_000L,
+                launcherIdleMs = 60_000L,
+                audioMode = AudioManager.MODE_IN_CALL,
+                foregroundPackage = "com.facebook.aloha.home",
+                isInteractive = true,
+                isScreenAsleep = false,
+            )
+        )
+    }
+
+    @Test
+    fun tickWatchdog_blockedDuringRingtoneAndInCommunication() {
+        IdleReclaimCoordinator.onSlideshowPaused(nowMs = 1_000L)
+
+        assertFalse(
+            ScreensaverGuardService.tickIdleReclaimWatchdog(
+                ctx = ctx,
+                nowMs = 100_000L,
+                audioModeOverride = AudioManager.MODE_RINGTONE,
+                foregroundPackageOverride = "com.facebook.aloha.home",
+                isInteractiveOverride = true,
+            )
+        )
+        assertFalse(
+            ScreensaverGuardService.tickIdleReclaimWatchdog(
+                ctx = ctx,
+                nowMs = 100_000L,
+                audioModeOverride = AudioManager.MODE_IN_COMMUNICATION,
+                foregroundPackageOverride = "com.facebook.aloha.home",
+                isInteractiveOverride = true,
+            )
+        )
+    }
+
+    @Test
     fun shouldAutoReclaim_blockedWhenNightClockActive() {
         val result = IdleReclaimCoordinator.shouldAutoReclaim(
             nowMs = 100_000L,
