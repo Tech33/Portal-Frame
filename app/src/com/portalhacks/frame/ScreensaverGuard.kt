@@ -214,8 +214,9 @@ class ScreensaverGuardService : Service() {
         handler.post(checkRunnable)
         handler.postDelayed(idleReclaimRunnable, IDLE_RECLAIM_POLL_MS)
 
-        // Schedule periodic alarm tick
+        // Schedule periodic alarm tick & WorkManager watchdog
         scheduleAlarm(this)
+        scheduleWatchdog(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -355,6 +356,21 @@ class ScreensaverGuardService : Service() {
             cancelAlarm(ctx)
         }
 
+        /**
+         * Explicit remote/API reclaim: clears any stuck yield/hold window,
+         * re-asserts FrameDreamService if not in HA Bridge mode, and launches
+         * SlideshowComposeActivity while still respecting isCallActive(...).
+         */
+        @JvmStatic
+        fun reclaimNow(ctx: Context): Boolean {
+            IdleReclaimCoordinator.clearYieldWindow()
+            val prefs = ctx.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE)) {
+                Screensaver.claim(ctx)
+            }
+            return IdleReclaimCoordinator.reclaimSlideshow(ctx, force = true)
+        }
+
         fun scheduleAlarm(ctx: Context) {
             try {
                 val alarmMgr = ctx.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
@@ -376,6 +392,22 @@ class ScreensaverGuardService : Service() {
             }
         }
 
+        @JvmStatic
+        fun scheduleWatchdog(ctx: Context) {
+            try {
+                val request = androidx.work.PeriodicWorkRequestBuilder<GuardWatchdogWorker>(
+                    15, java.util.concurrent.TimeUnit.MINUTES
+                ).build()
+                androidx.work.WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                    "screensaver_guard_watchdog",
+                    androidx.work.ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "failed to schedule WorkManager watchdog", e)
+            }
+        }
+
         fun cancelAlarm(ctx: Context) {
             try {
                 val alarmMgr = ctx.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
@@ -394,5 +426,30 @@ class ScreensaverGuardService : Service() {
                 Log.w(TAG, "failed to cancel alarm", e)
             }
         }
+    }
+}
+
+class GuardWatchdogWorker(
+    appContext: Context,
+    workerParams: androidx.work.WorkerParameters
+) : androidx.work.Worker(appContext, workerParams) {
+
+    @Suppress("DEPRECATION")
+    private fun isGuardServiceRunning(ctx: Context): Boolean {
+        return try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.getRunningServices(Int.MAX_VALUE)?.any {
+                it.service.className == ScreensaverGuardService::class.java.name
+            } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun doWork(): Result {
+        if (!isGuardServiceRunning(applicationContext)) {
+            ScreensaverGuardService.startIfEnabled(applicationContext)
+        }
+        return Result.success()
     }
 }

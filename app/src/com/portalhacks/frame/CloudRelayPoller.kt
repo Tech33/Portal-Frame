@@ -146,6 +146,18 @@ object CloudRelayPoller {
             return
         }
 
+        // 2.55. Remote Reclaim Command: #reclaim or #reclaim:<targetId>
+        if (trimmed.equals("#reclaim", ignoreCase = true) ||
+            trimmed.startsWith("#reclaim:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2) parts[1].trim() else "all"
+            if (matchesDevice(context, targetId)) {
+                Log.i(TAG, "CloudRelayPoller: executing #reclaim for target: $targetId")
+                ScreensaverGuardService.reclaimNow(context)
+            }
+            return
+        }
+
         // 2.6. Remote Album Sync / Photo Refresh: #refresh or #sync
         if (trimmed.equals("#refresh", ignoreCase = true) || trimmed.equals("#sync", ignoreCase = true) ||
             trimmed.startsWith("#refresh:", ignoreCase = true) || trimmed.startsWith("#sync:", ignoreCase = true)) {

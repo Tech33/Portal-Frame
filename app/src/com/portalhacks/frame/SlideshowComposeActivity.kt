@@ -1358,12 +1358,11 @@ class SlideshowComposeActivity : ComponentActivity() {
             wakeScreen()
         } else {
             window.attributes = window.attributes.apply {
-                if (screenBrightness <= 0.01f) {
-                    screenBrightness = ScreenControl.readSafeWakeBrightness(
-                        this@SlideshowComposeActivity,
-                        configuredPct = lastConfiguredBrightnessPct
-                    )
-                }
+                screenBrightness = ScreenControl.resolveResumeBrightness(
+                    currentBrightness = screenBrightness,
+                    context = this@SlideshowComposeActivity,
+                    configuredPct = lastConfiguredBrightnessPct
+                )
             }
             sleepCover?.hide()
         }
@@ -1465,27 +1464,16 @@ class SlideshowComposeActivity : ComponentActivity() {
     }
 
     private var isExiting = false
+    private var isCleanedUp = false
 
-    fun exitToHome() {
-        if (isExiting) return
-        isExiting = true
+    private fun cleanupActivityResources() {
+        if (isCleanedUp) return
+        isCleanedUp = true
 
-        // 1. Instant zero-latency visual response
-        try {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            window.decorView.visibility = View.INVISIBLE
-        } catch (_: Exception) {}
-
-        // 2. Release controller and cancel all timers/listeners
+        SonosMonitor.removeStateListener(sonosStateListener)
         if (::controller.isInitialized) {
             controller.release()
         }
-        if (::loader.isInitialized) {
-            loader.clearMemory()
-        }
-        AlbumCache.clearMemCache()
-
-        SonosMonitor.stop()
         presenceDetector?.stop()
         presenceDetector = null
         sensorManager.unregisterListener(lightListener)
@@ -1493,7 +1481,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         haIdleHandler.removeCallbacksAndMessages(null)
         handler.removeCallbacksAndMessages(null)
 
-        // 3. Fast non-blocking WebView teardown (detach and destroy directly without loadUrl)
+        // Fast non-blocking WebView teardown (detach and destroy directly without loadUrl)
         haWebView?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
@@ -1506,8 +1494,27 @@ class SlideshowComposeActivity : ComponentActivity() {
             wv.destroy()
         }
         flipWebView = null
+    }
 
-        // 4. Instant task handoff to Portal Home
+    fun exitToHome() {
+        if (isExiting) return
+        isExiting = true
+
+        // 1. Instant zero-latency visual response
+        try {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.decorView.visibility = View.INVISIBLE
+        } catch (_: Exception) {}
+
+        // 2. Release controller, listeners, WebViews, and cancel all timers
+        cleanupActivityResources()
+        if (::loader.isInitialized) {
+            loader.clearMemory()
+        }
+        AlbumCache.clearMemCache()
+        SonosMonitor.stop()
+
+        // 3. Instant task handoff to Portal Home
         try {
             moveTaskToBack(true)
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -1523,7 +1530,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             finish()
         }
 
-        // 5. Asynchronously return memory to Portal OS
+        // 4. Asynchronously return memory to Portal OS
         System.gc()
         Runtime.getRuntime().runFinalization()
     }
@@ -1574,11 +1581,11 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        SonosMonitor.removeStateListener(sonosStateListener)
-        handler.removeCallbacks(musicLibraryIdleRunnable)
-        if (!isExiting) {
-            exitToHome()
-        }
+        // Never call exitToHome() from onDestroy(): when an old instance is destroyed due to
+        // FLAG_ACTIVITY_CLEAR_TOP, recreation, or system teardown, calling moveTaskToBack /
+        // startActivity(CATEGORY_HOME) / finishAndRemoveTask() nukes the newly launched instance
+        // and bounces the Portal back to alohaapps.launcher in a flicker loop.
+        cleanupActivityResources()
     }
 
     private fun applyClockOnlyMode() {

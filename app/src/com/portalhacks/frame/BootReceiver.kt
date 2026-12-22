@@ -9,6 +9,7 @@ class BootReceiver : BroadcastReceiver() {
         AlbumServer.startServer(ctx)
         MqttManager.startIfEnabled(ctx)
         ScreensaverGuardService.startIfEnabled(ctx)
+        ScreensaverGuardService.scheduleWatchdog(ctx)
         SendspinManager.startIfEnabled(ctx)
 
         if (intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {

@@ -52,6 +52,11 @@ Since the Portal OS's default "Unknown Sources" toggle (`install_non_market_apps
    adb shell appops set com.portalhacks.frame REQUEST_INSTALL_PACKAGES allow
    ```
 
+To verify all remote-recovery permissions in one shot after provisioning:
+```bash
+adb shell "appops get com.portalhacks.frame SYSTEM_ALERT_WINDOW; appops get com.portalhacks.frame REQUEST_INSTALL_PACKAGES; dumpsys deviceidle whitelist | grep -E 'portalhacks|tailscale'"
+```
+
 ---
 
 ## Version Tracker

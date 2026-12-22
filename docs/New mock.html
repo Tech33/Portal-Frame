@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Portal Frame — Redesigned Settings Mockup (1280×800)</title>
+<style>
+  :root {
+    --bg-outer: #050608;
+    --bg-canvas: #0B0C0F;
+    --bg-sidebar: #0F1014;
+    --surface: #14161B;
+    --surface-hover: #1A1D24;
+    --field: #1B1E25;
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.12);
+    --text: #F2F3F5;
+    --text-sec: #9A9EA8;
+    --text-muted: #686C76;
+    --accent: #0A84FF;
+    --accent-soft: rgba(10, 132, 255, 0.14);
+    --green: #30D158;
+    --green-soft: rgba(48, 209, 88, 0.14);
+    --red: #FF453A;
+    --red-soft: rgba(255, 69, 58, 0.12);
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-outer);
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+
+  /* Fixed 1280x800 Meta Portal Go landscape viewport */
+  .viewport {
+    width: 1280px;
+    height: 800px;
+    display: flex;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 32px 96px rgba(0, 0, 0, 0.8);
+    flex-shrink: 0;
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    width: 280px;
+    height: 100%;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    padding: 22px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .brand-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 6px;
+  }
+  .sidebar-title {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+  }
+  .sidebar-version {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Search Input */
+  .search-wrap {
+    position: relative;
+    margin-top: 16px;
+  }
+  .search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+    display: flex;
+  }
+  .search-input {
+    width: 100%;
+    height: 38px;
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0 32px 0 34px;
+    color: var(--text);
+    font-size: 13.5px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .search-input::placeholder { color: var(--text-muted); }
+  .search-input:focus {
+    border-color: rgba(10, 132, 255, 0.55);
+    background: #1F232C;
+  }
+  .search-clear {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-sec);
+    font-size: 12px;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .search-clear.visible { display: flex; }
+
+  /* Sidebar Nav */
+  .sidebar-nav {
+    margin-top: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-sec);
+    border-radius: 10px;
+    padding: 10px 12px;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .nav-item svg {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+    opacity: 0.75;
+  }
+  .nav-item:hover {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+  }
+  .nav-item.active {
+    background: var(--accent-soft);
+    color: #fff;
+    font-weight: 600;
+  }
+  .nav-item.active svg {
+    color: var(--accent);
+    opacity: 1;
+  }
+  .nav-label { flex: 1; }
+  .nav-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+  .nav-count {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sidebar-footer {
+    padding: 12px 10px 2px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-sec);
+  }
+
+  /* Right Detail Pane */
+  .detail-pane {
+    flex: 1;
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .top-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(11, 12, 15, 0.88);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .back-btn {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    background: var(--field);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .back-btn.visible { display: inline-flex; }
+  .pane-title {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.25px;
+  }
+  .play-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 8px 16px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: opacity 0.15s ease;
+  }
+  .play-pill:hover { opacity: 0.9; }
+
+  .detail-scroll {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    padding: 24px 36px 48px;
+  }
+  .detail-inner {
+    width: 100%;
+    max-width: 680px;
+  }
+
+  .section { display: none; }
+  .section.active { display: block; }
+
+  /* Cards & Typography */
+  .group-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin: 22px 0 8px 4px;
+  }
+  .group-label:first-child { margin-top: 0; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 4px 20px;
+  }
+  .card.padded { padding: 18px 20px; }
+  .card-note {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-muted);
+    margin: 8px 4px 0;
+  }
+
+  /* Rows */
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+    transition: background 0.25s ease;
+  }
+  .row:last-child { border-bottom: none; }
+  .row.clickable {
+    cursor: pointer;
+    margin: 0 -10px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 10px;
+  }
+  .row.clickable:hover { background: var(--surface-hover); }
+  .row.highlight {
+    background: var(--accent-soft);
+    margin: 0 -10px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 10px;
+  }
+  .row-text { flex: 1; min-width: 0; }
+  .row-title {
+    font-size: 14.5px;
+    font-weight: 500;
+    color: var(--text);
+    line-height: 1.3;
+  }
+  .row-sub {
+    font-size: 12.5px;
+    color: var(--text-sec);
+    margin-top: 2px;
+    line-height: 1.35;
+  }
+  .row-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .row-val {
+    font-size: 13.5px;
+    color: var(--text-sec);
+  }
+  .chev {
+    color: var(--text-muted);
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  /* Switch */
+  .switch {
+    position: relative;
+    width: 44px;
+    height: 26px;
+    background: #2C303A;
+    border-radius: 999px;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+    transition: background 0.16s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.16s ease;
+  }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(18px); }
+
+  /* Segmented Control */
+  .seg {
+    display: inline-flex;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg.full { display: flex; width: 100%; margin-top: 10px; }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-sec);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-family: inherit;
+    flex: 1;
+    white-space: nowrap;
+  }
+  .seg-btn.active {
+    background: #282C36;
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* Buttons */
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--field);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 14px;
+    border-radius: 9px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .btn:hover { background: #242832; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn.danger {
+    background: var(--red-soft);
+    border-color: rgba(255, 69, 58, 0.25);
+    color: var(--red);
+    font-weight: 600;
+  }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row > .btn { flex: 1; }
+
+  /* Slider */
+  .slider-wrap { padding: 14px 0; border-bottom: 1px solid var(--border); }
+  .slider-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+  .slider-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+
+  /* Progressive disclosure block */
+  .sub-panel {
+    display: none;
+    padding-left: 14px;
+    border-left: 2px solid var(--border-strong);
+    margin: 2px 0 10px 2px;
+  }
+  .sub-panel.open { display: block; }
+
+  /* Overview Preview */
+  .preview-card {
+    border-radius: 14px;
+    background: radial-gradient(circle at 18% 20%, #1C2738 0%, #0E1118 100%);
+    border: 1px solid var(--border-strong);
+    padding: 20px;
+  }
+  .preview-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .preview-time { font-size: 38px; font-weight: 600; letter-spacing: -1px; line-height: 1; }
+  .preview-date { font-size: 13.5px; color: rgba(255, 255, 255, 0.72); margin-top: 6px; }
+  .now-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(20, 22, 27, 0.78);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 8px 12px;
+  }
+  .now-art {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: #272B36;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+  }
+  .ctrl-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .ctrl-tile {
+    border: 1px solid var(--border);
+    background: var(--field);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 10px 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: center;
+  }
+  .ctrl-tile:hover { background: #242832; }
+
+  /* Album Row */
+  .album-thumb {
+    width: 52px;
+    height: 36px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #273245, #171A22);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  /* IP Banner */
+  .ip-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 12px 0;
+  }
+  .badge-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--green);
+    background: var(--green-soft);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+  .cat-tag {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-sec);
+    background: var(--field);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+  .empty-search {
+    text-align: center;
+    padding: 48px 20px;
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<div class="viewport">
+  <!-- LEFT SIDEBAR -->
+  <aside class="sidebar">
+    <div class="brand-row">
+      <div class="sidebar-title">Settings</div>
+      <div class="sidebar-version">v1.8.1</div>
+    </div>
+
+    <div class="search-wrap">
+      <span class="search-icon">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      </span>
+      <input id="searchInput" class="search-input" type="text" placeholder="Search settings…" autocomplete="off" />
+      <button id="searchClear" class="search-clear" type="button" aria-label="Clear search">×</button>
+    </div>
+
+    <nav class="sidebar-nav" id="sidebarNav">
+      <button class="nav-item active" data-section="OVERVIEW">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span class="nav-label">Overview</span>
+      </button>
+      <button class="nav-item" data-section="PHOTOS">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-7 7"/></svg>
+        <span class="nav-label">Photos</span>
+        <span class="nav-count">2</span>
+      </button>
+      <button class="nav-item" data-section="DISPLAY_CLOCK">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span class="nav-label">Display &amp; Clock</span>
+      </button>
+      <button class="nav-item" data-section="AUDIO_MEDIA">
+        <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span class="nav-label">Audio &amp; Media</span>
+        <span class="nav-dot" title="Sendspin Live"></span>
+      </button>
+      <button class="nav-item" data-section="REMOTE_HA">
+        <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span class="nav-label">Remote &amp; HA</span>
+      </button>
+      <button class="nav-item" data-section="SYSTEM">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="nav-label">System</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <span class="status-inline"><span class="nav-dot"></span> Portal Go</span>
+      <span>192.168.1.42</span>
+    </div>
+  </aside>
+
+  <!-- RIGHT DETAIL PANE -->
+  <main class="detail-pane" id="detailPane">
+    <header class="top-header">
+      <div class="header-left">
+        <button id="backBtn" class="back-btn" type="button">‹ Back</button>
+        <div id="paneTitle" class="pane-title">Overview</div>
+      </div>
+      <button class="play-pill" type="button">▶ Play Slideshow</button>
+    </header>
+
+    <div class="detail-scroll">
+      <div class="detail-inner">
+
+        <!-- SEARCH RESULTS VIEW -->
+        <section class="section" id="sec-SEARCH">
+          <div class="group-label" id="searchCount">Matching settings</div>
+          <div class="card" id="searchResults"></div>
+        </section>
+
+        <!-- 1. OVERVIEW -->
+        <section class="section active" id="sec-OVERVIEW" data-title="Overview">
+          <div class="preview-card">
+            <div class="preview-top">
+              <div>
+                <div class="preview-time">5:33 PM</div>
+                <div class="preview-date">Tue, 22 Dec · 12°C Cloudy</div>
+              </div>
+              <div class="now-pill">
+                <div class="now-art">♫</div>
+                <div>
+                  <div style="font-size:12.5px;font-weight:600">Clair de Lune</div>
+                  <div style="font-size:11px;color:var(--text-sec)">Sendspin · Playing</div>
+                </div>
+              </div>
+            </div>
+            <div class="ctrl-grid">
+              <button class="ctrl-tile" type="button">⏮ Prev</button>
+              <button class="ctrl-tile" type="button">⏸ Pause</button>
+              <button class="ctrl-tile" type="button">Next ⏭</button>
+              <button class="ctrl-tile" type="button">↻ Refresh</button>
+            </div>
+          </div>
+
+          <div class="group-label">Status</div>
+          <div class="card">
+            <div class="row clickable" data-jump="PHOTOS">
+              <div class="row-text"><div class="row-title">Photo Albums</div><div class="row-sub">2 active · 210 cached</div></div>
+              <div class="row-right"><span class="row-val">All Photos</span><span class="chev">›</span></div>
+            </div>
+            <div class="row clickable" data-jump="AUDIO_MEDIA">
+              <div class="row-text"><div class="row-title">Music Assistant (Sendspin)</div><div class="row-sub">Auto-discover active</div></div>
+              <div class="row-right"><span class="badge-live">● Connected</span><span class="chev">›</span></div>
+            </div>
+            <div class="row clickable" data-jump="SYSTEM">
+              <div class="row-text"><div class="row-title">Screensaver &amp; Protected Mode</div><div class="row-sub">WhatsApp call guard active</div></div>
+              <div class="row-right"><span class="row-val">Locked</span><span class="chev">›</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. PHOTOS -->
+        <section class="section" id="sec-PHOTOS" data-title="Photos">
+          <div class="group-label">Albums</div>
+          <div class="card">
+            <div class="row" data-search="albums family favorites google photos">
+              <div class="album-thumb"></div>
+              <div class="row-text"><div class="row-title">Family Favorites</div><div class="row-sub">Google Photos · 142 photos</div></div>
+              <div class="row-right">
+                <button class="btn sm" type="button">↑</button>
+                <button class="btn sm" type="button">↓</button>
+                <button class="btn sm" type="button">Remove</button>
+              </div>
+            </div>
+            <div class="row" data-search="albums hawaii icloud shared">
+              <div class="album-thumb"></div>
+              <div class="row-text"><div class="row-title">Hawaii 2025</div><div class="row-sub">iCloud Shared · 68 photos</div></div>
+              <div class="row-right">
+                <button class="btn sm" type="button">↑</button>
+                <button class="btn sm" type="button">↓</button>
+                <button class="btn sm" type="button">Remove</button>
+              </div>
+            </div>
+            <div class="row" style="gap:10px" data-search="add album qr code refresh clear cache">
+              <button class="btn primary" style="flex:1" type="button">＋ Add Album via Phone QR</button>
+              <button class="btn" type="button">Refresh</button>
+              <button class="btn" type="button">Clear Cache</button>
+            </div>
+          </div>
+
+          <div class="group-label">Playback</div>
+          <div class="card">
+            <div class="slider-wrap" data-search="time per photo interval duration slideshow">
+              <div class="slider-head">
+                <span class="row-title">Time per photo</span>
+                <span class="row-val">10 seconds</span>
+              </div>
+              <input type="range" min="0" max="10" value="2" />
+              <div class="slider-ticks"><span>4s</span><span>10s</span><span>1m</span><span>1d</span></div>
+            </div>
+            <div class="row clickable" data-search="transition crossfade animation">
+              <div class="row-text"><div class="row-title">Transition</div></div>
+              <div class="row-right"><span class="row-val">Crossfade</span><span class="chev">›</span></div>
+            </div>
+            <div class="row clickable" data-jump="SUB_SHOWCASE" data-search="photo showcase filter trips dates locations fresh mix">
+              <div class="row-text"><div class="row-title">Showcase &amp; Filter</div><div class="row-sub">Focus on trips, dates, or locations</div></div>
+              <div class="row-right"><span class="row-val">All Photos</span><span class="chev">›</span></div>
+            </div>
+            <div class="row clickable" data-jump="SUB_BLUR" data-search="background fill blur radius portrait">
+              <div class="row-text"><div class="row-title">Background Fill Blur</div></div>
+              <div class="row-right"><span class="row-val">Radius 3</span><span class="chev">›</span></div>
+            </div>
+            <div class="row" data-search="shuffle photos order">
+              <div class="row-text"><div class="row-title">Shuffle photos</div></div>
+              <button class="switch" type="button"></button>
+            </div>
+            <div class="row" data-search="sync photos across portals clock alignment">
+              <div class="row-text"><div class="row-title">Sync across Portals</div><div class="row-sub">Keep multiple frames aligned</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="smart photo pairing portrait side by side">
+              <div class="row-text"><div class="row-title">Smart portrait pairing</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="captions location on this day memories">
+              <div class="row-text"><div class="row-title">Captions &amp; On This Day</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+          </div>
+
+          <div class="group-label">Announcement Banner</div>
+          <div class="card">
+            <div class="row" data-search="custom announcement banner birthday welcome qr family network">
+              <div class="row-text"><div class="row-title">Floating Announcement</div><div class="row-sub">Network: family-default</div></div>
+              <button class="btn" type="button">Set via QR</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SUB: SHOWCASE -->
+        <section class="section" id="sec-SUB_SHOWCASE" data-title="Showcase & Filter" data-parent="PHOTOS">
+          <div class="group-label">Filter Mode</div>
+          <div class="card">
+            <div class="row clickable"><div class="row-text"><div class="row-title" style="color:var(--accent)">All Album Photos</div><div class="row-sub">Normal rotation across selected albums</div></div><span style="color:var(--accent);font-weight:700">✓</span></div>
+            <div class="row clickable"><div class="row-text"><div class="row-title">Fresh Mix (50/35/15)</div><div class="row-sub">Archive, recent cluster, and seasonal memories</div></div></div>
+            <div class="row clickable"><div class="row-text"><div class="row-title">Recent Trip / Event</div><div class="row-sub">Auto-clustered recent events</div></div></div>
+            <div class="row clickable"><div class="row-text"><div class="row-title">Last 30 Days</div><div class="row-sub">Photos captured within the last month</div></div></div>
+            <div class="row clickable"><div class="row-text"><div class="row-title">Specific Date or Location</div><div class="row-sub">Filter by anniversary, city, or keyword</div></div></div>
+          </div>
+        </section>
+
+        <!-- SUB: BLUR -->
+        <section class="section" id="sec-SUB_BLUR" data-title="Background Fill Blur" data-parent="PHOTOS">
+          <div class="group-label">Gaussian Blur Radius</div>
+          <div class="card padded">
+            <div class="slider-head"><span class="row-title">Blur Intensity</span><span class="row-val">Radius 3 (Default)</span></div>
+            <input type="range" min="1" max="8" value="3" />
+            <div class="slider-ticks"><span>1 (Subtle)</span><span>3 (Default)</span><span>8 (Soft)</span></div>
+          </div>
+        </section>
+
+        <!-- 3. DISPLAY & CLOCK -->
+        <section class="section" id="sec-DISPLAY_CLOCK" data-title="Display & Clock">
+          <div class="group-label">Display</div>
+          <div class="card">
+            <div class="row" style="flex-direction:column;align-items:stretch;gap:4px" data-search="universal text size font scale accessibility">
+              <div class="row-title">Universal text size</div>
+              <div class="seg full">
+                <button class="seg-btn active" type="button">Standard</button>
+                <button class="seg-btn" type="button">Medium</button>
+                <button class="seg-btn" type="button">Large</button>
+                <button class="seg-btn" type="button">XL</button>
+              </div>
+            </div>
+            <div class="row" data-search="face aware framing center people">
+              <div class="row-text"><div class="row-title">Face-aware framing</div><div class="row-sub">Centers people automatically</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="ambient color glow screen edges">
+              <div class="row-text"><div class="row-title">Ambient color glow</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+          </div>
+
+          <div class="group-label">Clock &amp; Weather</div>
+          <div class="card">
+            <div class="row" data-search="clock weather overlay toggle">
+              <div class="row-text"><div class="row-title">Clock &amp; weather overlay</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="clock format 12 hour 24 hour">
+              <div class="row-text"><div class="row-title">Clock format</div></div>
+              <div class="seg">
+                <button class="seg-btn active" type="button">12h</button>
+                <button class="seg-btn" type="button">24h</button>
+              </div>
+            </div>
+            <div class="row" data-search="temperature unit celsius fahrenheit weather">
+              <div class="row-text"><div class="row-title">Temperature unit</div></div>
+              <div class="seg">
+                <button class="seg-btn active" type="button">°C</button>
+                <button class="seg-btn" type="button">°F</button>
+              </div>
+            </div>
+            <div class="row" data-search="show battery status level indicator">
+              <div class="row-text"><div class="row-title">Battery indicator</div></div>
+              <button class="switch" type="button"></button>
+            </div>
+            <div class="row clickable" data-search="clock date positions reset drag pinch">
+              <div class="row-text"><div class="row-title">Reset clock &amp; date positions</div></div>
+              <div class="row-right"><span class="row-val">Reset</span><span class="chev">›</span></div>
+            </div>
+          </div>
+
+          <div class="group-label">Night Mode &amp; Presence</div>
+          <div class="card">
+            <div class="row" data-search="only clock in low light dark room">
+              <div class="row-text"><div class="row-title">Clock only in low light</div></div>
+              <button class="switch" type="button"></button>
+            </div>
+            <div class="row" data-search="clock on room empty presence sensor">
+              <div class="row-text"><div class="row-title">Clock when room is empty</div><div class="row-sub">Resumes photos when someone enters</div></div>
+              <button class="switch" type="button"></button>
+            </div>
+            <div class="row" data-search="scheduled full screen night clock hours">
+              <div class="row-text"><div class="row-title">Scheduled night clock</div></div>
+              <button class="switch" type="button" data-reveal="panel-night"></button>
+            </div>
+            <div class="sub-panel" id="panel-night">
+              <div class="row clickable">
+                <div class="row-text"><div class="row-title">Schedule hours</div></div>
+                <div class="row-right"><span class="row-val">10:00 PM – 7:00 AM</span><span class="chev">›</span></div>
+              </div>
+            </div>
+            <div class="row" data-search="night warmth color tint">
+              <div class="row-text"><div class="row-title">Night warmth</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+          </div>
+
+          <div class="group-label">Hourly Chime</div>
+          <div class="card">
+            <div class="row" data-search="hourly chime bell sound">
+              <div class="row-text"><div class="row-title">Hourly chime</div><div class="row-sub">Classic Bell (880Hz) on the hour</div></div>
+              <button class="switch on" type="button" data-reveal="panel-chime"></button>
+            </div>
+            <div class="sub-panel open" id="panel-chime">
+              <div class="row clickable" data-search="chime hours schedule">
+                <div class="row-text"><div class="row-title">Active hours</div></div>
+                <div class="row-right"><span class="row-val">8:00 AM – 9:00 PM</span><span class="chev">›</span></div>
+              </div>
+              <div class="row" data-search="test chime bell">
+                <div class="row-text"><div class="row-title">Test chime</div></div>
+                <button class="btn sm" type="button">▶ Play</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. AUDIO & MEDIA -->
+        <section class="section" id="sec-AUDIO_MEDIA" data-title="Audio & Media">
+          <div class="group-label">Now Playing Widget</div>
+          <div class="card">
+            <div class="row" data-search="now playing screen widget music pill">
+              <div class="row-text"><div class="row-title">Now Playing widget</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="widget size scale default large xl">
+              <div class="row-text"><div class="row-title">Widget size</div></div>
+              <div class="seg">
+                <button class="seg-btn active" type="button">1× </button>
+                <button class="seg-btn" type="button">1.25×</button>
+                <button class="seg-btn" type="button">1.5×</button>
+              </div>
+            </div>
+            <div class="row clickable" data-search="widget transparency blur">
+              <div class="row-text"><div class="row-title">Transparency &amp; blur</div></div>
+              <div class="row-right"><span class="row-val">80% · 18px</span><span class="chev">›</span></div>
+            </div>
+            <div class="row clickable" data-search="idle inactivity timeout">
+              <div class="row-text"><div class="row-title">Idle timeout</div></div>
+              <div class="row-right"><span class="row-val">15s</span><span class="chev">›</span></div>
+            </div>
+            <div class="row" data-search="audio visualizer wave">
+              <div class="row-text"><div class="row-title">Audio visualizer</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row clickable" data-search="touch gestures controls swipe pinch">
+              <div class="row-text"><div class="row-title">Touch gestures</div></div>
+              <div class="row-right"><span class="row-val">6 active</span><span class="chev">›</span></div>
+            </div>
+          </div>
+
+          <div class="group-label">Receivers &amp; Shortcuts</div>
+          <div class="card">
+            <div class="row" data-search="music assistant sendspin receiver pcm server ip">
+              <div class="row-text"><div class="row-title">Music Assistant (Sendspin)</div><div class="row-sub">Connected · Auto-discover</div></div>
+              <div class="row-right">
+                <button class="btn sm" type="button">Server IP</button>
+                <button class="switch on" type="button"></button>
+              </div>
+            </div>
+            <div class="row" data-search="music assistant shortcut button flow url">
+              <div class="row-text"><div class="row-title">Music Assistant shortcut</div><div class="row-sub">Auto (:8095)</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="sonos shortcut button web app">
+              <div class="row-text"><div class="row-title">Sonos shortcut</div><div class="row-sub">Opens play.sonos.com</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="row" data-search="spotify connect install ota">
+              <div class="row-text"><div class="row-title">Spotify Connect</div><div class="row-sub">Meta Portal standalone app</div></div>
+              <button class="btn sm" type="button">Install OTA</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. REMOTE & HA -->
+        <section class="section" id="sec-REMOTE_HA" data-title="Remote & Home Assistant">
+          <div class="group-label">Web Remote</div>
+          <div class="card padded">
+            <div class="row" style="padding-top:0" data-search="remote overview web dashboard server port 8080">
+              <div class="row-text"><div class="row-title">Local Web Server</div><div class="row-sub">Living Room Portal · ID A1B2</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+            <div class="ip-banner">
+              <div>
+                <div style="font-size:16px;font-weight:600;font-variant-numeric:tabular-nums">http://192.168.1.42:8080</div>
+                <div style="margin-top:4px"><span class="badge-live">● Running</span></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn sm" type="button">Copy URL</button>
+                <button class="btn sm primary" type="button">Pair Phone</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="group-label">Home Assistant</div>
+          <div class="card">
+            <div class="row" data-search="native home assistant mqtt broker topic">
+              <div class="row-text"><div class="row-title">MQTT Integration</div><div class="row-sub">192.168.1.10:1883</div></div>
+              <div class="row-right">
+                <button class="btn sm" type="button">Configure</button>
+                <button class="switch on" type="button"></button>
+              </div>
+            </div>
+            <div class="row" data-search="embedded home assistant lovelace dashboard url">
+              <div class="row-text"><div class="row-title">Embedded Dashboard</div><div class="row-sub">http://homeassistant.local:8123</div></div>
+              <button class="switch on" type="button" data-reveal="panel-ha"></button>
+            </div>
+            <div class="sub-panel open" id="panel-ha">
+              <div class="row clickable" data-search="return to photos idle timer">
+                <div class="row-text"><div class="row-title">Return to photos on idle</div></div>
+                <div class="row-right"><span class="row-val">2 minutes</span><span class="chev">›</span></div>
+              </div>
+              <div class="row" data-search="floating dashboard button pause screen">
+                <div class="row-text"><div class="row-title">Floating dashboard button</div></div>
+                <button class="switch on" type="button"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. SYSTEM -->
+        <section class="section" id="sec-SYSTEM" data-title="System">
+          <div class="group-label">Screensaver &amp; Protection</div>
+          <div class="card padded">
+            <div class="row" style="padding-top:0" data-search="screensaver protected mode immortal lock">
+              <div class="row-text"><div class="row-title">Protected Mode Active</div><div class="row-sub">Locked as system screensaver</div></div>
+              <span class="badge-live">● Locked</span>
+            </div>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn primary" type="button">Start Screensaver</button>
+              <button class="btn" type="button">Re-assert Lock</button>
+              <button class="btn" type="button">System Settings</button>
+            </div>
+          </div>
+
+          <div class="group-label">Software Updates</div>
+          <div class="card">
+            <div class="row" data-search="software update version github check updates">
+              <div class="row-text"><div class="row-title">Installed: v1.8.1</div><div class="row-sub">Signed GitHub releases</div></div>
+              <button class="btn" type="button">Check Now</button>
+            </div>
+            <div class="row" data-search="check automatically updates">
+              <div class="row-text"><div class="row-title">Check automatically</div><div class="row-sub">At most once every 6 hours</div></div>
+              <button class="switch on" type="button"></button>
+            </div>
+          </div>
+
+          <div class="group-label">Danger Zone</div>
+          <div class="card">
+            <div class="row" data-search="uninstall revert stock portal">
+              <div class="row-text"><div class="row-title">Uninstall Portal Frame</div><div class="row-sub">Return Portal Go to stock state</div></div>
+              <button class="btn danger" type="button">Uninstall</button>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+  const navItems = Array.from(document.querySelectorAll('.nav-item'));
+  const sections = Array.from(document.querySelectorAll('.section'));
+  const paneTitle = document.getElementById('paneTitle');
+  const backBtn = document.getElementById('backBtn');
+  const detailPane = document.getElementById('detailPane');
+  const searchInput = document.getElementById('searchInput');
+  const searchClear = document.getElementById('searchClear');
+  const searchResults = document.getElementById('searchResults');
+  const searchCount = document.getElementById('searchCount');
+
+  let currentParent = null;
+
+  function showSection(id, highlightEl = null) {
+    sections.forEach(s => s.classList.toggle('active', s.id === 'sec-' + id));
+    const activeSec = document.getElementById('sec-' + id);
+    currentParent = activeSec?.dataset.parent || null;
+    paneTitle.textContent = activeSec?.dataset.title || 'Settings';
+    backBtn.classList.toggle('visible', Boolean(currentParent));
+
+    const navTarget = currentParent || id;
+    navItems.forEach(btn => btn.classList.toggle('active', btn.dataset.section === navTarget));
+    detailPane.scrollTop = 0;
+
+    if (highlightEl) {
+      setTimeout(() => {
+        highlightEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        highlightEl.classList.add('highlight');
+        setTimeout(() => highlightEl.classList.remove('highlight'), 1400);
+      }, 40);
+    }
+  }
+
+  navItems.forEach(btn => {
+    btn.addEventListener('click', () => {
+      searchInput.value = '';
+      searchClear.classList.remove('visible');
+      showSection(btn.dataset.section);
+    });
+  });
+
+  backBtn.addEventListener('click', () => {
+    if (currentParent) showSection(currentParent);
+  });
+
+  document.querySelectorAll('[data-jump]').forEach(el => {
+    el.addEventListener('click', () => showSection(el.dataset.jump));
+  });
+
+  document.querySelectorAll('.switch').forEach(sw => {
+    sw.addEventListener('click', () => {
+      sw.classList.toggle('on');
+      const revealId = sw.dataset.reveal;
+      if (revealId) {
+        document.getElementById(revealId)?.classList.toggle('open', sw.classList.contains('on'));
+      }
+    });
+  });
+
+  document.querySelectorAll('.seg').forEach(seg => {
+    const btns = seg.querySelectorAll('.seg-btn');
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+    }));
+  });
+
+  // Build Search Index from DOM
+  const index = Array.from(document.querySelectorAll('[data-search]')).map(el => {
+    const sec = el.closest('.section');
+    const title = el.querySelector('.row-title')?.textContent?.trim() || el.textContent.trim().slice(0, 40);
+    const sub = el.querySelector('.row-sub')?.textContent?.trim() || '';
+    return {
+      el,
+      sectionId: sec.id.replace('sec-', ''),
+      sectionTitle: sec.dataset.title,
+      title,
+      sub,
+      haystack: (title + ' ' + sub + ' ' + el.dataset.search + ' ' + sec.dataset.title).toLowerCase()
+    };
+  });
+
+  function runSearch(q) {
+    const query = q.trim().toLowerCase();
+    searchClear.classList.toggle('visible', query.length > 0);
+    if (!query) {
+      showSection('OVERVIEW');
+      return;
+    }
+    sections.forEach(s => s.classList.toggle('active', s.id === 'sec-SEARCH'));
+    navItems.forEach(btn => btn.classList.remove('active'));
+    backBtn.classList.remove('visible');
+    paneTitle.textContent = 'Search Results';
+
+    const matches = index.filter(item => item.haystack.includes(query));
+    searchCount.textContent = `${matches.length} result${matches.length === 1 ? '' : 's'} for "${q.trim()}"`;
+    searchResults.innerHTML = '';
+
+    if (matches.length === 0) {
+      searchResults.innerHTML = '<div class="empty-search">No settings match that search.</div>';
+      return;
+    }
+    matches.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'row clickable';
+      row.innerHTML = `
+        <div class="row-text">
+          <div class="row-title">${m.title}</div>
+          ${m.sub ? `<div class="row-sub">${m.sub}</div>` : ''}
+        </div>
+        <div class="row-right">
+          <span class="cat-tag">${m.sectionTitle}</span>
+          <span class="chev">›</span>
+        </div>
+      `;
+      row.addEventListener('click', () => {
+        searchInput.value = '';
+        searchClear.classList.remove('visible');
+        showSection(m.sectionId, m.el);
+      });
+      searchResults.appendChild(row);
+    });
+  }
+
+  searchInput.addEventListener('input', e => runSearch(e.target.value));
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    runSearch('');
+    searchInput.focus();
+  });
+</script>
+</body>
+</html>

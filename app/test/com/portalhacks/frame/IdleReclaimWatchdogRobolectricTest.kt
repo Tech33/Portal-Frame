@@ -85,6 +85,63 @@ class IdleReclaimWatchdogRobolectricTest {
     }
 
     @Test
+    fun `resolveResumeBrightness_preservesOverrideNoneAndClampsExplicitLowValues`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+
+        // BRIGHTNESS_OVERRIDE_NONE (-1f) must NOT be replaced with readSafeWakeBrightness()
+        assertEquals(
+            android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+            ScreenControl.resolveResumeBrightness(
+                currentBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+                context = ctx,
+                configuredPct = null,
+            ),
+            0.0001f
+        )
+
+        // Explicit low values in 0f..0.01f are replaced with readSafeWakeBrightness()
+        assertEquals(
+            128f / 255f,
+            ScreenControl.resolveResumeBrightness(currentBrightness = 0f, context = ctx),
+            0.0001f
+        )
+        assertEquals(
+            128f / 255f,
+            ScreenControl.resolveResumeBrightness(currentBrightness = 0.005f, context = ctx),
+            0.0001f
+        )
+        assertEquals(
+            128f / 255f,
+            ScreenControl.resolveResumeBrightness(currentBrightness = 0.01f, context = ctx),
+            0.0001f
+        )
+
+        // Configured percentage applies when replacing an explicit low value
+        assertEquals(
+            0.75f,
+            ScreenControl.resolveResumeBrightness(
+                currentBrightness = 0f,
+                context = ctx,
+                configuredPct = 75,
+            ),
+            0.0001f
+        )
+
+        // Explicit values above 0.01f are preserved as-is
+        assertEquals(
+            0.42f,
+            ScreenControl.resolveResumeBrightness(currentBrightness = 0.42f, context = ctx),
+            0.0001f
+        )
+        assertEquals(
+            1.0f,
+            ScreenControl.resolveResumeBrightness(currentBrightness = 1.0f, context = ctx),
+            0.0001f
+        )
+    }
+
+    @Test
     fun `watchdog_reclaimsAfterIdleThreshold_whenNoYieldWindowSet`() {
         val ctx = RuntimeEnvironment.getApplication()
         IdleReclaimCoordinator.onSlideshowPaused(nowMs = 10_000L)

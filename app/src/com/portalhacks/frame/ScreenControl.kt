@@ -93,6 +93,25 @@ object ScreenControl {
     }
 
     /**
+     * Adjusts window brightness during [SlideshowComposeActivity.onResume].
+     * Preserves [android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE] (`-1f`) so
+     * Android keeps inheriting the system brightness; only replaces explicit low values in
+     * `0f..0.01f` with [readSafeWakeBrightness].
+     */
+    @JvmStatic
+    fun resolveResumeBrightness(
+        currentBrightness: Float,
+        context: Context,
+        configuredPct: Int? = null,
+    ): Float {
+        return if (currentBrightness in 0f..0.01f) {
+            readSafeWakeBrightness(context, configuredPct = configuredPct)
+        } else {
+            currentBrightness
+        }
+    }
+
+    /**
      * Wakes the display hardware using a PowerManager WakeLock.
      */
     fun wake(context: Context) {

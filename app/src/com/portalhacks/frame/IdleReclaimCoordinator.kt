@@ -36,6 +36,9 @@ object IdleReclaimCoordinator {
     var isSlideshowResumed: Boolean = false
 
     @Volatile
+    var isSettingsResumed: Boolean = false
+
+    @Volatile
     var lastSlideshowPausedMs: Long = 0L
         private set
 
@@ -51,6 +54,16 @@ object IdleReclaimCoordinator {
         if (lastSlideshowPausedMs <= 0L) {
             lastSlideshowPausedMs = nowMs
         }
+    }
+
+    @JvmStatic
+    fun onSettingsResumed() {
+        isSettingsResumed = true
+    }
+
+    @JvmStatic
+    fun onSettingsPaused() {
+        isSettingsResumed = false
     }
 
     @JvmStatic
@@ -74,6 +87,7 @@ object IdleReclaimCoordinator {
         yieldUntilMs = 0L
         lastReclaimAttemptMs = 0L
         isSlideshowResumed = false
+        isSettingsResumed = false
         lastSlideshowPausedMs = 0L
     }
 
@@ -105,6 +119,7 @@ object IdleReclaimCoordinator {
         if (isNightClockActive) return false
         if (nowMs < yieldUntilMs) return false
         if (isSlideshowResumed) return false
+        if (isSettingsResumed) return false
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) return false
         if (isCallActive(audioMode, foregroundPackage)) return false
         return launcherIdleMs >= idleThresholdMs
@@ -139,21 +154,25 @@ object IdleReclaimCoordinator {
 
     @JvmStatic
     @JvmOverloads
-    fun reclaimSlideshow(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (!ScreenControl.isInteractive(context)) {
+    fun reclaimSlideshow(context: Context, nowMs: Long = System.currentTimeMillis(), force: Boolean = false): Boolean {
+        if (!force && !ScreenControl.isInteractive(context)) {
             Log.d(TAG, "reclaimSlideshow skipped: display is non-interactive (screen off)")
             return false
         }
-        if (ScreenControl.isAsleep) {
+        if (!force && ScreenControl.isAsleep) {
             Log.d(TAG, "reclaimSlideshow skipped: ScreenControl is asleep")
             return false
         }
-        if (ScreenControl.isNightClockActive(context)) {
+        if (!force && ScreenControl.isNightClockActive(context)) {
             Log.d(TAG, "reclaimSlideshow skipped: night clock schedule is active")
             return false
         }
-        if (isSlideshowResumed) {
+        if (!force && isSlideshowResumed) {
             Log.d(TAG, "reclaimSlideshow skipped: SlideshowComposeActivity already resumed")
+            return false
+        }
+        if (!force && isSettingsResumed) {
+            Log.d(TAG, "reclaimSlideshow skipped: SettingsActivity is holding screen open")
             return false
         }
         val audioMode = try {

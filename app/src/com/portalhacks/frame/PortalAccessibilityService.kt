@@ -122,6 +122,7 @@ class PortalAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        ScreensaverGuardService.startIfEnabled(this)
         instance = this
         Log.i(TAG, "PortalAccessibilityService connected and ready")
         // Check if notification access needs auto-granting

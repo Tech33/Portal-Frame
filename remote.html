@@ -1913,6 +1913,9 @@
             <button class="portal-act-btn tap-scale" onclick="togglePortalMode('${d.id}')">
               Clock Mode
             </button>
+            <button class="portal-act-btn tap-scale" onclick="reclaimPortalDevice('${d.id}')" title="Bring Portal Frame back to foreground">
+              Reclaim
+            </button>
           </div>
 
           <div class="portal-actions-apps">
@@ -2235,6 +2238,26 @@
       startFleetUpdatePolling();
     }
 
+    async function reclaimPortalDevice(deviceId) {
+      const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
+      const targetId = (d && (d.shortId || d.id)) || deviceId;
+      let directOk = false;
+      if (d && d.host) {
+        try {
+          const resp = await fetch(`http://${d.host}/api/reclaim`, { method: 'POST', mode: 'cors' });
+          if (resp.ok) directOk = true;
+        } catch (_) {}
+      }
+      if (!directOk) {
+        try {
+          await broadcastChannelCommand(`#reclaim:${targetId}`);
+        } catch (e) {
+          console.error('Device reclaim broadcast error:', e);
+        }
+      }
+      showToast(`Reclaim sent to ${(d && d.name) || targetId}`, 'success');
+    }
+
     async function triggerFleetUpdate() {
       if (!confirm('Broadcast resilient OTA update to all family Portals in Dublin, Delhi, and remote locations?')) return;
       showToast('🚀 Broadcasting update command to all Portals...', 'info');
@@ -2270,6 +2293,26 @@
       }
 
       startFleetUpdatePolling();
+    }
+
+    async function reclaimPortalDevice(deviceId) {
+      const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
+      const targetId = (d && (d.shortId || d.id)) || deviceId;
+      let directOk = false;
+      if (d && d.host) {
+        try {
+          const resp = await fetch(`http://${d.host}/api/reclaim`, { method: 'POST', mode: 'cors' });
+          if (resp.ok) directOk = true;
+        } catch (_) {}
+      }
+      if (!directOk) {
+        try {
+          await broadcastChannelCommand(`#reclaim:${targetId}`);
+        } catch (e) {
+          console.error('Device reclaim broadcast error:', e);
+        }
+      }
+      showToast(`Reclaim sent to ${(d && d.name) || targetId}`, 'success');
     }
 
     async function triggerDeviceUpdate(deviceId) {
@@ -2309,6 +2352,26 @@
       }
 
       startFleetUpdatePolling();
+    }
+
+    async function reclaimPortalDevice(deviceId) {
+      const d = fleetDevices.find(x => x.id === deviceId || x.shortId === deviceId);
+      const targetId = (d && (d.shortId || d.id)) || deviceId;
+      let directOk = false;
+      if (d && d.host) {
+        try {
+          const resp = await fetch(`http://${d.host}/api/reclaim`, { method: 'POST', mode: 'cors' });
+          if (resp.ok) directOk = true;
+        } catch (_) {}
+      }
+      if (!directOk) {
+        try {
+          await broadcastChannelCommand(`#reclaim:${targetId}`);
+        } catch (e) {
+          console.error('Device reclaim broadcast error:', e);
+        }
+      }
+      showToast(`Reclaim sent to ${(d && d.name) || targetId}`, 'success');
     }
 
     async function cancelFleetUpdate(deviceId = null) {

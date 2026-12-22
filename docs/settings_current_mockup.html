@@ -1,0 +1,1399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Portal Frame — Current Settings UI Mockup (1280×800)</title>
+<style>
+  :root {
+    --blue: #0A84FF;
+    --blue-pressed: #0056B3;
+    --green: #30D158;
+    --green-alt: #34C759;
+    --orange: #FF9F0A;
+    --orange-alt: #FF9500;
+    --red: #FF453A;
+    --red-alt: #FF3B30;
+    --indigo: #5E5CE6;
+    --indigo-alt: #5856D6;
+    --bg: #000000;
+    --bg-top: #0A0A0C;
+    --bg-bot: #121216;
+    --sidebar-bg: #0D0D11;
+    --surface: #1C1C1E;
+    --field: #2C2C2E;
+    --text: #FFFFFF;
+    --text-body: #E5E5EA;
+    --text-muted: #8E8E93;
+    --hairline: #38383A;
+    --card-border: rgba(142, 142, 147, 0.2);
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #050507;
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+
+  /* Fixed 1280x800 Meta Portal Go landscape viewport */
+  .viewport {
+    width: 1280px;
+    height: 800px;
+    display: flex;
+    background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bot) 100%);
+    border: 1px solid #26262a;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.75);
+    flex-shrink: 0;
+  }
+
+  /* Left Sidebar — 284dp */
+  .sidebar {
+    width: 284px;
+    height: 100%;
+    background: var(--sidebar-bg);
+    padding: 20px 16px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .sidebar-title {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--text);
+  }
+  .sidebar-version {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .play-btn {
+    margin-top: 12px;
+    width: 100%;
+    border: none;
+    border-radius: 10px;
+    background: var(--blue);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 10px 12px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .play-btn:hover { background: #1c8eff; }
+  .sidebar-list {
+    margin-top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sidebar-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    border-radius: 10px;
+    padding: 10px;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+  }
+  .sidebar-item:hover { background: rgba(255, 255, 255, 0.05); }
+  .sidebar-item.active { background: rgba(10, 132, 255, 0.16); }
+  .sidebar-item .label {
+    flex: 1;
+    font-size: 14.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sidebar-item.active .label {
+    color: #fff;
+    font-weight: 700;
+  }
+  .sidebar-item .badge {
+    font-size: 11.5px;
+    font-weight: 700;
+    margin-left: 6px;
+  }
+  .badge-muted { color: var(--text-muted); }
+  .badge-green { color: var(--green-alt); }
+
+  .sidebar-divider {
+    width: 1px;
+    height: 100%;
+    background: var(--hairline);
+    flex-shrink: 0;
+  }
+
+  /* Right Detail Pane */
+  .detail-pane {
+    flex: 1;
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .detail-inner {
+    width: 100%;
+    max-width: 720px;
+    padding: 24px 28px 40px;
+  }
+  .pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 4px;
+  }
+  .pane-title {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .done-btn {
+    border: none;
+    background: transparent;
+    color: var(--blue);
+    font-size: 16px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .done-btn:hover { background: rgba(10, 132, 255, 0.12); }
+
+  /* IosTopBar for sub-views */
+  .ios-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 16px;
+  }
+  .ios-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border: none;
+    background: transparent;
+    color: var(--blue);
+    font-size: 17px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 4px;
+    font-family: inherit;
+  }
+  .ios-back .chev { font-size: 26px; font-weight: 300; line-height: 1; margin-top: -2px; }
+  .ios-topbar-title {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  /* Section / Card */
+  .section { display: none; }
+  .section.active { display: block; }
+
+  .card {
+    margin-top: 16px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 22px;
+    padding: 20px 24px;
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+  }
+  .card-footer {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    padding: 8px 12px 0;
+  }
+  .body-text {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-body);
+  }
+  .muted-text {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
+  .divider {
+    height: 1px;
+    background: var(--hairline);
+    width: 100%;
+    margin: 0;
+  }
+  .spacer-8 { height: 8px; }
+  .spacer-10 { height: 10px; }
+  .spacer-12 { height: 12px; }
+  .spacer-14 { height: 14px; }
+  .spacer-16 { height: 16px; }
+
+  /* Row Icon */
+  .row-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    color: #fff;
+    margin-right: 12px;
+    flex-shrink: 0;
+  }
+
+  /* Rows */
+  .row {
+    display: flex;
+    align-items: center;
+    padding: 12px 0;
+    gap: 8px;
+  }
+  .row.clickable {
+    cursor: pointer;
+    border-radius: 10px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .row.clickable:hover { background: rgba(255, 255, 255, 0.04); }
+  .row-text { flex: 1; min-width: 0; }
+  .row-label {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--text);
+    line-height: 1.25;
+  }
+  .row-sub {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    line-height: 1.35;
+    margin-top: 2px;
+  }
+  .row-value {
+    font-size: 14px;
+    color: var(--text-muted);
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+  .chev-right {
+    color: #636366;
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  /* Switch */
+  .switch {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    background: #39393d;
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease;
+    border: none;
+    padding: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s ease;
+  }
+  .switch.on { background: var(--blue); }
+  .switch.on::after { transform: translateX(20px); }
+
+  /* Buttons */
+  .btn-primary {
+    width: 100%;
+    height: 48px;
+    border: none;
+    border-radius: 14px;
+    background: var(--blue);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-secondary {
+    width: 100%;
+    height: 46px;
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: var(--field);
+    color: var(--text);
+    font-size: 14.5px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-danger {
+    width: 100%;
+    height: 52px;
+    border: 1px solid rgba(255, 59, 48, 0.25);
+    border-radius: 14px;
+    background: rgba(255, 59, 48, 0.14);
+    color: var(--red);
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .small-action {
+    border: 1px solid var(--hairline);
+    background: var(--field);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+    font-family: inherit;
+  }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row > * { flex: 1; }
+
+  /* Segmented Bar */
+  .seg-bar {
+    display: flex;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 3px;
+    margin-top: 10px;
+  }
+  .seg-opt {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--text-body);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .seg-opt.selected {
+    background: #636366;
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* Slider */
+  input[type="range"].portal-slider {
+    width: 100%;
+    accent-color: var(--blue);
+    margin: 6px 0;
+  }
+  .slider-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Live Preview Card */
+  .live-preview-box {
+    border-radius: 18px;
+    background: radial-gradient(circle at 20% 20%, #1D2E44 0%, #0E131F 100%);
+    padding: 20px;
+  }
+  .preview-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .preview-clock { font-size: 42px; font-weight: 700; line-height: 1.05; }
+  .preview-date { font-size: 15px; color: rgba(255,255,255,0.86); margin-top: 4px; }
+  .mini-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(26, 34, 51, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 16px;
+    padding: 9px 12px;
+  }
+  .mini-art {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #5856D6, #FF2D55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .preview-chips { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .chip {
+    background: rgba(255,255,255,0.16);
+    border-radius: 999px;
+    padding: 6px 10px;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .build-bar {
+    margin-top: 12px;
+    background: rgba(255,255,255,0.07);
+    border-radius: 12px;
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* Info Box */
+  .info-box {
+    background: rgba(255,255,255,0.09);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .info-box-soft {
+    background: rgba(255,255,255,0.06);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .pill-badge {
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(10, 132, 255, 0.14);
+    color: var(--blue);
+  }
+  .url-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: rgba(10, 132, 255, 0.14);
+    border: 1px solid rgba(10, 132, 255, 0.28);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .status-pill {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(48, 209, 88, 0.16);
+    color: var(--green);
+  }
+  .ctrl-btn {
+    border: none;
+    border-radius: 10px;
+    padding: 10px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    color: #fff;
+    background: rgba(255,255,255,0.13);
+  }
+  .ctrl-btn.blue { background: rgba(10,132,255,0.2); color: #64D2FF; }
+  .ctrl-btn.red { background: rgba(255,69,58,0.14); color: #FF6961; }
+  .ctrl-btn.green { background: rgba(48,209,88,0.14); color: var(--green); }
+  .album-thumb {
+    width: 64px;
+    height: 44px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #2b4162, #12100e);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255,255,255,0.65);
+    font-size: 11px;
+    flex-shrink: 0;
+    margin-right: 12px;
+  }
+  .blur-preview {
+    height: 140px;
+    border-radius: 14px;
+    background: radial-gradient(circle, rgba(88,86,214,0.45) 0%, rgba(0,122,255,0.15) 55%, #1C1C1E 100%);
+    border: 1px solid rgba(255,255,255,0.2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .blur-photo {
+    width: 90px;
+    height: 120px;
+    border-radius: 8px;
+    background: #2C2C2E;
+    border: 1.5px solid rgba(255,255,255,0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.8);
+  }
+  .indent { padding-left: 16px; }
+</style>
+</head>
+<body>
+<div class="viewport">
+  <!-- LEFT SIDEBAR (284dp) -->
+  <aside class="sidebar">
+    <div class="sidebar-title">Settings</div>
+    <div class="sidebar-version">v1.6.28</div>
+    <button class="play-btn" type="button">▶ Play Slideshow</button>
+    <div class="sidebar-list" id="sidebar">
+      <button class="sidebar-item active" data-section="ROOT">
+        <span class="row-icon" style="background:#0A84FF">🕒</span>
+        <span class="label">Overview &amp; Preview</span>
+      </button>
+      <button class="sidebar-item" data-section="PLAYBACK">
+        <span class="row-icon" style="background:#5856D6">⇄</span>
+        <span class="label">Slideshow &amp; Showcase</span>
+      </button>
+      <button class="sidebar-item" data-section="PHOTO_ALBUMS">
+        <span class="row-icon" style="background:#007AFF">🖼</span>
+        <span class="label">Albums &amp; Banner</span>
+        <span class="badge badge-muted">2</span>
+      </button>
+      <button class="sidebar-item" data-section="DISPLAY_NIGHT">
+        <span class="row-icon" style="background:#FF9500">☺</span>
+        <span class="label">Display &amp; Night Mode</span>
+      </button>
+      <button class="sidebar-item" data-section="CLOCK_CHIME">
+        <span class="row-icon" style="background:#FF2D55">⏱</span>
+        <span class="label">Clock &amp; Chime</span>
+      </button>
+      <button class="sidebar-item" data-section="MEDIA_STREAMING">
+        <span class="row-icon" style="background:#34C759">♫</span>
+        <span class="label">Media &amp; Sendspin</span>
+        <span class="badge badge-green">Live</span>
+      </button>
+      <button class="sidebar-item" data-section="HOME_ASSISTANT">
+        <span class="row-icon" style="background:#0A84FF">◉</span>
+        <span class="label">Home Assistant</span>
+      </button>
+      <button class="sidebar-item" data-section="REMOTE_OVERVIEW">
+        <span class="row-icon" style="background:#30D158">✦</span>
+        <span class="label">Remote Overview</span>
+      </button>
+      <button class="sidebar-item" data-section="SYSTEM_UPDATE">
+        <span class="row-icon" style="background:#8E8E93">↻</span>
+        <span class="label">System &amp; Updates</span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="sidebar-divider"></div>
+
+  <!-- RIGHT DETAIL PANE -->
+  <main class="detail-pane" id="detailPane">
+    <div class="detail-inner">
+
+      <!-- ROOT -->
+      <section class="section active" id="sec-ROOT">
+        <div class="pane-header">
+          <div class="pane-title">Overview &amp; Live Preview</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Live preview</div>
+          <div class="live-preview-box">
+            <div class="preview-top">
+              <div>
+                <div class="preview-clock">5:33 PM</div>
+                <div class="preview-date">Tue, 22 Dec &nbsp; 72°F &nbsp; ☁️ Cloudy</div>
+              </div>
+              <div class="mini-pill">
+                <div class="mini-art">♫</div>
+                <div>
+                  <div style="font-size:12.5px;font-weight:700;color:#fff">Clair de Lune</div>
+                  <div style="font-size:10.5px;color:rgba(255,255,255,0.65)">Sendspin · Live</div>
+                </div>
+              </div>
+            </div>
+            <div class="preview-chips">
+              <span class="chip">Transition: Crossfade</span>
+              <span class="chip">12h clock</span>
+              <span class="chip">Pill 80% • 18px</span>
+            </div>
+          </div>
+          <div class="build-bar">
+            <div style="font-size:14px;font-weight:600">Running build v1.6.28</div>
+            <div style="font-size:12px;color:var(--text-muted)">Check updates →</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Quick Status</div>
+          <div class="row clickable" data-jump="PHOTO_ALBUMS">
+            <span class="row-icon" style="background:#007AFF">🖼</span>
+            <div class="row-text"><div class="row-label">Photo Albums</div></div>
+            <span class="row-value">2 active</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="row clickable" data-jump="MEDIA_STREAMING">
+            <span class="row-icon" style="background:#34C759">♫</span>
+            <div class="row-text"><div class="row-label">Music Assistant (Sendspin)</div></div>
+            <span class="row-value">Connected</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="row clickable" data-jump="SYSTEM_UPDATE">
+            <span class="row-icon" style="background:#8E8E93">↻</span>
+            <div class="row-text"><div class="row-label">Screensaver &amp; Protected Mode</div></div>
+            <span class="row-value">Locked ✓</span>
+            <span class="chev-right">›</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLAYBACK -->
+      <section class="section" id="sec-PLAYBACK">
+        <div class="pane-header">
+          <div class="pane-title">Slideshow Playback</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Slideshow playback</div>
+          <div class="row">
+            <span class="row-icon" style="background:#5856D6">⏱</span>
+            <div class="row-text">
+              <div class="row-label">Time per photo</div>
+              <div class="row-sub">10 seconds</div>
+            </div>
+            <span class="row-value">10s</span>
+          </div>
+          <input class="portal-slider" type="range" min="0" max="10" value="2" />
+          <div class="slider-labels"><span>4s</span><span>10s</span><span>1m</span><span>1d</span></div>
+          <div class="spacer-8"></div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">⇄</span>
+            <div class="row-text"><div class="row-label">Transition</div></div>
+            <span class="row-value">Crossfade</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row clickable" data-jump="SUB_SHOWCASE">
+            <span class="row-icon" style="background:#007AFF">≡</span>
+            <div class="row-text">
+              <div class="row-label">Photo Showcase &amp; Filter</div>
+              <div class="row-sub">Focus on trips, dates, or locations</div>
+            </div>
+            <span class="row-value">All Photos</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row clickable" data-jump="SUB_BACKGROUND_BLUR">
+            <span class="row-icon" style="background:#5856D6">✦</span>
+            <div class="row-text"><div class="row-label">Background Fill Blur</div></div>
+            <span class="row-value">Radius 3</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#007AFF">⤮</span>
+            <div class="row-text"><div class="row-label">Shuffle photos</div></div>
+            <button class="switch" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#30B0C7">⧉</span>
+            <div class="row-text"><div class="row-label">Sync photos across Portals</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#FF9500">🖼</span>
+            <div class="row-text"><div class="row-label">Smart photo pairing</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#5AC8FA">Aa</span>
+            <div class="row-text"><div class="row-label">Photo captions &amp; location</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">★</span>
+            <div class="row-text"><div class="row-label">On This Day memories</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+        </div>
+        <div class="card-footer">Smart pairing places two portrait photos side-by-side. Sync keeps all Portals on the exact same photo using clock alignment with zero extra network load.</div>
+      </section>
+
+      <!-- SUB_SHOWCASE -->
+      <section class="section" id="sec-SUB_SHOWCASE">
+        <div class="ios-topbar">
+          <button class="ios-back" type="button" data-jump="PLAYBACK"><span class="chev">‹</span> Playback</button>
+          <div class="ios-topbar-title">Photo Showcase &amp; Filter</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+        <div class="card">
+          <div class="card-title">Focus Slideshow Content</div>
+          <div class="body-text">Focus the slideshow on specific dates, trips, or locations:</div>
+          <div class="spacer-14"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label" style="color:var(--blue);font-weight:600">All Album Photos</div><div class="row-sub">Display all photos from selected albums in normal rotation</div></div><span style="color:var(--blue);font-size:18px;font-weight:700">✓</span></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Fresh Mix (50/35/15)</div><div class="row-sub">50% deep archive, 35% recent cluster, 15% seasonal memories</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Recent Trip / Event (Auto-Cluster)</div><div class="row-sub">Highlight auto-clustered recent trips and events</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Recently Added to Album</div><div class="row-sub">Photos most recently uploaded to albums, regardless of date taken</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Photos from Last 7 Days</div><div class="row-sub">Showing photos taken within the last 7 days</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Photos from Last 30 Days</div><div class="row-sub">Showing photos taken within the last 30 days</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Specific Date or Anniversary</div><div class="row-sub">Showcase photos captured on an exact date across years</div></div></div>
+          <div class="divider"></div>
+          <div class="row clickable"><div class="row-text"><div class="row-label">Location / Tag Search</div><div class="row-sub">Filter photos matching a specific city or keyword</div></div></div>
+        </div>
+      </section>
+
+      <!-- SUB_BACKGROUND_BLUR -->
+      <section class="section" id="sec-SUB_BACKGROUND_BLUR">
+        <div class="ios-topbar">
+          <button class="ios-back" type="button" data-jump="PLAYBACK"><span class="chev">‹</span> Playback</button>
+          <div class="ios-topbar-title">Background Fill Blur</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+        <div class="card">
+          <div class="card-title">Fill Blur Radius</div>
+          <div class="body-text">Adjusts Gaussian blur intensity for the ambient background when portrait or non-matching aspect ratio photos are displayed.</div>
+          <div class="spacer-16"></div>
+          <div class="blur-preview"><div class="blur-photo">Photo</div></div>
+          <div class="spacer-16"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:16px;font-weight:600">Blur Radius Level:</span>
+            <span style="font-size:16px;font-weight:700;color:var(--blue)">Radius 3 (Default)</span>
+          </div>
+          <input class="portal-slider" type="range" min="1" max="8" value="3" />
+          <div class="slider-labels">
+            <span>1 (Subtle)</span>
+            <span style="color:var(--blue);font-weight:600">3 (Default)</span>
+            <span>8 (Dreamy Soft)</span>
+          </div>
+          <div class="spacer-16"></div>
+          <div style="display:flex;justify-content:flex-end">
+            <button class="btn-secondary" style="width:auto;padding:0 18px" type="button">Reset to Default (3)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PHOTO_ALBUMS -->
+      <section class="section" id="sec-PHOTO_ALBUMS">
+        <div class="pane-header">
+          <div class="pane-title">Photo Albums &amp; Sources</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Photo albums</div>
+          <div class="btn-row">
+            <button class="btn-secondary" type="button">Refresh albums</button>
+            <button class="btn-secondary" type="button">🗑 Clear cache</button>
+          </div>
+          <div class="spacer-12"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">⇄</span>
+            <div class="row-text"><div class="row-label">Album playback order</div></div>
+            <span class="row-value">Shuffled merge</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="album-thumb">Photo</div>
+            <div class="row-text">
+              <div class="row-label">Family Favorites</div>
+              <div class="row-sub">Google Photos • 142 photos</div>
+            </div>
+            <button class="small-action" type="button">↑</button>
+            <button class="small-action" type="button">↓</button>
+            <button class="small-action" type="button">Remove</button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="album-thumb">Photo</div>
+            <div class="row-text">
+              <div class="row-label">Hawaii 2025</div>
+              <div class="row-sub">iCloud Shared • 68 photos</div>
+            </div>
+            <button class="small-action" type="button">↑</button>
+            <button class="small-action" type="button">↓</button>
+            <button class="small-action" type="button">Remove</button>
+          </div>
+          <div class="spacer-14"></div>
+          <button class="btn-primary" type="button">＋ Add album with Phone (QR Code)</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Custom Announcement Banner</div>
+          <div class="body-text">Display a custom floating banner for birthdays, celebrations, or welcome notes.</div>
+          <div class="spacer-12"></div>
+          <button class="btn-primary" type="button">📱 Set Announcement with Phone (QR Code)</button>
+          <div class="spacer-8"></div>
+          <button class="btn-secondary" type="button">👨‍👩‍👧‍👦 Family Network: family-default</button>
+        </div>
+      </section>
+
+      <!-- DISPLAY_NIGHT -->
+      <section class="section" id="sec-DISPLAY_NIGHT">
+        <div class="pane-header">
+          <div class="pane-title">Display &amp; Night Mode</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Display &amp; accessibility</div>
+          <div style="padding:12px 0">
+            <div style="display:flex;align-items:center">
+              <span class="row-icon" style="background:#5E5CE6">Aa</span>
+              <span class="row-label">Universal text size</span>
+            </div>
+            <div class="seg-bar">
+              <button class="seg-opt selected" type="button">Standard</button>
+              <button class="seg-opt" type="button">Medium</button>
+              <button class="seg-opt" type="button">Large</button>
+              <button class="seg-opt" type="button">Extra Large</button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#FF9F0A">☺</span>
+            <div class="row-text"><div class="row-label">Face-aware framing</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#FF453A">✦</span>
+            <div class="row-text"><div class="row-label">Ambient color glow</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+        </div>
+        <div class="card-footer">Centers people and tints outer screen edges to match each photo's palette.</div>
+
+        <div class="card">
+          <div class="card-title">Night mode (Clock only)</div>
+          <div class="row">
+            <span class="row-icon" style="background:#1D2E44">☾</span>
+            <div class="row-text"><div class="row-label">Only clock in low light</div></div>
+            <button class="switch" type="button"></button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">◉</span>
+            <div class="row-text">
+              <div class="row-label">Clock on room empty (Presence)</div>
+              <div class="row-sub">Shows clock when room is empty; resumes photos on entry.</div>
+            </div>
+            <button class="switch" type="button"></button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#5856D6">🌙</span>
+            <div class="row-text"><div class="row-label">Scheduled full-screen night clock</div></div>
+            <button class="switch" type="button"></button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#FF9500">☀</span>
+            <div class="row-text"><div class="row-label">Night warmth</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLOCK_CHIME -->
+      <section class="section" id="sec-CLOCK_CHIME">
+        <div class="pane-header">
+          <div class="pane-title">Clock, Weather &amp; Chime</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Clock &amp; overlay options</div>
+          <div class="row">
+            <span class="row-icon" style="background:#007AFF">🕒</span>
+            <div class="row-text"><div class="row-label">Clock &amp; weather</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div style="padding:12px 0">
+            <div style="display:flex;align-items:center">
+              <span class="row-icon" style="background:#8E8E93">⏱</span>
+              <span class="row-label">Clock format</span>
+            </div>
+            <div class="seg-bar">
+              <button class="seg-opt selected" type="button">12-Hour</button>
+              <button class="seg-opt" type="button">24-Hour</button>
+            </div>
+          </div>
+          <div class="divider"></div>
+
+          <div style="padding:12px 0">
+            <div style="display:flex;align-items:center">
+              <span class="row-icon" style="background:#5856D6">°F</span>
+              <span class="row-label">Temperature unit</span>
+            </div>
+            <div class="seg-bar">
+              <button class="seg-opt" type="button">Celsius (°C)</button>
+              <button class="seg-opt selected" type="button">Fahrenheit (°F)</button>
+            </div>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">🔋</span>
+            <div class="row-text"><div class="row-label">Show battery status &amp; level</div></div>
+            <button class="switch" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#FF3B30">↻</span>
+            <div class="row-text"><div class="row-label">Clock &amp; date positions</div></div>
+            <span class="row-value">Reset</span>
+            <span class="chev-right">›</span>
+          </div>
+        </div>
+        <div class="card-footer">Tip: Long-press the clock or date on the slideshow to drag or pinch-to-zoom.</div>
+
+        <div class="card">
+          <div class="card-title">Hourly chime</div>
+          <div class="row">
+            <span class="row-icon" style="background:#FF9500">🔔</span>
+            <div class="row-text">
+              <div class="row-label">Hourly chime</div>
+              <div class="row-sub">Plays a chime bell on the hour.</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#8E8E93">⏱</span>
+            <div class="row-text"><div class="row-label">Chime hours</div></div>
+            <span class="row-value">8:00 AM – 9:00 PM</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#5856D6">✦</span>
+            <div class="row-text">
+              <div class="row-label">Chime sound</div>
+              <div class="row-sub">Classic Bell (880Hz)</div>
+            </div>
+            <button class="small-action" type="button">▶ Test</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MEDIA_STREAMING -->
+      <section class="section" id="sec-MEDIA_STREAMING">
+        <div class="pane-header">
+          <div class="pane-title">Media &amp; Audio Streaming</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Now Playing Widget</div>
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">♫</span>
+            <div class="row-text"><div class="row-label">Now Playing Screen Widget</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div style="padding:12px 0">
+            <div style="display:flex;align-items:center">
+              <span class="row-icon" style="background:#007AFF">✦</span>
+              <span class="row-label">Widget size</span>
+            </div>
+            <div class="seg-bar">
+              <button class="seg-opt selected" type="button">Default 1x</button>
+              <button class="seg-opt" type="button">Large 1.25x</button>
+              <button class="seg-opt" type="button">XL 1.5x</button>
+            </div>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row clickable">
+            <span class="row-icon" style="background:#5856D6">✦</span>
+            <div class="row-text"><div class="row-label">Widget Transparency &amp; Blur</div></div>
+            <span class="row-value">80% • 18px</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#FF9500">🕒</span>
+            <div class="row-text"><div class="row-label">Idle inactivity timeout</div></div>
+            <span class="row-value">15s</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">✦</span>
+            <div class="row-text"><div class="row-label">Show Audio Visualizer</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row clickable">
+            <span class="row-icon" style="background:#5AC8FA">☺</span>
+            <div class="row-text"><div class="row-label">Touch Gestures &amp; Controls</div></div>
+            <span class="row-value">6 gestures</span>
+            <span class="chev-right">›</span>
+          </div>
+        </div>
+        <div class="card-footer">Drag, 2-finger pinch to resize, swipe to skip tracks, or tap album art on the slideshow.</div>
+
+        <div class="card">
+          <div class="card-title">Audio Receivers</div>
+          <div class="row">
+            <span class="row-icon" style="background:#007AFF">♫</span>
+            <div class="row-text">
+              <div class="row-label">Music Assistant Receiver (Sendspin)</div>
+              <div class="row-sub">Built-in synced PCM receiver with album art.</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="info-box-soft" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+            <div>
+              <div style="font-size:13px;font-weight:600;color:var(--green-alt)">Connected</div>
+              <div style="font-size:12px;color:var(--text-muted)">Auto-discover (_sendspin-server._tcp)</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="small-action" type="button">Reconnect</button>
+              <button class="small-action" type="button">Server IP</button>
+            </div>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#FF6B35">♫</span>
+            <div class="row-text"><div class="row-label">Music Assistant Shortcut Button</div></div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#E87722">♪</span>
+            <div class="row-text">
+              <div class="row-label">Sonos Shortcut Button</div>
+              <div class="row-sub">Quick-launch pill to open Sonos Web App (play.sonos.com).</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="row clickable">
+            <span class="row-icon" style="background:#FF6B35">✦</span>
+            <div class="row-text">
+              <div class="row-label">Music Assistant / HOMEii Flow URL</div>
+              <div class="row-sub">Auto-opens Music Assistant Web UI, or set your HA homeii-music-flow view URL.</div>
+            </div>
+            <span class="row-value">Auto (:8095)</span>
+            <span class="chev-right">›</span>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label" style="font-size:15px;font-weight:600">Spotify Connect</div>
+              <div class="row-sub">Meta Portal standalone app</div>
+            </div>
+            <button class="small-action" type="button">Install OTA</button>
+          </div>
+          <div class="divider"></div>
+
+          <div class="row" style="padding-bottom:0">
+            <div style="font-size:13px;font-weight:600;color:var(--green-alt);flex:1">✓ Media Listener Active</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOME_ASSISTANT -->
+      <section class="section" id="sec-HOME_ASSISTANT">
+        <div class="pane-header">
+          <div class="pane-title">Home Assistant &amp; Web Remote</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Phone Remote &amp; Local Web Dashboard (remote.html)</div>
+          <div class="body-text">Control this frame wirelessly from any smartphone, tablet, or PC on your home Wi-Fi. Scan the QR code or navigate to the local endpoints below to control slideshow playback, push announcements, and install companion APKs.</div>
+          <div class="spacer-12"></div>
+
+          <div class="info-box">
+            <div>
+              <div style="font-size:12px;color:var(--text-muted)">Portal Name</div>
+              <div style="font-size:17px;font-weight:700;margin-top:3px">Living Room Portal</div>
+            </div>
+            <span class="pill-badge">ID: A1B2</span>
+          </div>
+          <div class="spacer-8"></div>
+
+          <div class="info-box">
+            <div>
+              <div style="font-size:12px;color:var(--text-muted)">Wi-Fi LAN IP &amp; Port</div>
+              <div style="font-size:15px;font-weight:600;color:var(--green);margin-top:3px">192.168.1.42:8080</div>
+            </div>
+            <button class="small-action" style="background:rgba(10,132,255,0.16);color:var(--blue);border-color:transparent" type="button">📱 Pair Phone</button>
+          </div>
+          <div class="spacer-12"></div>
+
+          <div class="info-box-soft">
+            <div style="font-size:13px;font-weight:700;color:#fff">🌐 Direct Browser Endpoints (Same Wi-Fi)</div>
+            <div style="font-size:12px;line-height:18px;color:var(--text-muted);margin-top:6px">
+              • Web Remote &amp; Fleet: http://192.168.1.42:8080/remote (or remote.html)<br/>
+              • 1-Click APK Installer: http://192.168.1.42:8080/upload<br/>
+              • Live Slideshow Stream: http://192.168.1.42:8080/
+            </div>
+          </div>
+          <div class="spacer-8"></div>
+          <div class="body-text">Portal name is non-editable here. To change the name, send a rename broadcast (#rename:&lt;id&gt;:&lt;name&gt;) or use the Fleet tab on the Web interface.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Home Assistant &amp; MQTT Integration</div>
+          <div class="row">
+            <span class="row-icon" style="background:#007AFF">✦</span>
+            <div class="row-text">
+              <div class="row-label">Native Home Assistant MQTT</div>
+              <div class="row-sub">Auto-discovers Screen Power, Brightness, Volume, Battery, Announcements, and Photo Controls directly into Home Assistant without extra apps.</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="spacer-8"></div>
+          <div class="indent">
+            <div class="body-text">Broker: 192.168.1.10:1883</div>
+            <div class="body-text">Topic Prefix: portal_frame/living_room</div>
+            <div class="spacer-8"></div>
+            <button class="btn-secondary" type="button">Configure MQTT Connection</button>
+          </div>
+          <div class="spacer-12"></div>
+          <div class="divider"></div>
+          <div class="spacer-12"></div>
+
+          <div class="row">
+            <span class="row-icon" style="background:#34C759">◉</span>
+            <div class="row-text">
+              <div class="row-label">Embedded Home Assistant Dashboard</div>
+              <div class="row-sub">Access your full Home Assistant Lovelace dashboard on demand with an auto-return timer.</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+          <div class="spacer-8"></div>
+          <div class="indent">
+            <div class="body-text">Dashboard URL: http://homeassistant.local:8123</div>
+            <div class="spacer-8"></div>
+            <button class="btn-secondary" type="button">Set Home Assistant URL</button>
+            <div class="spacer-10"></div>
+            <div class="row">
+              <span class="row-icon" style="background:#8E8E93">⏱</span>
+              <div class="row-text"><div class="row-label">Return to photos on idle</div></div>
+              <span class="row-value">2 minutes</span>
+              <span class="chev-right">›</span>
+            </div>
+            <div class="divider"></div>
+            <div class="row">
+              <span class="row-icon" style="background:#007AFF">✦</span>
+              <div class="row-text">
+                <div class="row-label">Floating Dashboard button</div>
+                <div class="row-sub">Minimal shortcut button on the pause screen to quickly open Home Assistant.</div>
+              </div>
+              <button class="switch on" type="button"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- REMOTE_OVERVIEW -->
+      <section class="section" id="sec-REMOTE_OVERVIEW">
+        <div class="pane-header">
+          <div class="pane-title">Remote Overview</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Web Dashboard &amp; URL</div>
+          <div class="muted-text">Open this address on your phone or computer (same Wi-Fi) to view a live screen preview, download screenshots, view logs, and control your Portal.</div>
+          <div class="spacer-12"></div>
+          <div class="url-banner">
+            <div>
+              <div style="font-size:20px;font-weight:700;color:#fff">http://192.168.1.42:8080</div>
+              <span class="status-pill">● Running</span>
+            </div>
+            <button class="btn-primary" style="width:auto;height:38px;padding:0 16px;border-radius:10px;font-size:14px" type="button">Copy URL</button>
+          </div>
+          <div class="spacer-14"></div>
+          <div class="row" style="padding:0">
+            <div class="row-text">
+              <div class="row-label" style="font-size:15px;font-weight:600">Enable Remote Overview Server</div>
+              <div class="row-sub">Runs lightweight HTTP server on port 8080</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Quick Controls</div>
+          <div class="btn-row">
+            <button class="ctrl-btn" type="button">⏮ Previous Photo</button>
+            <button class="ctrl-btn blue" type="button">⏸ Pause / Resume</button>
+            <button class="ctrl-btn" type="button">Next Photo ⏭</button>
+          </div>
+          <div class="spacer-8"></div>
+          <div class="btn-row">
+            <button class="ctrl-btn red" type="button">🙈 Snooze Current Photo</button>
+            <button class="ctrl-btn green" type="button">🔄 Refresh Album</button>
+          </div>
+          <div class="spacer-14"></div>
+          <div class="info-box-soft" style="display:flex;justify-content:space-between;font-size:13px;font-weight:500">
+            <span>Photo: 12/210</span>
+            <span>Cached: 210</span>
+            <span>Media: Playing</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SYSTEM_UPDATE -->
+      <section class="section" id="sec-SYSTEM_UPDATE">
+        <div class="pane-header">
+          <div class="pane-title">Software Update &amp; System</div>
+          <button class="done-btn" type="button">Done</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Screensaver status &amp; Protected Mode</div>
+          <div class="body-text">✓ Frame is locked as your screensaver and protected against overrides.</div>
+          <div class="spacer-12"></div>
+          <button class="btn-primary" type="button">▶ Start screensaver now</button>
+          <div class="spacer-10"></div>
+          <button class="btn-secondary" type="button">Re-assert screensaver lock</button>
+          <div class="spacer-10"></div>
+          <button class="btn-secondary" type="button">Change screensaver in system settings</button>
+          <div class="spacer-16"></div>
+          <div style="font-size:14px;font-weight:700;color:var(--blue)">✓ Protected Mode Active (Immortal)</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Software update &amp; system</div>
+          <div class="body-text">Installed: 1.6.28</div>
+          <div class="spacer-8"></div>
+          <div class="body-text">Frame checks GitHub for signed updates. You can download and install directly with one tap.</div>
+          <div class="spacer-12"></div>
+          <button class="btn-secondary" type="button">Check for updates</button>
+          <div class="spacer-8"></div>
+          <div class="row">
+            <span class="row-icon" style="background:#007AFF">↻</span>
+            <div class="row-text">
+              <div class="row-label">Check automatically</div>
+              <div class="row-sub">When you open Settings (at most once every 6 hours).</div>
+            </div>
+            <button class="switch on" type="button"></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Revert &amp; Uninstall</div>
+          <div class="body-text">Removes the Frame app and lets you return your Portal to its stock state.</div>
+          <div class="spacer-12"></div>
+          <button class="btn-danger" type="button">Uninstall Frame</button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  const sidebarItems = Array.from(document.querySelectorAll('.sidebar-item'));
+  const sections = Array.from(document.querySelectorAll('.section'));
+  const detailPane = document.getElementById('detailPane');
+
+  function showSection(id) {
+    sections.forEach(s => s.classList.toggle('active', s.id === 'sec-' + id));
+    const highlightId = (id === 'SUB_SHOWCASE' || id === 'SUB_BACKGROUND_BLUR') ? 'PLAYBACK' : id;
+    sidebarItems.forEach(btn => btn.classList.toggle('active', btn.dataset.section === highlightId));
+    detailPane.scrollTop = 0;
+  }
+
+  sidebarItems.forEach(btn => {
+    btn.addEventListener('click', () => showSection(btn.dataset.section));
+  });
+
+  document.querySelectorAll('[data-jump]').forEach(el => {
+    el.addEventListener('click', () => showSection(el.dataset.jump));
+  });
+
+  document.querySelectorAll('.switch').forEach(sw => {
+    sw.addEventListener('click', () => sw.classList.toggle('on'));
+  });
+
+  document.querySelectorAll('.seg-bar').forEach(bar => {
+    const opts = bar.querySelectorAll('.seg-opt');
+    opts.forEach(opt => {
+      opt.addEventListener('click', () => {
+        opts.forEach(o => o.classList.remove('selected'));
+        opt.classList.add('selected');
+      });
+    });
+  });
+</script>
+</body>
+</html>

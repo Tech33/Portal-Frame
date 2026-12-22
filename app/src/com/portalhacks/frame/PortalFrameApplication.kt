@@ -40,6 +40,7 @@ class PortalFrameApplication : Application() {
         processStartElapsedMs = SystemClock.elapsedRealtime()
         AlbumCache.setContext(this)
         ScreensaverGuardService.startIfEnabled(this)
+        ScreensaverGuardService.scheduleWatchdog(this)
         setupCrashWatchdog()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

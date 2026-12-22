@@ -665,8 +665,8 @@ class AlbumServer(
                 }
 
                 method == "POST" && rawPath == "/api/reclaim" -> {
-                    IdleReclaimCoordinator.reclaimSlideshow(context)
-                    sendResponse(socket, 200, "OK", "application/json", """{"status":"ok"}""".toByteArray(Charsets.UTF_8))
+                    val reclaimed = ScreensaverGuardService.reclaimNow(context)
+                    sendResponse(socket, 200, "OK", "application/json", """{"status":"ok","reclaimed":$reclaimed}""".toByteArray(Charsets.UTF_8))
                 }
 
                 method == "POST" && rawPath == "/api/display_mode" -> {

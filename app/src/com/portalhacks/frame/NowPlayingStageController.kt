@@ -57,6 +57,12 @@ class NowPlayingStageController(
             lastInteractionAtMs = 0L
         }
 
+        fun pin() {
+            mode = KeepOpenMode.PIN
+            stoppedAtMs = 0L
+            lastInteractionAtMs = 0L
+        }
+
         fun label(): String = when (mode) {
             KeepOpenMode.AUTO -> "⏱"
             KeepOpenMode.FIVE_MIN -> "⏱ 5m"

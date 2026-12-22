@@ -100,19 +100,32 @@ if exist "photos" (
     echo No 'photos' folder found next to the script. Skipping photo push.
 )
 
-echo 3. Granting permissions...
-%ADB% shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS
-%ADB% shell pm grant com.portalhacks.frame android.permission.CAMERA
+echo 3. Granting permissions and background survival...
+%ADB% shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS >nul 2>nul
+%ADB% shell pm grant com.portalhacks.frame android.permission.CAMERA >nul 2>nul
 %ADB% shell pm grant com.portalhacks.frame android.permission.RECORD_AUDIO >nul 2>nul
 %ADB% shell pm grant com.portalhacks.frame android.permission.READ_LOGS >nul 2>nul
 %ADB% shell cmd notification allow_listener com.portalhacks.frame/.PortalMediaNotificationListener >nul 2>nul
 %ADB% shell settings put secure enabled_accessibility_services com.portalhacks.frame/.PortalAccessibilityService >nul 2>nul
 %ADB% shell settings put secure accessibility_enabled 1 >nul 2>nul
+%ADB% shell appops set com.portalhacks.frame SYSTEM_ALERT_WINDOW allow >nul 2>nul
+%ADB% shell dumpsys deviceidle whitelist +com.portalhacks.frame >nul 2>nul
 
-echo 4. Enabling on-device installs (Unknown Sources)...
-%ADB% shell settings put secure install_non_market_apps 1
+echo 4. Enabling on-device installs (Unknown Sources & OTA)...
+%ADB% shell settings put secure install_non_market_apps 1 >nul 2>nul
 %ADB% shell cmd overlay disable --user 0 com.oculus.apps.installer.overlay >nul 2>nul
+%ADB% shell pm disable-user --user 0 com.facebook.aloha.rro.niu.android >nul 2>nul
+%ADB% shell appops set com.portalhacks.frame REQUEST_INSTALL_PACKAGES allow >nul 2>nul
 %ADB% shell settings put global package_verifier_enable 0 >nul 2>nul
+
+:: Optional: Configure Tailscale persistence if installed
+%ADB% shell pm list packages 2>nul | findstr /i "com.tailscale.ipn" >nul
+if %errorlevel% equ 0 (
+    echo [+] Tailscale detected - configuring Always-on VPN ^& Doze whitelist...
+    %ADB% shell settings put secure always_on_vpn_app com.tailscale.ipn >nul 2>nul
+    %ADB% shell settings put secure always_on_vpn_lockdown 0 >nul 2>nul
+    %ADB% shell dumpsys deviceidle whitelist +com.tailscale.ipn >nul 2>nul
+)
 
 echo 5. Freezing OS updates...
 %ADB% shell pm disable-user --user 0 com.facebook.systemupdates >nul 2>nul
@@ -124,13 +137,16 @@ echo 6. Replacing home screen (disabling Aloha launcher)...
 %ADB% shell pm disable-user --user 0 com.facebook.aloha.launcher >nul 2>nul
 
 echo 7. Setting Frame as screensaver and enabling guard...
-%ADB% shell settings put secure screensaver_enabled 1
-%ADB% shell settings put secure screensaver_components com.portalhacks.frame/.FrameDreamService
-%ADB% shell settings put secure screensaver_activate_on_dock 1
-%ADB% shell settings put secure screensaver_activate_on_sleep 0
-%ADB% shell am broadcast -n com.portalhacks.frame/.ConfigReceiver --ez guard true
+%ADB% shell settings put secure screensaver_enabled 1 >nul 2>nul
+%ADB% shell settings put secure screensaver_components com.portalhacks.frame/.FrameDreamService >nul 2>nul
+%ADB% shell settings put secure screensaver_activate_on_dock 1 >nul 2>nul
+%ADB% shell settings put secure screensaver_activate_on_sleep 0 >nul 2>nul
+%ADB% shell am broadcast -n com.portalhacks.frame/.ConfigReceiver --ez guard true >nul 2>nul
 
-echo 8. Enabling wireless ADB on port 5555...
+echo 8. Booting up Portal-Frame...
+%ADB% shell monkey -p com.portalhacks.frame -c android.intent.category.LAUNCHER 1 >nul 2>nul
+
+echo 9. Enabling wireless ADB on port 5555...
 %ADB% tcpip 5555 >nul 2>&1
 
 :: Attempt to extract Portal IP address in Windows Batch
@@ -164,5 +180,8 @@ if not "%PORTAL_IP%"=="" (
     echo    %ADB% connect [PORTAL-IP]:5555
     echo -------------------------------------------------------
 )
+echo.
+echo To verify all remote-recovery permissions in one shot, run:
+echo   %ADB% shell "appops get com.portalhacks.frame SYSTEM_ALERT_WINDOW; appops get com.portalhacks.frame REQUEST_INSTALL_PACKAGES; dumpsys deviceidle whitelist | grep -E 'portalhacks|tailscale'"
 echo.
 pause

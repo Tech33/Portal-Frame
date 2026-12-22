@@ -36,7 +36,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +78,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -127,11 +130,30 @@ class SettingsActivity : ComponentActivity() {
     // manual entry (the album may have changed there).
     private val resumeTick = mutableIntStateOf(0)
 
+    // Same infinite-hold state pattern used by the full-screen cover art / Music Library
+    // views (NowPlayingStageController.KeepOpenMode.PIN), paired with IdleReclaimCoordinator
+    // so Settings stays open indefinitely until the user explicitly taps Play Slideshow or Back.
+    private val keepOpenTimerState = NowPlayingStageController.KeepOpenTimerState()
+
     override fun onResume() {
         super.onResume()
         resumeTick.intValue++
+        keepOpenTimerState.pin()
+        IdleReclaimCoordinator.onSettingsResumed()
         // Re-assert Frame (and restart the guard if it was killed) when opted in.
         ScreensaverGuardService.startIfEnabled(this)
+    }
+
+    override fun onPause() {
+        keepOpenTimerState.resetToAuto()
+        IdleReclaimCoordinator.onSettingsPaused()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        keepOpenTimerState.resetToAuto()
+        IdleReclaimCoordinator.onSettingsPaused()
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,8 +172,8 @@ class SettingsActivity : ComponentActivity() {
                     colorScheme = darkColorScheme(
                         primary = PortalColors.Blue,
                         onPrimary = PortalColors.OnPrimary,
-                        background = PortalColors.Bg,
-                        surface = PortalColors.Surface,
+                        background = SETTINGS_CANVAS,
+                        surface = SETTINGS_CARD,
                     ),
                     typography = rememberInterTypography(this, fontScaleState.value),
                 ) {
@@ -425,19 +447,25 @@ class SettingsActivity : ComponentActivity() {
     // ----------------------------------------------------------------- UI
 
     enum class SettingsSection(val title: String) {
-        ROOT("Settings"),
-        PLAYBACK("Slideshow Playback"),
+        OVERVIEW("Overview"),
+        PHOTOS("Photos"),
+        DISPLAY_CLOCK("Display & Clock"),
+        AUDIO_MEDIA("Audio & Media"),
+        REMOTE_HA("Remote & HA"),
+        SYSTEM("System"),
         SUB_BACKGROUND_BLUR("Background Fill Blur"),
         SUB_SHOWCASE("Photo Showcase & Filter"),
-        PHOTO_ALBUMS("Photo Albums & Sources"),
-        DISPLAY_NIGHT("Display & Night Mode"),
-        CLOCK_CHIME("Clock, Weather & Chime"),
-        MEDIA_STREAMING("Media & Audio Streaming"),
-        HOME_ASSISTANT("Home Assistant & Web Remote"),
-        REMOTE_OVERVIEW("Remote Overview"),
-        SYSTEM_UPDATE("Software Update & System"),
         UNINSTALL("Revert & Uninstall Frame"),
     }
+
+    data class SettingSearchEntry(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val keywords: String,
+        val section: SettingsSection,
+        val targetSubSection: SettingsSection? = null,
+    )
 
     @Composable
     private fun IosTopBar(
@@ -481,7 +509,7 @@ class SettingsActivity : ComponentActivity() {
             Text(
                 text = title,
                 color = PortalColors.Text,
-                fontSize = 18.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -489,16 +517,21 @@ class SettingsActivity : ComponentActivity() {
             )
 
             if (onDone != null) {
-                Text(
-                    "Done",
-                    color = PortalColors.Blue,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(PortalColors.Blue)
                         .clickable { onDone() }
-                        .padding(vertical = 6.dp, horizontal = 8.dp),
-                )
+                        .padding(vertical = 8.dp, horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "▶ Play Slideshow",
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             } else {
                 Spacer(Modifier.width(1.dp))
             }
@@ -527,7 +560,7 @@ class SettingsActivity : ComponentActivity() {
                 Text(
                     text = title,
                     color = PortalColors.Text,
-                    fontSize = 16.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -538,8 +571,8 @@ class SettingsActivity : ComponentActivity() {
                     Text(
                         text = subtitle,
                         color = PortalColors.TextMuted,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -549,13 +582,13 @@ class SettingsActivity : ComponentActivity() {
                 Text(
                     text = badge,
                     color = PortalColors.TextMuted,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     modifier = Modifier.padding(end = 6.dp)
                 )
             }
             Text(
                 text = "›",
-                color = Color(0xFF636366),
+                color = Color.White.copy(alpha = 0.35f),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -567,9 +600,9 @@ class SettingsActivity : ComponentActivity() {
         Text(
             text = title.uppercase(Locale.ROOT),
             color = PortalColors.TextMuted,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.9.sp,
             modifier = Modifier.padding(start = 12.dp, top = 20.dp, bottom = 4.dp)
         )
     }
@@ -870,15 +903,22 @@ class SettingsActivity : ComponentActivity() {
         // Left Column: Live Preview -> Screensaver Status & Protected Mode -> Albums -> Custom Announcement
         val navStack = remember {
             mutableStateListOf<SettingsSection>().apply {
-                val secStr = (ctx as? ComponentActivity)?.intent?.getStringExtra("section")
-                if (secStr != null) {
-                    try {
-                        add(SettingsSection.valueOf(secStr.uppercase()))
-                    } catch (_: Exception) {}
+                val resolved = resolveSectionExtra((ctx as? ComponentActivity)?.intent?.getStringExtra("section"))
+                if (resolved != null && resolved != SettingsSection.OVERVIEW) {
+                    add(resolved)
                 }
             }
         }
-        val currentSection = navStack.lastOrNull() ?: SettingsSection.ROOT
+        val currentSection = navStack.lastOrNull() ?: SettingsSection.OVERVIEW
+        var searchQuery by remember { mutableStateOf("") }
+        var highlightedEntryId by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(highlightedEntryId) {
+            if (highlightedEntryId != null) {
+                delay(2200)
+                highlightedEntryId = null
+            }
+        }
 
         BackHandler(enabled = navStack.isNotEmpty()) {
             navStack.removeAt(navStack.size - 1)
@@ -895,21 +935,43 @@ class SettingsActivity : ComponentActivity() {
         }
 
         val cardScreensaverStatus: @Composable () -> Unit = {
-            Card("Screensaver status & Protected Mode") {
+            Card("Screensaver status & Protected Mode", highlighted = highlightedEntryId == "screensaver_status") {
                 val active = isScreensaverActive
                 val protectedMode = Screensaver.canWrite(ctx)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (active && protectedMode) PortalColors.Green else if (active) PortalColors.Blue else Color.White.copy(alpha = 0.25f))
+                    )
+                    Text(
+                        when {
+                            active && protectedMode -> "Locked & Protected"
+                            active -> "Active (unprotected)"
+                            else -> "Not set as screensaver"
+                        },
+                        color = PortalColors.Text,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 Body(
                     when {
                         active && protectedMode ->
-                            "✓ Frame is locked as your screensaver and protected against overrides."
+                            "Frame is locked as your screensaver and protected against overrides."
                         active ->
-                            "✓ Frame is set as your screensaver. Other apps can still override it."
+                            "Frame is set as your screensaver. Other apps can still override it."
                         else ->
                             "Tap below so your photos show when the Portal is idle."
                     },
                 )
-                Spacer(Modifier.height(12.dp))
-                PrimaryBtn("▶ Start screensaver now") { startScreensaverNow() }
+                Spacer(Modifier.height(14.dp))
+                PrimaryBtn("Start screensaver now") { startScreensaverNow() }
                 Spacer(Modifier.height(10.dp))
                 if (active) {
                     SecondaryBtn("Re-assert screensaver lock") {
@@ -926,33 +988,26 @@ class SettingsActivity : ComponentActivity() {
                 }
 
                 if (!protectedMode) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
                     Divider()
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(
-                        "🔒 Protected Mode Inactive",
+                        "Protected Mode Inactive",
                         color = PortalColors.Text,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Other apps can override your screensaver choice. Grant Frame secure settings permission via ADB to enable Protected Mode.",
-                        color = PortalColors.Text.copy(alpha = 0.6f),
-                        fontSize = 13.sp
+                        color = PortalColors.TextMuted,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
                     )
                     Spacer(Modifier.height(12.dp))
                     SecondaryBtn("How to enable Protected Mode") {
                         showAdbDialog = true
                     }
-                } else {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "✓ Protected Mode Active (Immortal)",
-                        color = PortalColors.Blue,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         }
@@ -984,7 +1039,7 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                         Box(modifier = Modifier.weight(1f)) {
-                            SecondaryBtn("🗑 Clear cache") {
+                            SecondaryBtn("Clear cache") {
                                 loader.clearDiskAndMemoryCache()
                                 AlbumCache.clearAll(prefs)
                                 refreshAlbumsNow(
@@ -1033,44 +1088,44 @@ class SettingsActivity : ComponentActivity() {
                     Spacer(Modifier.height(12.dp))
                 }
                 // One add-album screen — scan a QR or paste a link there.
-                PrimaryBtn("＋ Add album with Phone (QR Code)") { gotoPhotos("scan") }
+                PrimaryBtn("Add album with Phone (QR Code)") { gotoPhotos("scan") }
             }
         }
 
         val cardAnnouncement: @Composable () -> Unit = {
-            Card("Custom Announcement Banner") {
+            Card("Announcement Banner", highlighted = highlightedEntryId == "announcement") {
                 val curMsg = customMessageState.value?.trim() ?: ""
                 if (curMsg.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0x22007AFF), RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0x44007AFF), RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
+                            .border(1.dp, SETTINGS_CARD_BORDER, RoundedCornerShape(10.dp))
                             .padding(12.dp)
                     ) {
                         Column {
-                            Text("Active Banner:", color = Color(0xFF64D2FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Active Banner", color = PortalColors.TextMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(4.dp))
-                            Text(curMsg, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(curMsg, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                 } else {
-                    Body("Display a custom floating banner for birthdays, celebrations, or welcome notes.")
+                    Body("Display a floating banner for birthdays, celebrations, or welcome notes.")
                     Spacer(Modifier.height(12.dp))
                 }
 
-                PrimaryBtn("📱 Set Announcement with Phone (QR Code)") {
+                PrimaryBtn("Set Announcement with Phone (QR Code)") {
                     gotoPhotos("announcement")
                 }
                 Spacer(Modifier.height(8.dp))
                 val currentChannel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
-                SecondaryBtn("👨‍👩‍👧‍👦 Family Network: $currentChannel") {
+                SecondaryBtn("Family Network: $currentChannel") {
                     showFamilyChannelDialog = true
                 }
                 if (curMsg.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    SecondaryBtn("✕ Clear Active Banner") {
+                    SecondaryBtn("Clear Active Banner") {
                         prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
                         customMessageState.value = ""
                         sendBroadcast(Intent(ConfigReceiver.ACTION_CLEAR_MESSAGE))
@@ -1081,101 +1136,68 @@ class SettingsActivity : ComponentActivity() {
         }
 
         val cardPortalIdentity: @Composable () -> Unit = {
-            Card("Phone Remote & Local Web Dashboard (remote.html)") {
+            Card("Local Web Server", highlighted = highlightedEntryId == "local_web_server") {
                 val displayName = ConfigReceiver.getDeviceDisplayName(ctx)
                 val shortId = ConfigReceiver.getDeviceShortId(ctx)
                 val localIp = remember { getLocalIpAddress() }
+                val remoteUrl = if (localIp != null) "http://$localIp:8080/remote" else ""
+                val clipboard = LocalClipboardManager.current
                 var showPairQr by remember { mutableStateOf(false) }
 
-                Body("Control this frame wirelessly from any smartphone, tablet, or PC on your home Wi-Fi. Scan the QR code or navigate to the local endpoints below to control slideshow playback, push announcements, and install companion APKs.")
-                Spacer(Modifier.height(12.dp))
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x18FFFFFF))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (localIp != null) PortalColors.Green else PortalColors.Red)
+                            )
+                            Text(
+                                text = if (localIp != null) "$localIp:8080" else "Wi-Fi not connected",
+                                color = PortalColors.Text,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Portal Name",
+                            text = "$displayName  ·  ID $shortId",
                             color = PortalColors.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = displayName,
-                            color = PortalColors.Text,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x220A84FF))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "ID: $shortId",
-                            color = Color(0xFF0A84FF),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-
+                Spacer(Modifier.height(14.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x18FFFFFF))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Wi-Fi LAN IP & Port",
-                            color = PortalColors.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = if (localIp != null) "$localIp:8080" else "Wi-Fi not connected",
-                            color = if (localIp != null) Color(0xFF30D158) else Color(0xFFFF453A),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    Box(Modifier.weight(1f)) {
+                        SecondaryBtn("Copy URL", enabled = remoteUrl.isNotEmpty()) {
+                            clipboard.setText(AnnotatedString(remoteUrl))
+                            Toast.makeText(ctx, "Copied $remoteUrl", Toast.LENGTH_SHORT).show()
+                        }
                     }
-                    Button(
-                        onClick = {
+                    Box(Modifier.weight(1f)) {
+                        PrimaryBtn(if (showPairQr) "Close QR" else "Pair Phone") {
                             if (localIp != null) {
                                 try { AlbumServer.startServer(ctx, 8080) } catch (_: Exception) {}
                             }
                             showPairQr = !showPairQr
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (showPairQr) Color(0x33FF9500) else Color(0x220A84FF)
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (showPairQr) "✕ Close QR" else "📱 Pair Phone",
-                            color = if (showPairQr) Color(0xFFFF9500) else Color(0xFF0A84FF),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        }
                     }
                 }
 
                 if (showPairQr) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     val currentChannel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
                     val aesKey = CryptoUtils.deriveAesKey(currentChannel)
                     val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
@@ -1200,45 +1222,23 @@ class SettingsActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Scan with phone camera to pair instantly!",
+                            text = "Scan with phone camera to pair",
                             color = Color.Black,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Auto-configures wireless APK upload and Spotify install.",
-                            color = Color(0xFF636366),
-                            fontSize = 11.sp
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x10FFFFFF))
-                        .padding(12.dp)
-                ) {
-                    Text(
-                        text = "🌐 Direct Browser Endpoints (Same Wi-Fi)",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "• Web Remote & Fleet: http://${localIp ?: "<Portal-IP>"}:8080/remote (or remote.html)\n• 1-Click APK Installer: http://${localIp ?: "<Portal-IP>"}:8080/upload\n• Live Slideshow Stream: http://${localIp ?: "<Portal-IP>"}:8080/",
-                        color = PortalColors.TextMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Body("Portal name is non-editable here. To change the name, send a rename broadcast (#rename:<id>:<name>) or use the Fleet tab on the Web interface.")
+                Spacer(Modifier.height(14.dp))
+                Divider()
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Remote: http://${localIp ?: "<Portal-IP>"}:8080/remote\nAPK Upload: http://${localIp ?: "<Portal-IP>"}:8080/upload",
+                    color = PortalColors.TextMuted,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                )
             }
         }
 
@@ -2028,22 +2028,126 @@ class SettingsActivity : ComponentActivity() {
         }
 
         val cardRevertUninstall: @Composable () -> Unit = {
-            Card("Revert & Uninstall") {
+            Card("Danger Zone", highlighted = highlightedEntryId == "uninstall") {
                 Body(
                     "Removes the Frame app and lets you return your Portal to its stock state.",
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x22FF3B30))
-                        .border(1.dp, Color(0x30FF3B30), RoundedCornerShape(14.dp))
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PortalColors.Red.copy(alpha = 0.14f))
+                        .border(1.dp, PortalColors.Red.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
                         .clickable { showUninstallConfirmDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Uninstall Frame", color = Color(0xFFFF453A), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Uninstall Frame", color = PortalColors.Red, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        val quickStatusCard: @Composable () -> Unit = {
+            val activeSendspin = SendspinManager.isConnected
+            val lockedProtected = isScreensaverActive && Screensaver.canWrite(ctx)
+            Card("Status") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            navStack.clear()
+                            navStack.add(SettingsSection.PHOTOS)
+                        }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (hasAlbum) PortalColors.Green else Color.White.copy(alpha = 0.25f))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Photo Albums",
+                        color = PortalColors.Text,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (hasAlbum) "${albums.size} active  ›" else "None  ›",
+                        color = PortalColors.TextMuted,
+                        fontSize = 14.5.sp,
+                    )
+                }
+                Divider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            navStack.clear()
+                            navStack.add(SettingsSection.AUDIO_MEDIA)
+                        }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (activeSendspin) PortalColors.Green else Color.White.copy(alpha = 0.25f))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Sendspin",
+                        color = PortalColors.Text,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${SendspinManager.statusSummary(ctx)}  ›",
+                        color = PortalColors.TextMuted,
+                        fontSize = 14.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Divider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            navStack.clear()
+                            navStack.add(SettingsSection.SYSTEM)
+                        }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (lockedProtected) PortalColors.Green else Color.White.copy(alpha = 0.25f))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Screensaver & Protected Mode",
+                        color = PortalColors.Text,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (lockedProtected) "Locked  ›" else if (isScreensaverActive) "Active  ›" else "Standard  ›",
+                        color = PortalColors.TextMuted,
+                        fontSize = 14.5.sp,
+                    )
                 }
             }
         }
@@ -2056,107 +2160,40 @@ class SettingsActivity : ComponentActivity() {
                 downloadingUpdate = downloadingUpdate,
                 installingUpdate = installingUpdate,
                 downloadProgressPct = downloadProgressPct,
-                onOpenUpdate = { navigateTo(SettingsSection.SYSTEM_UPDATE) },
+                refreshingAlbums = refreshingAlbums,
+                onRefreshAlbums = {
+                    if (!refreshingAlbums && hasAlbum) {
+                        refreshingAlbums = true
+                        refreshAlbumsNow(
+                            urls = albums,
+                            onStatus = { albumRefreshStatus = it },
+                            onFinished = { refreshingAlbums = false },
+                        )
+                    } else {
+                        sendBroadcast(Intent(ConfigReceiver.ACTION_REFRESH_ALBUMS))
+                    }
+                    Toast.makeText(ctx, "Refreshing albums…", Toast.LENGTH_SHORT).show()
+                },
+                onOpenUpdate = { navigateTo(SettingsSection.SYSTEM) },
             )
-
-            IosGroupHeader("Photos & Slideshow")
-            Card("") {
-                IosMenuRow(
-                    title = "Slideshow Playback",
-                    subtitle = "Timing, transitions, showcase & shuffle",
-                    iconRes = R.drawable.ic_transition,
-                    iconBg = Color(0xFF5856D6),
-                ) {
-                    navigateTo(SettingsSection.PLAYBACK)
-                }
+            quickStatusCard()
+            Spacer(Modifier.height(10.dp))
+            Card("Settings") {
+                IosMenuRow("Photos", subtitle = if (hasAlbum) "${albums.size} albums · Playback & banner" else "Add albums & playback", badge = if (hasAlbum) "${albums.size}" else null) { navigateTo(SettingsSection.PHOTOS) }
                 Divider()
-                IosMenuRow(
-                    title = "Photo Albums & Sources",
-                    subtitle = if (hasAlbum) "${albums.size} active album" + (if (albums.size == 1) "" else "s") + " • Cloud sync" else "Add Google Photos or iCloud",
-                    iconRes = R.drawable.ic_pairs,
-                    iconBg = Color(0xFF007AFF),
-                ) {
-                    navigateTo(SettingsSection.PHOTO_ALBUMS)
-                }
-            }
-
-            IosGroupHeader("Display & Clock")
-            Card("") {
-                IosMenuRow(
-                    title = "Display & Night Mode",
-                    subtitle = "Universal text scale, face framing & night clock",
-                    iconRes = R.drawable.ic_face,
-                    iconBg = Color(0xFFFF9500),
-                ) {
-                    navigateTo(SettingsSection.DISPLAY_NIGHT)
-                }
+                IosMenuRow("Display & Clock", subtitle = "Text size, framing, clock, night mode, chime") { navigateTo(SettingsSection.DISPLAY_CLOCK) }
                 Divider()
-                IosMenuRow(
-                    title = "Clock, Weather & Chime",
-                    subtitle = "12h/24h format, chime & battery status",
-                    iconRes = R.drawable.ic_clock,
-                    iconBg = Color(0xFFFF2D55),
-                ) {
-                    navigateTo(SettingsSection.CLOCK_CHIME)
-                }
-            }
-
-            IosGroupHeader("Media & Smart Home")
-            Card("") {
-                IosMenuRow(
-                    title = "Media & Audio Streaming",
-                    subtitle = "Now Playing mini-player, Spotify & Sonos",
-                    iconRes = R.drawable.ic_music,
-                    iconBg = Color(0xFF34C759),
-                ) {
-                    navigateTo(SettingsSection.MEDIA_STREAMING)
-                }
+                IosMenuRow("Audio & Media", subtitle = "Now Playing widget, Sendspin, shortcuts") { navigateTo(SettingsSection.AUDIO_MEDIA) }
                 Divider()
-                IosMenuRow(
-                    title = "Home Assistant & Web Remote",
-                    subtitle = "Lovelace dashboard, MQTT & phone pairing",
-                    iconRes = R.drawable.ic_motion,
-                    iconBg = Color(0xFF0A84FF),
-                ) {
-                    navigateTo(SettingsSection.HOME_ASSISTANT)
-                }
+                IosMenuRow("Remote & HA", subtitle = "Local web server, MQTT, dashboard") { navigateTo(SettingsSection.REMOTE_HA) }
                 Divider()
-                IosMenuRow(
-                    title = "Remote Overview",
-                    subtitle = "LAN live preview, screenshots & quick controls",
-                    iconRes = R.drawable.ic_ambient,
-                    iconBg = Color(0xFF30D158),
-                ) {
-                    navigateTo(SettingsSection.REMOTE_OVERVIEW)
-                }
-            }
-
-            IosGroupHeader("System")
-            Card("") {
-                IosMenuRow(
-                    title = "Software Update & System",
-                    subtitle = "$installedVersion • Protected Mode",
-                    badge = pendingUpdate?.let { "Update v${it.versionName}" },
-                    iconRes = R.drawable.ic_reset,
-                    iconBg = Color(0xFF8E8E93),
-                ) {
-                    navigateTo(SettingsSection.SYSTEM_UPDATE)
-                }
-                Divider()
-                IosMenuRow(
-                    title = "Revert & Uninstall Frame",
-                    subtitle = "Remove Frame and restore stock launcher",
-                    iconRes = R.drawable.ic_close,
-                    iconBg = Color(0xFFFF3B30),
-                ) {
-                    navigateTo(SettingsSection.UNINSTALL)
-                }
+                IosMenuRow("System", subtitle = "Screensaver, updates, uninstall") { navigateTo(SettingsSection.SYSTEM) }
             }
         }
 
         val renderSectionDetail: @Composable (SettingsSection, Boolean) -> Unit = { sec, showHeader ->
             when (sec) {
-                SettingsSection.ROOT -> {
+                SettingsSection.OVERVIEW -> {
                     LivePreviewCard(
                         installedVersion = installedVersion,
                         pendingUpdate = pendingUpdate,
@@ -2164,260 +2201,420 @@ class SettingsActivity : ComponentActivity() {
                         downloadingUpdate = downloadingUpdate,
                         installingUpdate = installingUpdate,
                         downloadProgressPct = downloadProgressPct,
-                        onOpenUpdate = { navigateTo(SettingsSection.SYSTEM_UPDATE) },
+                        refreshingAlbums = refreshingAlbums,
+                        onRefreshAlbums = {
+                            if (!refreshingAlbums && hasAlbum) {
+                                refreshingAlbums = true
+                                refreshAlbumsNow(
+                                    urls = albums,
+                                    onStatus = { albumRefreshStatus = it },
+                                    onFinished = { refreshingAlbums = false },
+                                )
+                            } else {
+                                sendBroadcast(Intent(ConfigReceiver.ACTION_REFRESH_ALBUMS))
+                            }
+                            Toast.makeText(ctx, "Refreshing albums…", Toast.LENGTH_SHORT).show()
+                        },
+                        onOpenUpdate = { navigateTo(SettingsSection.SYSTEM) },
                     )
-                    if (!showHeader) {
-                        rootCards()
-                    }
+                    quickStatusCard()
                 }
-                SettingsSection.PLAYBACK -> {
-                    if (showHeader) IosTopBar("Slideshow & Showcase", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                SettingsSection.PHOTOS -> {
+                    if (showHeader) IosTopBar("Photos", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
+                    cardPhotoAlbums()
                     cardPlayback()
+                    cardAnnouncement()
                 }
                 SettingsSection.SUB_BACKGROUND_BLUR -> {
-                    IosTopBar("Background Fill Blur", backText = "Playback", onBack = navigateBack, onDone = { finish() })
+                    IosTopBar("Background Fill Blur", backText = "Photos", onBack = navigateBack, onDone = { startScreensaverNow() })
                     PhotoFillBlurSubView()
                 }
                 SettingsSection.SUB_SHOWCASE -> {
-                    IosTopBar("Photo Showcase & Filter", backText = "Playback", onBack = navigateBack, onDone = { finish() })
+                    IosTopBar("Photo Showcase & Filter", backText = "Photos", onBack = navigateBack, onDone = { startScreensaverNow() })
                     PhotoShowcaseSubView()
                 }
-                SettingsSection.PHOTO_ALBUMS -> {
-                    if (showHeader) IosTopBar("Photo Albums & Sources", backText = "Settings", onBack = navigateBack, onDone = { finish() })
-                    cardPhotoAlbums()
-                    cardAnnouncement()
-                }
-                SettingsSection.DISPLAY_NIGHT -> {
-                    if (showHeader) IosTopBar("Display & Night Mode", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                SettingsSection.DISPLAY_CLOCK -> {
+                    if (showHeader) IosTopBar("Display & Clock", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardDisplayAccessibility()
-                    cardNightMode()
-                }
-                SettingsSection.CLOCK_CHIME -> {
-                    if (showHeader) IosTopBar("Clock, Weather & Chime", backText = "Settings", onBack = navigateBack, onDone = { finish() })
                     cardClockOverlay()
+                    cardNightMode()
                     cardHourlyChime()
                 }
-                SettingsSection.MEDIA_STREAMING -> {
-                    if (showHeader) IosTopBar("Media & Audio Streaming", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                SettingsSection.AUDIO_MEDIA -> {
+                    if (showHeader) IosTopBar("Audio & Media", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardMediaAudio()
                 }
-                SettingsSection.HOME_ASSISTANT -> {
-                    if (showHeader) IosTopBar("Home Assistant & Web Remote", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                SettingsSection.REMOTE_HA -> {
+                    if (showHeader) IosTopBar("Remote & HA", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardPortalIdentity()
                     cardHomeAssistant()
                 }
-                SettingsSection.REMOTE_OVERVIEW -> {
-                    if (showHeader) IosTopBar("Remote Overview", backText = "Settings", onBack = navigateBack, onDone = { finish() })
-                    RemoteOverviewSection(prefs = prefs)
-                }
-                SettingsSection.SYSTEM_UPDATE -> {
-                    if (showHeader) IosTopBar("Software Update & System", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                SettingsSection.SYSTEM -> {
+                    if (showHeader) IosTopBar("System", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardScreensaverStatus()
                     cardSoftwareUpdate()
-                    if (!showHeader) {
-                        cardRevertUninstall()
-                    }
+                    cardRevertUninstall()
                 }
                 SettingsSection.UNINSTALL -> {
-                    IosTopBar("Revert & Uninstall Frame", backText = "Settings", onBack = navigateBack, onDone = { finish() })
+                    IosTopBar("Revert & Uninstall Frame", backText = "System", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardRevertUninstall()
                 }
             }
         }
 
         val selectSidebarSection: (SettingsSection) -> Unit = { sec ->
+            searchQuery = ""
             navStack.clear()
-            if (sec != SettingsSection.ROOT) {
+            if (sec != SettingsSection.OVERVIEW) {
                 navStack.add(sec)
             }
         }
 
+        val jumpToSearchResult: (SettingSearchEntry) -> Unit = { entry ->
+            searchQuery = ""
+            navStack.clear()
+            val target = entry.targetSubSection ?: entry.section
+            if (target != SettingsSection.OVERVIEW) {
+                if (entry.targetSubSection != null) {
+                    navStack.add(entry.section)
+                }
+                navStack.add(target)
+            }
+            highlightedEntryId = entry.id
+        }
+
         val highlightedSection = when (currentSection) {
-            SettingsSection.SUB_BACKGROUND_BLUR, SettingsSection.SUB_SHOWCASE -> SettingsSection.PLAYBACK
-            SettingsSection.UNINSTALL -> SettingsSection.SYSTEM_UPDATE
+            SettingsSection.SUB_BACKGROUND_BLUR, SettingsSection.SUB_SHOWCASE -> SettingsSection.PHOTOS
+            SettingsSection.UNINSTALL -> SettingsSection.SYSTEM
             else -> currentSection
         }
 
+        val searchResults = remember(searchQuery) { filterSettings(searchQuery) }
+        val isSearching = searchQuery.isNotBlank()
+
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A0A0C), Color(0xFF121216))
-                )
-            ),
+            Modifier.fillMaxSize().background(SETTINGS_CANVAS),
             contentAlignment = Alignment.TopCenter,
         ) {
             val isSplitLayout = maxWidth >= 820.dp
             val scrollState = rememberScrollState()
-            LaunchedEffect(currentSection) {
+            LaunchedEffect(currentSection, isSearching) {
                 scrollState.scrollTo(0)
             }
 
             if (isSplitLayout) {
                 val sidebarScroll = rememberScrollState()
                 Row(Modifier.fillMaxSize()) {
+                    // Left Sidebar — calm #0F1014 monochrome navigation with pinned live search
                     Column(
                         Modifier
                             .width(284.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFF0D0D11))
-                            .verticalScroll(sidebarScroll)
+                            .background(SETTINGS_SIDEBAR)
                             .padding(horizontal = 16.dp, vertical = 20.dp),
                     ) {
-                        Text("Settings", color = PortalColors.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        Text("v$installedVersion", color = PortalColors.TextMuted, fontSize = 12.sp)
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = { startScreensaverNow() },
-                            colors = ButtonDefaults.buttonColors(containerColor = PortalColors.Blue),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(vertical = 10.dp),
+                        Text(
+                            "Settings",
+                            color = PortalColors.Text,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "v$installedVersion",
+                            color = PortalColors.TextMuted,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                        Spacer(Modifier.height(14.dp))
+
+                        // Pinned live search bar directly below Settings title
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, SETTINGS_CARD_BORDER, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("▶ Play Slideshow", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                        if (pendingUpdate != null) {
-                            Spacer(Modifier.height(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0x2234C759))
-                                    .border(1.dp, Color(0x5534C759), RoundedCornerShape(10.dp))
-                                    .clickable { selectSidebarSection(SettingsSection.SYSTEM_UPDATE) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    "⬆ Update v${pendingUpdate?.versionName} ready",
-                                    color = Color(0xFF34C759),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        "Search settings…",
+                                        color = PortalColors.TextMuted,
+                                        fontSize = 14.5.sp,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(PortalColors.Blue),
+                                    textStyle = TextStyle(
+                                        color = PortalColors.Text,
+                                        fontSize = 14.5.sp,
+                                        fontFamily = PortalFont.inter(ctx),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        val sidebarItems = listOf(
-                            Triple(SettingsSection.ROOT, "Overview & Preview", R.drawable.ic_clock to Color(0xFF0A84FF)),
-                            Triple(SettingsSection.PLAYBACK, "Slideshow & Showcase", R.drawable.ic_transition to Color(0xFF5856D6)),
-                            Triple(SettingsSection.PHOTO_ALBUMS, "Albums & Banner", R.drawable.ic_pairs to Color(0xFF007AFF)),
-                            Triple(SettingsSection.DISPLAY_NIGHT, "Display & Night Mode", R.drawable.ic_face to Color(0xFFFF9500)),
-                            Triple(SettingsSection.CLOCK_CHIME, "Clock & Chime", R.drawable.ic_clock_format to Color(0xFFFF2D55)),
-                            Triple(SettingsSection.MEDIA_STREAMING, "Media & Sendspin", R.drawable.ic_music to Color(0xFF34C759)),
-                            Triple(SettingsSection.HOME_ASSISTANT, "Home Assistant", R.drawable.ic_motion to Color(0xFF0A84FF)),
-                            Triple(SettingsSection.REMOTE_OVERVIEW, "Remote Overview", R.drawable.ic_ambient to Color(0xFF30D158)),
-                            Triple(SettingsSection.SYSTEM_UPDATE, "System & Updates", R.drawable.ic_reset to Color(0xFF8E8E93)),
-                        )
-                        sidebarItems.forEach { (sec, label, iconPair) ->
-                            val selected = highlightedSection == sec
-                            val badgeText = when (sec) {
-                                SettingsSection.PHOTO_ALBUMS -> if (hasAlbum) "${albums.size}" else null
-                                SettingsSection.MEDIA_STREAMING -> if (SendspinManager.isConnected) "Live" else null
-                                SettingsSection.SYSTEM_UPDATE -> pendingUpdate?.let { "v${it.versionName}" }
-                                else -> null
+                            if (searchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { searchQuery = "" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = "Clear search",
+                                        tint = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
+                        }
+
+                        if (pendingUpdate != null) {
+                            Spacer(Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) Color(0x280A84FF) else Color.Transparent)
-                                    .clickable { selectSidebarSection(sec) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(1.dp, SETTINGS_CARD_BORDER, RoundedCornerShape(10.dp))
+                                    .clickable { selectSidebarSection(SettingsSection.SYSTEM) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                RowIcon(iconPair.first, iconPair.second)
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(PortalColors.Green))
                                 Text(
-                                    label,
-                                    color = if (selected) Color.White else PortalColors.Text,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                    "Update v${pendingUpdate?.versionName} ready",
+                                    color = PortalColors.Text,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
                                 )
-                                if (badgeText != null) {
-                                    Text(
-                                        badgeText,
-                                        color = if (sec == SettingsSection.PHOTO_ALBUMS) PortalColors.TextMuted else Color(0xFF34C759),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
                             }
-                            Spacer(Modifier.height(2.dp))
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Column(Modifier.weight(1f).verticalScroll(sidebarScroll)) {
+                            val sidebarItems = listOf(
+                                Triple(SettingsSection.OVERVIEW, "Overview", R.drawable.ic_clock),
+                                Triple(SettingsSection.PHOTOS, "Photos", R.drawable.ic_pairs),
+                                Triple(SettingsSection.DISPLAY_CLOCK, "Display & Clock", R.drawable.ic_night_clock),
+                                Triple(SettingsSection.AUDIO_MEDIA, "Audio & Media", R.drawable.ic_music),
+                                Triple(SettingsSection.REMOTE_HA, "Remote & HA", R.drawable.ic_home_assistant),
+                                Triple(SettingsSection.SYSTEM, "System", R.drawable.ic_reset),
+                            )
+                            sidebarItems.forEach { (sec, label, iconRes) ->
+                                val selected = !isSearching && highlightedSection == sec
+                                val statusDotGreen = (sec == SettingsSection.AUDIO_MEDIA && SendspinManager.isConnected) ||
+                                    (sec == SettingsSection.SYSTEM && isScreensaverActive && Screensaver.canWrite(ctx))
+                                val badgeText = when (sec) {
+                                    SettingsSection.PHOTOS -> if (hasAlbum) "${albums.size}" else null
+                                    SettingsSection.SYSTEM -> pendingUpdate?.let { "v${it.versionName}" }
+                                    else -> null
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                                        .clickable { selectSidebarSection(sec) }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(iconRes),
+                                        contentDescription = null,
+                                        tint = if (selected) PortalColors.Blue else SETTINGS_ICON_INACTIVE,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        label,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                                        fontSize = 16.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (statusDotGreen) {
+                                        Box(
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(PortalColors.Green)
+                                        )
+                                    } else if (badgeText != null) {
+                                        Text(
+                                            badgeText,
+                                            color = PortalColors.TextMuted,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                            }
                         }
                     }
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(PortalColors.Hairline))
-                    Box(
+
+                    // Hairline vertical divider
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.06f)))
+
+                    // Right detail pane with sticky header + 680.dp centered content column
+                    Column(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
-                        contentAlignment = Alignment.TopCenter,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
-                            Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth()
-                                .verticalScroll(scrollState)
-                                .padding(horizontal = 28.dp, vertical = 24.dp),
-                        ) {
-                            if (currentSection != SettingsSection.SUB_BACKGROUND_BLUR &&
-                                currentSection != SettingsSection.SUB_SHOWCASE &&
-                                currentSection != SettingsSection.UNINSTALL
+                        val isSubView = !isSearching && (
+                            currentSection == SettingsSection.SUB_BACKGROUND_BLUR ||
+                                currentSection == SettingsSection.SUB_SHOWCASE ||
+                                currentSection == SettingsSection.UNINSTALL
+                            )
+                        if (!isSubView) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(SETTINGS_CANVAS)
+                                    .padding(horizontal = 28.dp, vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                    modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        if (currentSection == SettingsSection.ROOT) "Overview & Live Preview" else currentSection.title,
+                                        text = if (isSearching) "Search Results" else currentSection.title,
                                         color = PortalColors.Text,
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        "Done",
-                                        color = PortalColors.Blue,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                    Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { finish() }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                            if (currentSection == SettingsSection.ROOT) {
-                                renderSectionDetail(SettingsSection.ROOT, true)
-                                Spacer(Modifier.height(12.dp))
-                                Card("Quick Status") {
-                                    SummaryRow("Photo Albums", if (hasAlbum) "${albums.size} active" else "None", iconRes = R.drawable.ic_pairs, iconBg = Color(0xFF007AFF)) {
-                                        selectSidebarSection(SettingsSection.PHOTO_ALBUMS)
-                                    }
-                                    Divider()
-                                    SummaryRow("Music Assistant (Sendspin)", SendspinManager.statusSummary(ctx), iconRes = R.drawable.ic_music, iconBg = Color(0xFF34C759)) {
-                                        selectSidebarSection(SettingsSection.MEDIA_STREAMING)
-                                    }
-                                    Divider()
-                                    SummaryRow("Screensaver & Protected Mode", if (Screensaver.canWrite(ctx)) "Locked ✓" else "Standard", iconRes = R.drawable.ic_reset, iconBg = Color(0xFF8E8E93)) {
-                                        selectSidebarSection(SettingsSection.SYSTEM_UPDATE)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(PortalColors.Blue)
+                                            .clickable { startScreensaverNow() }
+                                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            "▶ Play Slideshow",
+                                            color = Color.White,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
                                 }
-                            } else {
-                                renderSectionDetail(currentSection, false)
                             }
-                            Spacer(Modifier.height(40.dp))
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Column(
+                                Modifier
+                                    .widthIn(max = 680.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp, vertical = if (isSubView) 24.dp else 8.dp),
+                            ) {
+                                if (isSearching) {
+                                    if (searchResults.isEmpty()) {
+                                        Card("") {
+                                            Text(
+                                                "No settings match \"${searchQuery.trim()}\"",
+                                                color = PortalColors.Text,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                "Try searching for clock, Sendspin, albums, chime, MQTT, or updates.",
+                                                color = PortalColors.TextMuted,
+                                                fontSize = 14.sp,
+                                            )
+                                        }
+                                    } else {
+                                        Card("${searchResults.size} matching") {
+                                            searchResults.forEachIndexed { idx, entry ->
+                                                if (idx > 0) Divider()
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { jumpToSearchResult(entry) }
+                                                        .padding(vertical = 13.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                                        Text(
+                                                            entry.title,
+                                                            color = PortalColors.Text,
+                                                            fontSize = 17.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Text(
+                                                            entry.subtitle,
+                                                            color = PortalColors.TextMuted,
+                                                            fontSize = 14.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        entry.section.title,
+                                                        color = PortalColors.TextMuted,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(Color.White.copy(alpha = 0.06f))
+                                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    renderSectionDetail(currentSection, false)
+                                }
+                                Spacer(Modifier.height(44.dp))
+                            }
                         }
                     }
                 }
             } else {
                 Column(
                     Modifier
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 680.dp)
                         .fillMaxWidth()
                         .verticalScroll(scrollState)
-                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
                 ) {
-                    if (currentSection == SettingsSection.ROOT) {
+                    if (currentSection == SettingsSection.OVERVIEW) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -2425,23 +2622,25 @@ class SettingsActivity : ComponentActivity() {
                                 Text(
                                     "Settings",
                                     color = PortalColors.Text,
-                                    fontSize = 32.sp,
+                                    fontSize = 28.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "Meta Portal Go • Frame Configuration",
+                                    "v$installedVersion",
                                     color = PortalColors.TextMuted,
                                     fontSize = 13.sp,
                                 )
                             }
-                            Button(
-                                onClick = { startScreensaverNow() },
-                                colors = ButtonDefaults.buttonColors(containerColor = PortalColors.Blue),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PortalColors.Blue)
+                                    .clickable { startScreensaverNow() }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("▶ Play", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text("▶ Play Slideshow", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         rootCards()
@@ -3155,21 +3354,30 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Card(title: String, content: @Composable () -> Unit) {
+    private fun Card(title: String, highlighted: Boolean = false, content: @Composable () -> Unit) {
         Column(
-            Modifier.fillMaxWidth().padding(top = 16.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(PortalColors.Surface)
-                .border(1.dp, PortalColors.Hairline, RoundedCornerShape(22.dp))
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+            Modifier.fillMaxWidth().padding(top = 14.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (highlighted) SETTINGS_ROW_HIGHLIGHT else SETTINGS_CARD)
+                .border(
+                    width = 1.dp,
+                    color = if (highlighted) PortalColors.Blue.copy(alpha = 0.5f) else SETTINGS_CARD_BORDER,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                .padding(horizontal = 22.dp, vertical = 18.dp),
         ) {
             if (title.isNotEmpty()) {
                 Text(
-                    title.uppercase(), color = PortalColors.TextMuted, fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp,
-                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+                    title.uppercase(Locale.ROOT),
+                    color = PortalColors.TextMuted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.0.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
             }
             content()
         }
@@ -3323,49 +3531,45 @@ class SettingsActivity : ComponentActivity() {
 
     @Composable
     private fun Body(text: String) =
-        Text(text, color = PortalColors.TextBody, fontSize = 17.sp)
+        Text(text, color = PortalColors.TextBody.copy(alpha = 0.82f), fontSize = 14.5.sp, lineHeight = 20.sp)
 
     @Composable
     private fun Divider() = Box(
-        Modifier.fillMaxWidth().height(1.dp).padding(vertical = 0.dp).background(PortalColors.Hairline),
+        Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)),
     )
 
     @Composable
     private fun PrimaryBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-        val alpha = if (enabled) 1f else 0.5f
+        val alpha = if (enabled) 1f else 0.45f
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color(0xFF007AFF), Color(0xFF5856D6))
-                    )
-                )
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(PortalColors.Blue)
                 .clickable(enabled = enabled, onClick = onClick)
                 .alpha(alpha),
             contentAlignment = Alignment.Center
         ) {
-            Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 
     @Composable
     private fun SecondaryBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-        val alpha = if (enabled) 1f else 0.5f
+        val alpha = if (enabled) 1f else 0.45f
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0x15FFFFFF))
-                .border(1.dp, Color(0x10FFFFFF), RoundedCornerShape(16.dp))
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                 .clickable(enabled = enabled, onClick = onClick)
                 .alpha(alpha),
             contentAlignment = Alignment.Center
         ) {
-            Text(label, color = PortalColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = PortalColors.Text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
         }
     }
 
@@ -3374,11 +3578,11 @@ class SettingsActivity : ComponentActivity() {
         Text(
             label,
             color = if (enabled) PortalColors.Blue else PortalColors.TextMuted,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .alpha(if (enabled) 1f else 0.5f)
+                .alpha(if (enabled) 1f else 0.45f)
                 .clickable(enabled = enabled) { onClick() }
                 .padding(horizontal = 10.dp, vertical = 7.dp),
         )
@@ -3386,22 +3590,7 @@ class SettingsActivity : ComponentActivity() {
 
     @Composable
     private fun RowIcon(iconRes: Int, backgroundColor: Color) {
-        if (iconRes == 0) return
-        Box(
-            modifier = Modifier
-                .padding(end = 16.dp)
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(backgroundColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        // Calm monochrome design: clean text-only rows inside cards (no colorful icon boxes).
     }
 
     @Composable
@@ -3437,7 +3626,7 @@ class SettingsActivity : ComponentActivity() {
                 Text(
                     text = label,
                     color = PortalColors.Text,
-                    fontSize = 16.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -3445,7 +3634,7 @@ class SettingsActivity : ComponentActivity() {
                 )
                 if (subtitle != null) {
                     Spacer(Modifier.height(2.dp))
-                    Text(subtitle, color = PortalColors.TextMuted, fontSize = 12.5.sp, lineHeight = 16.sp)
+                    Text(subtitle, color = PortalColors.TextMuted, fontSize = 14.sp, lineHeight = 19.sp)
                 }
             }
             Switch(
@@ -3672,7 +3861,7 @@ class SettingsActivity : ComponentActivity() {
                 Text(
                     label,
                     color = PortalColors.Text,
-                    fontSize = 16.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -3683,8 +3872,8 @@ class SettingsActivity : ComponentActivity() {
                     Text(
                         subtitle,
                         color = PortalColors.TextMuted,
-                        fontSize = 12.5.sp,
-                        lineHeight = 16.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -3692,9 +3881,9 @@ class SettingsActivity : ComponentActivity() {
             }
             Text(
                 "$value  ›",
-                color = PortalColors.Blue,
+                color = PortalColors.TextMuted,
                 fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -3706,8 +3895,8 @@ class SettingsActivity : ComponentActivity() {
         Text(
             text = text,
             color = PortalColors.TextMuted,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp,
             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
         )
     }
@@ -3979,20 +4168,29 @@ class SettingsActivity : ComponentActivity() {
         downloadingUpdate: Boolean,
         installingUpdate: Boolean,
         downloadProgressPct: Int,
+        refreshingAlbums: Boolean,
+        onRefreshAlbums: () -> Unit,
         onOpenUpdate: () -> Unit,
     ) {
         var now by remember { mutableStateOf(System.currentTimeMillis()) }
+        var mediaInfo by remember { mutableStateOf(MediaMonitor.currentState) }
+
+        DisposableEffect(Unit) {
+            val listener = object : MediaMonitor.Listener {
+                override fun onMediaStateChanged(state: MediaMonitor.State) {
+                    mediaInfo = state
+                }
+            }
+            MediaMonitor.addListener(listener)
+            onDispose { MediaMonitor.removeListener(listener) }
+        }
+
         val transitionState = rememberPrefString(ConfigReceiver.KEY_TRANSITION, ConfigReceiver.DEFAULT_TRANSITION)
         val transition = transitionState.value ?: ConfigReceiver.DEFAULT_TRANSITION
-
         val use24HourState = rememberPrefBoolean(ConfigReceiver.KEY_CLOCK_24H, false)
-        val ctx = LocalContext.current
         val use24Hour = use24HourState.value
-
         val tempFahrenheitState = rememberPrefBoolean(ConfigReceiver.KEY_WEATHER_FAHRENHEIT, ConfigReceiver.DEFAULT_WEATHER_FAHRENHEIT)
         val temp = if (tempFahrenheitState.value) "72°F" else "22°C"
-
-        val nowPlayingEnabled by rememberPrefBoolean(ConfigReceiver.KEY_NOW_PLAYING_ENABLED, ConfigReceiver.DEFAULT_NOW_PLAYING_ENABLED)
         val widgetOpacity by rememberPrefInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, ConfigReceiver.DEFAULT_NOW_PLAYING_OPACITY)
         val widgetBlur by rememberPrefInt(ConfigReceiver.KEY_NOW_PLAYING_BLUR, ConfigReceiver.DEFAULT_NOW_PLAYING_BLUR)
 
@@ -4006,25 +4204,24 @@ class SettingsActivity : ComponentActivity() {
                 delay(1000)
             }
         }
+
+        val hasActiveMedia = mediaInfo.title.isNotBlank() || mediaInfo.artist.isNotBlank()
+
         Card("Live preview") {
             Box(
                 Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF1D2E44), Color(0xFF0E131F)),
-                            center = androidx.compose.ui.geometry.Offset(0.2f, 0.2f)
-                        )
-                    )
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0E1015))
+                    .border(1.dp, SETTINGS_CARD_BORDER, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
             ) {
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 timeFmt.format(Date(now)),
                                 color = Color.White,
@@ -4033,104 +4230,227 @@ class SettingsActivity : ComponentActivity() {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "${dateFmt.format(Date(now))}  $temp  ☁️ Cloudy",
-                                color = PortalColors.Text.copy(alpha = 0.86f),
+                                "${dateFmt.format(Date(now))}  ·  $temp",
+                                color = PortalColors.TextBody.copy(alpha = 0.78f),
                                 fontSize = 15.sp,
                             )
                         }
-                        if (nowPlayingEnabled) {
-                            MiniNowPlayingPillPreview(opacityPct = widgetOpacity, blurPx = widgetBlur)
+                        if (hasActiveMedia) {
+                            LiveMiniMusicCapsule(
+                                info = mediaInfo,
+                                opacityPct = widgetOpacity,
+                                blurPx = widgetBlur,
+                            )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreviewChip("Transition: ${transitionLabel(transition)}")
-                        PreviewChip(if (use24Hour) "24h clock" else "12h clock")
-                        if (nowPlayingEnabled) {
-                            PreviewChip("Pill ${widgetOpacity}% • ${widgetBlur}px")
-                        }
+                        PreviewChip(if (use24Hour) "24h" else "12h")
                     }
                 }
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Quick Controls row: Prev / Pause / Next / Refresh
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuickControlPill(
+                    label = "Prev",
+                    iconRes = R.drawable.ic_skip_previous,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    sendBroadcast(Intent(ConfigReceiver.ACTION_PREV_PHOTO))
+                }
+                QuickControlPill(
+                    label = "Pause",
+                    iconRes = R.drawable.ic_pause,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    sendBroadcast(Intent(ConfigReceiver.ACTION_PAUSE_TOGGLE))
+                }
+                QuickControlPill(
+                    label = "Next",
+                    iconRes = R.drawable.ic_skip_next,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    sendBroadcast(Intent(ConfigReceiver.ACTION_NEXT_PHOTO))
+                }
+                QuickControlPill(
+                    label = if (refreshingAlbums) "Syncing" else "Refresh",
+                    iconRes = R.drawable.ic_reset,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    onRefreshAlbums()
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (pendingUpdate != null) Color(0x1E34C759) else Color(0x12FFFFFF))
+                    .background(Color.White.copy(alpha = 0.04f))
                     .clickable(onClick = onOpenUpdate)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Running build v$installedVersion",
-                        color = PortalColors.Text,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (pendingUpdate != null) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(PortalColors.Green))
+                    }
+                    Column {
                         Text(
-                            "New build v${pendingUpdate.versionName} available • Tap to update",
-                            color = Color(0xFF34C759),
-                            fontSize = 12.sp,
+                            "Build v$installedVersion",
+                            color = PortalColors.Text,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
+                        if (pendingUpdate != null) {
+                            Text(
+                                "v${pendingUpdate.versionName} available",
+                                color = PortalColors.TextMuted,
+                                fontSize = 13.sp,
+                            )
+                        }
                     }
                 }
                 when {
                     installingUpdate -> PreviewChip("Installing…")
-                    downloadingUpdate -> PreviewChip(if (downloadProgressPct > 0) "Downloading $downloadProgressPct%" else "Downloading…")
-                    pendingUpdate != null -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFF34C759))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                "Update v${pendingUpdate.versionName}",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    checkingUpdate -> Text("Checking…", color = PortalColors.TextMuted, fontSize = 12.sp)
-                    else -> Text("Check updates →", color = PortalColors.TextMuted, fontSize = 12.sp)
+                    downloadingUpdate -> PreviewChip(if (downloadProgressPct > 0) "$downloadProgressPct%" else "Downloading…")
+                    pendingUpdate != null -> Text("Update  ›", color = PortalColors.Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    checkingUpdate -> Text("Checking…", color = PortalColors.TextMuted, fontSize = 13.5.sp)
+                    else -> Text("Updates  ›", color = PortalColors.TextMuted, fontSize = 13.5.sp)
                 }
             }
         }
     }
 
     @Composable
-    private fun MiniNowPlayingPillPreview(opacityPct: Int, blurPx: Int) {
-        val bgAlpha = (opacityPct / 100f).coerceIn(0.05f, 1f)
-        val tintBoost = ((blurPx / 40f) * 0.14f).coerceIn(0f, 0.14f)
+    private fun QuickControlPill(
+        label: String,
+        iconRes: Int,
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit,
+    ) {
+        Row(
+            modifier = modifier
+                .height(42.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, SETTINGS_CARD_BORDER, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = label,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                color = PortalColors.Text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+
+    /**
+     * Fixed-in-place mini music capsule shown inside Overview Live Preview when active
+     * music metadata exists (playing or paused). Cleanly omitted when nothing is active.
+     */
+    @Composable
+    private fun LiveMiniMusicCapsule(
+        info: MediaMonitor.State,
+        opacityPct: Int,
+        blurPx: Int,
+    ) {
+        val bgAlpha = (opacityPct / 100f).coerceIn(0.25f, 0.95f)
+        val tintBoost = ((blurPx / 40f) * 0.08f).coerceIn(0f, 0.08f)
+        val title = info.title.ifBlank { info.artist }
+        val subtitle = buildString {
+            if (info.artist.isNotBlank() && info.title.isNotBlank()) append(info.artist)
+            val src = info.source.ifBlank { "Media" }
+            if (isNotEmpty()) append(" · ")
+            append(src)
+            if (!info.isPlaying) append(" · Paused")
+        }
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1A2233).copy(alpha = (bgAlpha + tintBoost).coerceIn(0.08f, 1f)))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .widthIn(max = 260.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF1A1D24).copy(alpha = (bgAlpha + tintBoost).coerceIn(0.35f, 0.98f)))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(36.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF5856D6), Color(0xFFFF2D55)))),
+                    .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("♫", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val art = info.art
+                if (art != null && !art.isRecycled) {
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = "Album art",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_music),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
-            Column {
-                Text("Clair de Lune", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text("Sendspin · Live", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp, maxLines = 1)
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (info.isPlaying) PortalColors.Green else Color.White.copy(alpha = 0.35f))
+                    )
+                    Text(
+                        subtitle,
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -4219,7 +4539,16 @@ class SettingsActivity : ComponentActivity() {
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            MiniNowPlayingPillPreview(opacityPct = draftOpacity, blurPx = draftBlur)
+                            val previewState = MediaMonitor.currentState
+                            LiveMiniMusicCapsule(
+                                info = if (previewState.title.isNotBlank() || previewState.artist.isNotBlank()) {
+                                    previewState
+                                } else {
+                                    MediaMonitor.State(isPlaying = true, title = "Sample Track", artist = "Preview", source = "Capsule")
+                                },
+                                opacityPct = draftOpacity,
+                                blurPx = draftBlur,
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                         SegmentedBar(
@@ -4761,5 +5090,99 @@ class SettingsActivity : ComponentActivity() {
         }
 
         private data class TransitionOption(val id: String, val label: String)
+
+        // Calm monochrome matte dark palette for SettingsActivity (SonosESP-inspired).
+        val SETTINGS_CANVAS = Color(0xFF0B0C0F)
+        val SETTINGS_SIDEBAR = Color(0xFF0F1014)
+        val SETTINGS_CARD = Color(0xFF14161B)
+        val SETTINGS_CARD_BORDER = Color.White.copy(alpha = 0.07f)
+        val SETTINGS_ROW_HIGHLIGHT = Color(0x1F0A84FF)
+        val SETTINGS_ICON_INACTIVE = Color.White.copy(alpha = 0.60f)
+
+        val SEARCH_REGISTRY: List<SettingSearchEntry> = listOf(
+            // Overview
+            SettingSearchEntry("live_preview", "Live Preview", "Real-time clock, weather, and live music capsule", "overview preview clock music capsule", SettingsSection.OVERVIEW),
+            SettingSearchEntry("quick_controls", "Quick Controls", "Previous, Pause, Next, and Refresh slideshow", "prev next pause resume refresh controls", SettingsSection.OVERVIEW),
+            // Photos
+            SettingSearchEntry("photo_albums", "Photo Albums", "Manage Google Photos and iCloud shared albums", "albums photos icloud google qr reorder cache", SettingsSection.PHOTOS),
+            SettingSearchEntry("refresh_albums", "Refresh & Clear Cache", "Re-fetch photos or clear cached images", "refresh clear cache sync reload", SettingsSection.PHOTOS),
+            SettingSearchEntry("playback_order", "Album Playback Order", "Album priority or shuffled merge", "order priority shuffled merge", SettingsSection.PHOTOS),
+            SettingSearchEntry("slide_duration", "Slide Interval", "How long each photo stays on screen", "duration interval speed timer delay seconds minutes", SettingsSection.PHOTOS),
+            SettingSearchEntry("transition_style", "Transition Effect", "Crossfade, slide, zoom, and animation style", "transition crossfade fade animation", SettingsSection.PHOTOS),
+            SettingSearchEntry("showcase_filter", "Photo Showcase & Filter", "Focus on trips, recent photos, dates, or locations", "showcase filter trip date location memories fresh mix", SettingsSection.PHOTOS, SettingsSection.SUB_SHOWCASE),
+            SettingSearchEntry("background_blur", "Background Fill Blur", "Blur radius behind portrait and non-16:9 photos", "blur background fill portrait radius", SettingsSection.PHOTOS, SettingsSection.SUB_BACKGROUND_BLUR),
+            SettingSearchEntry("shuffle", "Shuffle Photos", "Randomize photo playback order", "shuffle random order", SettingsSection.PHOTOS),
+            SettingSearchEntry("sync_portals", "Sync Photos Across Portals", "Keep multiple Portals on the same photo", "sync portals multi clock alignment", SettingsSection.PHOTOS),
+            SettingSearchEntry("smart_pairing", "Smart Photo Pairing", "Show two portrait photos side by side", "pairs pairing portrait side by side", SettingsSection.PHOTOS),
+            SettingSearchEntry("captions", "Photo Captions & Location", "Show date and place metadata on photos", "captions location date metadata", SettingsSection.PHOTOS),
+            SettingSearchEntry("on_this_day", "On This Day Memories", "Highlight photos taken on today's date", "memories on this day anniversary", SettingsSection.PHOTOS),
+            SettingSearchEntry("announcement", "Announcement Banner", "Floating note for birthdays or welcome messages", "announcement banner message note family channel", SettingsSection.PHOTOS),
+            // Display & Clock
+            SettingSearchEntry("text_size", "Universal Text Size", "Adjust UI and settings font scale", "font text size scale accessibility large medium", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("face_framing", "Face-Aware Framing", "Center people automatically in cropped photos", "face crop framing people center", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("ambient_glow", "Ambient Color Glow", "Tint screen edges to match the photo palette", "ambient glow color edge palette", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("clock_overlay", "Clock & Weather Overlay", "Show time, date, and weather over photos", "clock weather overlay time date", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("clock_format", "Clock Format (12h / 24h)", "Choose 12-hour or 24-hour time display", "12h 24h clock format military am pm", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("temperature_unit", "Temperature Unit (°C / °F)", "Celsius or Fahrenheit weather display", "temperature celsius fahrenheit weather unit", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("battery_indicator", "Battery Status & Level", "Show charging and battery percentage", "battery charge percentage level", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("reset_positions", "Reset Clock & Date Positions", "Restore default drag and pinch coordinates", "reset clock date position drag pinch", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("low_light_clock", "Only Clock in Low Light", "Switch to clock when the room is dark", "low light dark dim lux clock", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("presence_clock", "Clock on Room Empty (Presence)", "Show clock when nobody is in front of the frame", "presence empty motion room clock", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("night_clock", "Scheduled Night Clock", "Full-screen dimmed clock during overnight hours", "night clock schedule bedtime hours style", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("night_warmth", "Night Warmth", "Warmer color tone at night", "warmth amber blue light night", SettingsSection.DISPLAY_CLOCK),
+            SettingSearchEntry("hourly_chime", "Hourly Chime", "Play a bell chime on the hour", "chime bell hourly sound test hours", SettingsSection.DISPLAY_CLOCK),
+            // Audio & Media
+            SettingSearchEntry("now_playing_widget", "Now Playing Widget", "Floating music capsule on the slideshow", "now playing widget music capsule pill", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("widget_size", "Widget Size", "Default 1x, Large 1.25x, or XL 1.5x", "widget size scale music pill", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("widget_appearance", "Widget Transparency & Blur", "Adjust opacity and backdrop blur", "opacity transparency blur glass widget", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("widget_timeout", "Idle Inactivity Timeout", "Auto-hide widget after inactivity", "idle timeout hide inactivity always on", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("audio_visualizer", "Show Audio Visualizer", "Display animated equalizer bars", "visualizer equalizer bars waveform", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("media_gestures", "Touch Gestures & Controls", "Drag, pinch, swipe, and double-tap controls", "gestures touch drag pinch swipe", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("sendspin", "Sendspin Receiver", "Built-in Music Assistant synced audio stream", "sendspin music assistant receiver ip server reconnect", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("ma_shortcut", "Music Assistant Shortcut & URL", "Quick-launch button and custom Flow URL", "music assistant shortcut url homeii flow", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("sonos_shortcut", "Sonos Shortcut Button", "Quick-launch pill for Sonos Web App", "sonos shortcut web play", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("spotify_connect", "Spotify Connect OTA", "Install or launch standalone Spotify app", "spotify connect install ota launch", SettingsSection.AUDIO_MEDIA),
+            SettingSearchEntry("media_listener", "Media Listener Service", "Read track info from active media sessions", "media listener notification permission", SettingsSection.AUDIO_MEDIA),
+            // Remote & HA
+            SettingSearchEntry("local_web_server", "Local Web Server & Pairing", "LAN IP:8080, Copy URL, and Pair Phone QR", "remote web server ip port copy url pair phone qr", SettingsSection.REMOTE_HA),
+            SettingSearchEntry("mqtt_integration", "Native Home Assistant MQTT", "Auto-discover controls and sensors in HA", "mqtt home assistant broker topic prefix", SettingsSection.REMOTE_HA),
+            SettingSearchEntry("ha_dashboard", "Embedded Home Assistant Dashboard", "Lovelace dashboard with auto-return timer", "home assistant dashboard lovelace url idle timer button", SettingsSection.REMOTE_HA),
+            // System
+            SettingSearchEntry("screensaver_status", "Screensaver & Protected Mode", "Lock Frame as the Portal screensaver", "screensaver protected mode adb lock dream", SettingsSection.SYSTEM),
+            SettingSearchEntry("software_updates", "Software Updates", "Check GitHub for signed Frame updates", "update version github download install auto check", SettingsSection.SYSTEM),
+            SettingSearchEntry("uninstall", "Uninstall Frame", "Remove app and revert Portal to stock", "uninstall remove danger zone revert", SettingsSection.SYSTEM, SettingsSection.UNINSTALL),
+        )
+
+        /** Pure helper used by the pinned sidebar search bar (and unit tests). */
+        fun filterSettings(query: String, entries: List<SettingSearchEntry> = SEARCH_REGISTRY): List<SettingSearchEntry> {
+            val q = query.trim().lowercase(Locale.ROOT)
+            if (q.isEmpty()) return emptyList()
+            val tokens = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            return entries.filter { entry ->
+                val haystack = "${entry.title} ${entry.subtitle} ${entry.keywords} ${entry.section.title}".lowercase(Locale.ROOT)
+                tokens.all { haystack.contains(it) }
+            }
+        }
+
+        /** Maps current or legacy section intent extras to the 6-section architecture. */
+        fun resolveSectionExtra(raw: String?): SettingsSection? {
+            if (raw.isNullOrBlank()) return null
+            return when (raw.trim().uppercase(Locale.ROOT)) {
+                "OVERVIEW", "ROOT" -> SettingsSection.OVERVIEW
+                "PHOTOS", "PHOTO_ALBUMS", "PLAYBACK" -> SettingsSection.PHOTOS
+                "SUB_BACKGROUND_BLUR" -> SettingsSection.SUB_BACKGROUND_BLUR
+                "SUB_SHOWCASE" -> SettingsSection.SUB_SHOWCASE
+                "DISPLAY_CLOCK", "DISPLAY_NIGHT", "CLOCK_CHIME" -> SettingsSection.DISPLAY_CLOCK
+                "AUDIO_MEDIA", "MEDIA_STREAMING" -> SettingsSection.AUDIO_MEDIA
+                "REMOTE_HA", "HOME_ASSISTANT", "REMOTE_OVERVIEW" -> SettingsSection.REMOTE_HA
+                "SYSTEM", "SYSTEM_UPDATE" -> SettingsSection.SYSTEM
+                "UNINSTALL" -> SettingsSection.UNINSTALL
+                else -> try {
+                    SettingsSection.valueOf(raw.trim().uppercase(Locale.ROOT))
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
     }
 }

@@ -34,14 +34,7 @@ class FrameDreamService : DreamService() {
         // Screen is interactive; clear any stale sleep flag so dream always hands off cleanly
         ScreenControl.markAwake()
         try {
-            val i = Intent(this, SlideshowComposeActivity::class.java)
-            i.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                    or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                    or Intent.FLAG_ACTIVITY_NO_ANIMATION
-            )
-            startActivity(i)
+            startActivity(buildLaunchIntent(this))
             Log.i(TAG, "Dream launched SlideshowComposeActivity")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch slideshow from dream", e)
@@ -52,6 +45,17 @@ class FrameDreamService : DreamService() {
     internal companion object {
         private const val TAG = "PortalFrame"
         internal const val DREAM_SLEEP_GRACE_MS = 4_000L
+
+        internal fun buildLaunchIntent(context: android.content.Context): Intent =
+            Intent(context, SlideshowComposeActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                        or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                        or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+            }
 
         internal fun shouldLaunchFromDream(
             isInteractive: Boolean,

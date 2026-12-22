@@ -64,54 +64,68 @@ if [[ "$INSTALL_RES" == *"INSTALL_FAILED_UPDATE_INCOMPATIBLE"* ]]; then
     fi
 fi
 
-# 4. Grant Required Permissions via ADB
+# 4. Grant Required Permissions & Background Survival via ADB
 echo "[+] Automating application permissions..."
 # Grant Portal-Frame camera access (used for setup QR scanning)
-$ADB shell pm grant com.portalhacks.frame android.permission.CAMERA 2>/dev/null
+$ADB shell pm grant com.portalhacks.frame android.permission.CAMERA 2>/dev/null || true
 # Optional: sound level amplitude monitoring for Home Assistant
 $ADB shell pm grant com.portalhacks.frame android.permission.RECORD_AUDIO 2>/dev/null || true
 # Grant READ_LOGS for native hardware presence detection
 $ADB shell pm grant com.portalhacks.frame android.permission.READ_LOGS 2>/dev/null || true
-# Auto-enable media session notification listener for Now Playing widget
+# Auto-enable media session notification listener for Spotify and Now Playing widget
 $ADB shell cmd notification allow_listener com.portalhacks.frame/.PortalMediaNotificationListener 2>/dev/null || true
 # Secure settings grant for screensaver management and hardware display control
-$ADB shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS
-# Auto-enable hardware screen sleep accessibility service
+$ADB shell pm grant com.portalhacks.frame android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
+# Auto-enable hardware screen sleep & OTA accessibility service
 $ADB shell settings put secure enabled_accessibility_services com.portalhacks.frame/.PortalAccessibilityService 2>/dev/null || true
 $ADB shell settings put secure accessibility_enabled 1 2>/dev/null || true
-# Auto-enable media notification listener for Spotify and Now Playing
-$ADB shell cmd notification allow_listener com.portalhacks.frame/.PortalMediaNotificationListener 2>/dev/null || true
+# Allow background focus reclaim & installer popups on Android 10
+$ADB shell appops set com.portalhacks.frame SYSTEM_ALERT_WINDOW allow 2>/dev/null || true
+# Exempt Portal-Frame from Android 10 Doze / battery optimization
+$ADB shell dumpsys deviceidle whitelist +com.portalhacks.frame 2>/dev/null || true
 
-# 5. Enable on-device installs (Unknown Sources)
-echo "[+] Enabling on-device installs (Unknown Sources)..."
-$ADB shell settings put secure install_non_market_apps 1 2>/dev/null
+# 5. Enable on-device installs (Wireless OTA & Sideloading Support)
+echo "[+] Enabling on-device installs (Unknown Sources & OTA)..."
+$ADB shell settings put secure install_non_market_apps 1 2>/dev/null || true
 $ADB shell cmd overlay disable --user 0 com.oculus.apps.installer.overlay 2>/dev/null || true
+# Disable Meta RRO overlay that hides package installer action buttons
+$ADB shell pm disable-user --user 0 com.facebook.aloha.rro.niu.android 2>/dev/null || true
+# Grant in-app update install permission directly via appops
+$ADB shell appops set com.portalhacks.frame REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true
 $ADB shell settings put global package_verifier_enable 0 2>/dev/null || true
 
-# 6. Freeze OS updates
+# 6. Optional: Configure Tailscale persistence if installed
+if $ADB shell pm list packages 2>/dev/null | grep -q "com.tailscale.ipn"; then
+    echo "[+] Tailscale detected — configuring Always-on VPN (without lockdown) & Doze whitelist..."
+    $ADB shell settings put secure always_on_vpn_app com.tailscale.ipn 2>/dev/null || true
+    $ADB shell settings put secure always_on_vpn_lockdown 0 2>/dev/null || true
+    $ADB shell dumpsys deviceidle whitelist +com.tailscale.ipn 2>/dev/null || true
+fi
+
+# 7. Freeze OS updates
 echo "[+] Freezing OS updates..."
 $ADB shell pm disable-user --user 0 com.facebook.systemupdates 2>/dev/null || true
 $ADB shell pm disable-user --user 0 com.facebook.portal.updater 2>/dev/null || true
 $ADB shell pm disable-user --user 0 com.facebook.updater 2>/dev/null || true
 $ADB shell pm disable-user --user 0 com.oculus.updater 2>/dev/null || true
 
-# 7. Replace home screen (disable Aloha launcher)
-echo "[+] Replacing home screen (disabling Aloha launcher)..."
+# 8. Replace home screen (disable legacy Aloha launcher if present)
+echo "[+] Disabling legacy Aloha launcher (if present)..."
 $ADB shell pm disable-user --user 0 com.facebook.aloha.launcher 2>/dev/null || true
 
-# 8. Set Frame as screensaver and enable guard (Protected Mode)
+# 9. Set Frame as screensaver and enable guard (Protected Mode)
 echo "[+] Setting Frame as screensaver and enabling guard..."
-$ADB shell settings put secure screensaver_enabled 1 2>/dev/null
-$ADB shell settings put secure screensaver_components com.portalhacks.frame/.FrameDreamService 2>/dev/null
-$ADB shell settings put secure screensaver_activate_on_dock 1 2>/dev/null
-$ADB shell settings put secure screensaver_activate_on_sleep 0 2>/dev/null
-$ADB shell am broadcast -n com.portalhacks.frame/.ConfigReceiver --ez guard true 2>/dev/null
+$ADB shell settings put secure screensaver_enabled 1 2>/dev/null || true
+$ADB shell settings put secure screensaver_components com.portalhacks.frame/.FrameDreamService 2>/dev/null || true
+$ADB shell settings put secure screensaver_activate_on_dock 1 2>/dev/null || true
+$ADB shell settings put secure screensaver_activate_on_sleep 0 2>/dev/null || true
+$ADB shell am broadcast -n com.portalhacks.frame/.ConfigReceiver --ez guard true 2>/dev/null || true
 
-# 9. Boot straight into Portal-Frame
+# 10. Boot straight into Portal-Frame
 echo "[+] Booting up Portal-Frame..."
 $ADB shell monkey -p com.portalhacks.frame -c android.intent.category.LAUNCHER 1
 
-# 10. Enable Wireless ADB
+# 11. Enable Wireless ADB
 echo "[+] Enabling wireless ADB on port 5555..."
 $ADB tcpip 5555 2>/dev/null
 
@@ -148,5 +162,8 @@ else
     echo "   $ADB connect <PORTAL-IP>:5555"
     echo "-------------------------------------------------------"
 fi
+echo ""
+echo "To verify all remote-recovery permissions in one shot, run:"
+echo "  $ADB shell \"appops get com.portalhacks.frame SYSTEM_ALERT_WINDOW; appops get com.portalhacks.frame REQUEST_INSTALL_PACKAGES; dumpsys deviceidle whitelist | grep -E 'portalhacks|tailscale'\""
 echo ""
 read -p "Press [Enter] to exit..."
