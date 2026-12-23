@@ -838,25 +838,10 @@ class PhotosActivity : Activity() {
                         initialAnnouncementPayload = response
                     } else if (response != initialAnnouncementPayload && response.isNotEmpty() && response != "null") {
                         val decrypted = CryptoUtils.decrypt(response, aesKey).trim()
-                        if (decrypted == "__CLEAR__") {
+                        if (decrypted.isNotEmpty()) {
+                            initialAnnouncementPayload = response
                             runOnUiThread {
-                                prefs().edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
-                                sendBroadcast(Intent(ConfigReceiver.ACTION_CLEAR_MESSAGE).setPackage(packageName))
-                                MqttManager.getInstance(this).publishAllStates()
-                                toast("Announcement cleared ✓")
-                                cloudPollRunnable?.let { main.removeCallbacks(it) }
-                                cloudPollRunnable = null
-                                finish()
-                            }
-                        } else if (decrypted.isNotEmpty()) {
-                            runOnUiThread {
-                                prefs().edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, decrypted).apply()
-                                sendBroadcast(Intent(ConfigReceiver.ACTION_SET_MESSAGE).setPackage(packageName).putExtra("message", decrypted))
-                                MqttManager.getInstance(this).publishAllStates()
-                                toast("Broadcast received ✓")
-                                cloudPollRunnable?.let { main.removeCallbacks(it) }
-                                cloudPollRunnable = null
-                                finish()
+                                handleCloudAnnouncementPayload(decrypted)
                             }
                         }
                     }
@@ -866,6 +851,30 @@ class PhotosActivity : Activity() {
                 Log.w(TAG, "announcement cloud polling failed", e)
             }
         }
+    }
+
+    internal fun handleCloudAnnouncementPayload(decrypted: String) {
+        val trimmed = decrypted.trim()
+        if (trimmed.isEmpty()) return
+        val isControl = CloudRelayPoller.isControlCommandMessage(trimmed)
+        if (trimmed == "__CLEAR__") {
+            CloudRelayPoller.dispatchCommand(applicationContext, trimmed)
+            MqttManager.getInstance(this).publishAllStates()
+            toast("Announcement cleared ✓")
+            cloudPollRunnable?.let { main.removeCallbacks(it) }
+            cloudPollRunnable = null
+            finish()
+            return
+        }
+        CloudRelayPoller.dispatchCommand(applicationContext, trimmed)
+        if (isControl) {
+            return
+        }
+        MqttManager.getInstance(this).publishAllStates()
+        toast("Broadcast received ✓")
+        cloudPollRunnable?.let { main.removeCallbacks(it) }
+        cloudPollRunnable = null
+        finish()
     }
 
     private fun showNoWifiScreen() {

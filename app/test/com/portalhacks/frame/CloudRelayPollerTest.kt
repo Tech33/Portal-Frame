@@ -193,10 +193,18 @@ class CloudRelayPollerTest {
         assertTrue(CloudRelayPoller.isControlCommandMessage("#sendspin:CA80"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("#rename:CA80:Kitchen"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("#syncphotos:on"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#reclaim"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#reclaim:3A7F"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#RECLAIM:all"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig|delay=10000"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig:pairs=true"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("__CLEAR__"))
 
         assertFalse(CloudRelayPoller.isControlCommandMessage("Happy Birthday Mom!"))
         assertFalse(CloudRelayPoller.isControlCommandMessage("Dinner at 7pm #family"))
+        assertFalse(CloudRelayPoller.isControlCommandMessage("Reclaiming the backyard garden"))
+        assertFalse(CloudRelayPoller.isControlCommandMessage("#syncconfiguration note"))
         assertFalse(CloudRelayPoller.isControlCommandMessage(""))
     }
 

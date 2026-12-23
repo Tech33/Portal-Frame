@@ -273,7 +273,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             scheduledClockOnly ||
             noPresenceClockOnly
 
-    private fun handleIncomingBroadcastMessage(msg: String, fromPoller: Boolean = false) {
+    internal fun handleIncomingBroadcastMessage(msg: String, fromPoller: Boolean = false) {
         val trimmed = msg.trim()
         if (trimmed.isEmpty()) return
 
@@ -454,6 +454,11 @@ class SlideshowComposeActivity : ComponentActivity() {
                     return
                 }
             }
+        }
+
+        if (CloudRelayPoller.isControlCommandMessage(trimmed)) {
+            Log.d(TAG, "Ignoring non-display control command in handleIncomingBroadcastMessage: '$trimmed'")
+            return
         }
 
         // 2. Parse announcement note + #showcase / #date / location tags via shared parser

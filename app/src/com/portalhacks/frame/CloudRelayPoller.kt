@@ -437,6 +437,9 @@ object CloudRelayPoller {
             lower == "#refresh" || lower.startsWith("#refresh:") ||
             lower == "#sync" || lower.startsWith("#sync:") ||
             lower == "#syncphotos" || lower.startsWith("#syncphotos:") ||
+            lower == "#syncconfig" || lower.startsWith("#syncconfig:") ||
+            lower.startsWith("#syncconfig|") || lower.startsWith("#syncconfig&") || lower.startsWith("#syncconfig;") ||
+            lower == "#reclaim" || lower.startsWith("#reclaim:") ||
             lower == "#sendspin" || lower.startsWith("#sendspin:") ||
             lower.startsWith("#reconnect:") ||
             lower.startsWith("#channel:") ||
