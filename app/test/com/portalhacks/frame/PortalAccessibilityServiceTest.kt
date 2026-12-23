@@ -1,6 +1,9 @@
 package com.portalhacks.frame
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +56,26 @@ class PortalAccessibilityServiceTest {
         assertFalse(PortalAccessibilityService.isTargetSettingsPackage("com.android.packageinstaller"))
         assertFalse(PortalAccessibilityService.isTargetSettingsPackage(null))
         assertFalse(PortalAccessibilityService.isTargetSettingsPackage(""))
+    }
+
+    @Test
+    fun testApplyReportViewIdsFlag_addsFlagAndPreservesExistingFlags() {
+        val existingFlags = AccessibilityServiceInfo.DEFAULT or
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        val info = AccessibilityServiceInfo().apply { flags = existingFlags }
+
+        val updated = PortalAccessibilityService.applyReportViewIdsFlag(info)
+
+        val expected = existingFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        assertEquals(expected, updated?.flags)
+        assertTrue((updated!!.flags and AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) != 0)
+        assertTrue((updated.flags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0)
+        assertTrue((updated.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0)
+    }
+
+    @Test
+    fun testApplyReportViewIdsFlag_handlesNullInfo() {
+        assertNull(PortalAccessibilityService.applyReportViewIdsFlag(null))
     }
 }

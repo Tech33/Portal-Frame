@@ -1,6 +1,10 @@
 package com.portalhacks.frame
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.PowerManager
+import android.os.SystemClock
 import android.service.dreams.DreamService
 import android.util.Log
 
@@ -19,15 +23,51 @@ class FrameDreamService : DreamService() {
 
     override fun onDreamingStarted() {
         super.onDreamingStarted()
-        val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isInteractive = pm?.isInteractive != false
         val elapsedSinceSleep = if (ScreenControl.lastSleepAtMs > 0L) {
-            android.os.SystemClock.elapsedRealtime() - ScreenControl.lastSleepAtMs
+            SystemClock.elapsedRealtime() - ScreenControl.lastSleepAtMs
         } else {
             Long.MAX_VALUE
         }
-        if (!shouldLaunchFromDream(isInteractive, ScreenControl.isAsleep, elapsedSinceSleep)) {
-            Log.i(TAG, "Screen is non-interactive or sleeping; refusing to launch slideshow from dream")
+        val postCallIdleDelayMs = IdleReclaimCoordinator.readPostCallIdleDelayMs(this)
+        val audioMode = try {
+            (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                ?: AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            AudioManager.MODE_NORMAL
+        }
+        val foregroundPackage = try {
+            PortalAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        val isCallActive = IdleReclaimCoordinator.isCallActive(audioMode, foregroundPackage)
+        val lastPausedMs = IdleReclaimCoordinator.lastSlideshowPausedMs
+        val nowMs = System.currentTimeMillis()
+        if (!shouldLaunchFromDream(
+                isInteractive = isInteractive,
+                isAsleep = ScreenControl.isAsleep,
+                elapsedSinceSleepMs = elapsedSinceSleep,
+                postCallIdleDelayMs = postCallIdleDelayMs,
+                isCallActive = isCallActive,
+                lastSlideshowPausedMs = lastPausedMs,
+                nowMs = nowMs,
+            )
+        ) {
+            val reason = when {
+                !isInteractive || (ScreenControl.isAsleep && elapsedSinceSleep in 0L..DREAM_SLEEP_GRACE_MS) ->
+                    "Screen is non-interactive or sleeping; refusing to launch slideshow from dream"
+                postCallIdleDelayMs < 0L ->
+                    "Dream launch suppressed: post-call idle delay is Never"
+                isCallActive ->
+                    "Dream launch suppressed: call active (audioMode=$audioMode, fg=${foregroundPackage ?: "unknown"})"
+                else -> {
+                    val elapsed = (nowMs - lastPausedMs).coerceAtLeast(0L)
+                    "Dream launch suppressed: post-call idle delay not elapsed (${elapsed}ms < ${postCallIdleDelayMs}ms)"
+                }
+            }
+            Log.i(TAG, reason)
             finish()
             return
         }
@@ -46,7 +86,7 @@ class FrameDreamService : DreamService() {
         private const val TAG = "PortalFrame"
         internal const val DREAM_SLEEP_GRACE_MS = 4_000L
 
-        internal fun buildLaunchIntent(context: android.content.Context): Intent =
+        internal fun buildLaunchIntent(context: Context): Intent =
             Intent(context, SlideshowComposeActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK
@@ -61,9 +101,19 @@ class FrameDreamService : DreamService() {
             isInteractive: Boolean,
             isAsleep: Boolean,
             elapsedSinceSleepMs: Long,
+            postCallIdleDelayMs: Long = IdleReclaimCoordinator.DEFAULT_IDLE_THRESHOLD_MS,
+            isCallActive: Boolean = false,
+            lastSlideshowPausedMs: Long = 0L,
+            nowMs: Long = System.currentTimeMillis(),
         ): Boolean {
             if (!isInteractive) return false
             if (isAsleep && elapsedSinceSleepMs in 0L..DREAM_SLEEP_GRACE_MS) return false
+            if (postCallIdleDelayMs < 0L) return false
+            if (isCallActive) return false
+            if (lastSlideshowPausedMs > 0L) {
+                val elapsedSincePausedMs = (nowMs - lastSlideshowPausedMs).coerceAtLeast(0L)
+                if (elapsedSincePausedMs < postCallIdleDelayMs) return false
+            }
             return true
         }
     }

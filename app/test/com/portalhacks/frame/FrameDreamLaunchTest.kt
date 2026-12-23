@@ -30,6 +30,100 @@ class FrameDreamLaunchTest {
     }
 
     @Test
+    fun testShouldLaunchFromDreamHonorsPostCallIdleDelayAndCallState() {
+        val now = 1_000_000L
+
+        // Never (< 0) always suppresses launch, even with no paused timestamp or long idle
+        assertFalse(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS,
+                isCallActive = false,
+                lastSlideshowPausedMs = 0L,
+                nowMs = now,
+            )
+        )
+        assertFalse(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS,
+                isCallActive = false,
+                lastSlideshowPausedMs = now - 600_000L,
+                nowMs = now,
+            )
+        )
+
+        // Active call suppresses launch even when delay has elapsed
+        assertFalse(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = 45_000L,
+                isCallActive = true,
+                lastSlideshowPausedMs = now - 600_000L,
+                nowMs = now,
+            )
+        )
+
+        // Delay not yet elapsed since lastSlideshowPausedMs -> suppress
+        assertFalse(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = 120_000L,
+                isCallActive = false,
+                lastSlideshowPausedMs = now - 60_000L,
+                nowMs = now,
+            )
+        )
+
+        // Backward clock jump (nowMs < lastSlideshowPausedMs) -> safely suppress
+        assertFalse(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = 45_000L,
+                isCallActive = false,
+                lastSlideshowPausedMs = now + 10_000L,
+                nowMs = now,
+            )
+        )
+
+        // Delay exactly elapsed -> allow
+        assertTrue(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = 120_000L,
+                isCallActive = false,
+                lastSlideshowPausedMs = now - 120_000L,
+                nowMs = now,
+            )
+        )
+
+        // Cold boot / never paused (lastSlideshowPausedMs == 0) with valid delay -> allow
+        assertTrue(
+            FrameDreamService.shouldLaunchFromDream(
+                isInteractive = true,
+                isAsleep = false,
+                elapsedSinceSleepMs = Long.MAX_VALUE,
+                postCallIdleDelayMs = 45_000L,
+                isCallActive = false,
+                lastSlideshowPausedMs = 0L,
+                nowMs = now,
+            )
+        )
+    }
+
+    @Test
     fun testScreenControlMarkAsleepAndMarkAwake() {
         ScreenControl.markAsleep(elapsedNowMs = 12345L)
         assertTrue(ScreenControl.isAsleep)

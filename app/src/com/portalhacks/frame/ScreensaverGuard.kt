@@ -324,12 +324,18 @@ class ScreensaverGuardService : Service() {
             if (nightClockActive) {
                 return false
             }
+            val idleThresholdMs = IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx)
+            if (idleThresholdMs == IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS) {
+                IdleReclaimCoordinator.cancelPendingIdleReset()
+                return false
+            }
             val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
             if (!IdleReclaimCoordinator.shouldAutoReclaim(
                     nowMs = nowMs,
                     launcherIdleMs = idleMs,
                     audioMode = audioMode,
                     foregroundPackage = foregroundPackage,
+                    idleThresholdMs = idleThresholdMs,
                     isInteractive = isInteractive,
                     isScreenAsleep = ScreenControl.isAsleep,
                     isNightClockActive = nightClockActive,

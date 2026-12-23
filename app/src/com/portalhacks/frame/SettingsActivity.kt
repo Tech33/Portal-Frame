@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.Bundle
 import android.net.Uri
 import android.provider.Settings
@@ -65,6 +66,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -932,6 +934,225 @@ class SettingsActivity : ComponentActivity() {
             if (navStack.isNotEmpty()) {
                 navStack.removeAt(navStack.size - 1)
             }
+        }
+
+        val cardPostCallIdleDelay: @Composable () -> Unit = {
+            var persistedDelayMs by remember {
+                mutableLongStateOf(IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx))
+            }
+            DisposableEffect(Unit) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
+                    if (changedKey == ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS) {
+                        persistedDelayMs = IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx)
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose {
+                    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                }
+            }
+            val currentStepIndex = IdleReclaimCoordinator.postCallIdleDelayToStepIndex(persistedDelayMs)
+            var sliderIndex by remember(currentStepIndex) { mutableStateOf(currentStepIndex.toFloat()) }
+            val displayedIndex = sliderIndex.roundToInt().coerceIn(0, IdleReclaimCoordinator.POST_CALL_IDLE_PRESETS_MS.lastIndex)
+            val displayedDelayMs = IdleReclaimCoordinator.stepIndexToPostCallIdleDelay(displayedIndex)
+            val displayedLabel = IdleReclaimCoordinator.formatPostCallIdleDelay(displayedDelayMs)
+
+            Card("Post-call idle delay", highlighted = highlightedEntryId == "post_call_idle_delay") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Post-call idle delay",
+                        color = PortalColors.Text,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        displayedLabel,
+                        color = if (displayedDelayMs == IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS) PortalColors.Orange else PortalColors.Blue,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Slider(
+                    value = sliderIndex,
+                    onValueChange = { raw ->
+                        val snapped = raw.roundToInt().coerceIn(0, IdleReclaimCoordinator.POST_CALL_IDLE_PRESETS_MS.lastIndex)
+                        sliderIndex = snapped.toFloat()
+                        val selectedMs = IdleReclaimCoordinator.stepIndexToPostCallIdleDelay(snapped)
+                        if (selectedMs != persistedDelayMs) {
+                            persistedDelayMs = IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, selectedMs)
+                        }
+                    },
+                    valueRange = 0f..IdleReclaimCoordinator.POST_CALL_IDLE_PRESETS_MS.lastIndex.toFloat(),
+                    steps = (IdleReclaimCoordinator.POST_CALL_IDLE_PRESETS_MS.size - 2).coerceAtLeast(0),
+                    onValueChangeFinished = {
+                        val snapped = sliderIndex.roundToInt().coerceIn(0, IdleReclaimCoordinator.POST_CALL_IDLE_PRESETS_MS.lastIndex)
+                        val selectedMs = IdleReclaimCoordinator.stepIndexToPostCallIdleDelay(snapped)
+                        persistedDelayMs = IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, selectedMs)
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = PortalColors.Blue,
+                        activeTrackColor = PortalColors.Blue,
+                        inactiveTrackColor = PortalColors.Text.copy(alpha = 0.18f),
+                    ),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("45s", color = PortalColors.TextMuted, fontSize = 12.sp)
+                    Text("3 min", color = PortalColors.TextMuted, fontSize = 12.sp)
+                    Text("Never", color = PortalColors.TextMuted, fontSize = 12.sp)
+                }
+            }
+            CardFooter("Controls how long Portal-Frame waits after a call ends before resuming the slideshow.")
+        }
+
+        val cardCallingServices: @Composable () -> Unit = {
+            val restarterStatus by CallingServiceRestarter.statusFlow.collectAsState()
+            var dryRunCallingRestart by remember { mutableStateOf(true) }
+            var localCallingStatus by remember { mutableStateOf<String?>(null) }
+            val currentResumeTick = resumeTick.intValue
+            val currentAudioMode = remember(currentResumeTick, restarterStatus.state) {
+                try {
+                    (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                        ?: AudioManager.MODE_NORMAL
+                } catch (_: Exception) {
+                    AudioManager.MODE_NORMAL
+                }
+            }
+            val isCallActiveNow = IdleReclaimCoordinator.isCallActive(currentAudioMode, null)
+            val isRunning = restarterStatus.isRestarting
+            val buttonEnabled = !isRunning && !isCallActiveNow
+            val displayStatus = localCallingStatus ?: restarterStatus.message
+
+            Card("Calling Services (WhatsApp & Messenger)", highlighted = highlightedEntryId == "calling_services") {
+                Text(
+                    "Last-resort diagnostic: UI Force stop may leave stale KeepAliveService bindings and break self-view until reboot.",
+                    color = PortalColors.Orange,
+                    fontSize = 12.5.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            "Dry-run mode (log only, no clicks)",
+                            color = PortalColors.Text,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (dryRunCallingRestart) {
+                                "Read-only: inspects App Info and logs decisions to logcat without clicking."
+                            } else {
+                                "Live mode armed: will click Force stop and confirm for WhatsApp & Messenger."
+                            },
+                            color = if (dryRunCallingRestart) PortalColors.TextMuted else PortalColors.Orange,
+                            fontSize = 12.5.sp,
+                        )
+                    }
+                    Switch(
+                        checked = dryRunCallingRestart,
+                        onCheckedChange = { if (!isRunning) dryRunCallingRestart = it },
+                        enabled = !isRunning,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PortalColors.Green,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                val btnLabel = if (dryRunCallingRestart) {
+                    "Dry Run Restart Calling"
+                } else {
+                    "Restart Calling (WhatsApp & Messenger)"
+                }
+                val onTap: () -> Unit = {
+                    val liveAudioMode = try {
+                        (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                            ?: AudioManager.MODE_NORMAL
+                    } catch (_: Exception) {
+                        AudioManager.MODE_NORMAL
+                    }
+                    when {
+                        CallingServiceRestarter.isRestarting -> {
+                            val msg = "Calling service restart is already running."
+                            localCallingStatus = msg
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                        }
+                        IdleReclaimCoordinator.isCallActive(liveAudioMode, null) -> {
+                            val msg = CallingServiceRestarter.MSG_CALL_ACTIVE_START
+                            localCallingStatus = msg
+                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        }
+                        !ScreenControl.isAccessibilityEnabled(ctx) -> {
+                            val msg = "Accessibility service is disabled — enable Frame in Accessibility settings first."
+                            localCallingStatus = msg
+                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        }
+                        else -> {
+                            localCallingStatus = null
+                            val started = CallingServiceRestarter.start(ctx, dryRun = dryRunCallingRestart)
+                            if (!started) {
+                                val msg = CallingServiceRestarter.lastStatusMessage
+                                    ?: CallingServiceRestarter.MSG_CALL_ACTIVE_START
+                                localCallingStatus = msg
+                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+                if (dryRunCallingRestart) {
+                    SecondaryBtn(btnLabel, enabled = buttonEnabled, onClick = onTap)
+                } else {
+                    PrimaryBtn(btnLabel, enabled = buttonEnabled, onClick = onTap)
+                }
+
+                if (isCallActiveNow) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        CallingServiceRestarter.MSG_CALL_ACTIVE_START,
+                        color = PortalColors.Orange,
+                        fontSize = 13.sp,
+                    )
+                } else if (isRunning) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Restart sequence in progress…",
+                        color = PortalColors.Blue,
+                        fontSize = 13.sp,
+                    )
+                }
+
+                if (!displayStatus.isNullOrBlank() && displayStatus != CallingServiceRestarter.MSG_CALL_ACTIVE_START) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        displayStatus,
+                        color = when {
+                            displayStatus.startsWith("Aborted") ||
+                                displayStatus.startsWith("Failed") ||
+                                displayStatus.startsWith("Timed out") ||
+                                displayStatus.startsWith("Overall timeout") ||
+                                displayStatus.startsWith("Accessibility") -> PortalColors.Orange
+                            displayStatus.startsWith("Dry run complete") ||
+                                displayStatus.startsWith("Calling services restarted") -> PortalColors.Green
+                            else -> PortalColors.TextMuted
+                        },
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            CardFooter("Safely force-stops WhatsApp and Messenger via App Info (no ADB). Portal automatically restarts both services within ~10s.")
         }
 
         val cardScreensaverStatus: @Composable () -> Unit = {
@@ -2252,6 +2473,8 @@ class SettingsActivity : ComponentActivity() {
                 SettingsSection.SYSTEM -> {
                     if (showHeader) IosTopBar("System", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardScreensaverStatus()
+                    cardPostCallIdleDelay()
+                    cardCallingServices()
                     cardSoftwareUpdate()
                     cardRevertUninstall()
                 }
@@ -5149,6 +5372,8 @@ class SettingsActivity : ComponentActivity() {
             SettingSearchEntry("ha_dashboard", "Embedded Home Assistant Dashboard", "Lovelace dashboard with auto-return timer", "home assistant dashboard lovelace url idle timer button", SettingsSection.REMOTE_HA),
             // System
             SettingSearchEntry("screensaver_status", "Screensaver & Protected Mode", "Lock Frame as the Portal screensaver", "screensaver protected mode adb lock dream", SettingsSection.SYSTEM),
+            SettingSearchEntry("post_call_idle_delay", "Post-call idle delay", "Wait time after a call ends before resuming the slideshow", "post call idle delay reset timer reclaim never 45s", SettingsSection.SYSTEM),
+            SettingSearchEntry("calling_services", "Restart Calling (WhatsApp & Messenger)", "Last-resort force-stop via App Info with dry-run mode", "calling whatsapp messenger restart force stop dry run diagnostic", SettingsSection.SYSTEM),
             SettingSearchEntry("software_updates", "Software Updates", "Check GitHub for signed Frame updates", "update version github download install auto check", SettingsSection.SYSTEM),
             SettingSearchEntry("uninstall", "Uninstall Frame", "Remove app and revert Portal to stock", "uninstall remove danger zone revert", SettingsSection.SYSTEM, SettingsSection.UNINSTALL),
         )

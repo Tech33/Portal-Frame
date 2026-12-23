@@ -282,6 +282,9 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_NOW_PLAYING_OPACITY = "now_playing_opacity" // int: 2..100%
         const val KEY_MEDIA_WIDGET_SCALE = "media_widget_scale"
         const val KEY_MEDIA_WIDGET_IDLE_TIMEOUT = "media_widget_idle_timeout" // Long: ms (15000, 30000, 60000, 300000, -1L for Never)
+        const val KEY_POST_CALL_IDLE_RESET_MS = "post_call_idle_reset_ms" // Long: ms (45000..300000, -1L for Never)
+        const val DEFAULT_POST_CALL_IDLE_RESET_MS = 45_000L
+        const val POST_CALL_IDLE_NEVER_MS = -1L
         const val KEY_MEDIA_WIDGET_SHOW_VISUALIZER = "media_widget_show_visualizer"
         const val KEY_DEFAULT_MEDIA_STAGE_MODE = "default_media_stage_mode" // "PILL", "HALF_SPLIT", "FULL"
 

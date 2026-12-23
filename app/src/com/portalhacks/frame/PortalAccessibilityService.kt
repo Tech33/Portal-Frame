@@ -119,10 +119,20 @@ class PortalAccessibilityService : AccessibilityService() {
             mainHandler.removeCallbacks(pollRunnable)
             Log.i(TAG, "disarmed auto-uninstall")
         }
+
+        internal fun applyReportViewIdsFlag(info: AccessibilityServiceInfo?): AccessibilityServiceInfo? {
+            if (info == null) return null
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            return info
+        }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        serviceInfo?.let { info ->
+            serviceInfo = applyReportViewIdsFlag(info)
+            Log.i(TAG, "Applied FLAG_REPORT_VIEW_IDS (flags=0x${info.flags.toString(16)})")
+        }
         ScreensaverGuardService.startIfEnabled(this)
         instance = this
         Log.i(TAG, "PortalAccessibilityService connected and ready")
@@ -160,7 +170,17 @@ class PortalAccessibilityService : AccessibilityService() {
             }
         }
 
-        val root = rootInActiveWindow ?: event?.source ?: return
+        val eventPkg = event?.packageName?.toString()
+        val root = rootInActiveWindow ?: event?.source
+
+        // Forward events while CallingServiceRestarter is explicitly running (including
+        // call-package takeovers so mid-sequence active-call abort triggers immediately).
+        if (CallingServiceRestarter.isRestarting) {
+            CallingServiceRestarter.onAccessibilityEvent(eventPkg, root)
+            return
+        }
+
+        if (root == null) return
         val pkg = (root.packageName ?: event?.packageName)?.toString() ?: ""
 
         // NEVER interact with Frame's own UI through accessibility automation!

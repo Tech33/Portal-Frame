@@ -14,10 +14,75 @@ import android.util.Log
 object IdleReclaimCoordinator {
     private const val TAG = "IdleReclaimCoordinator"
     const val DEFAULT_YIELD_WINDOW_MS = 90_000L
-    const val DEFAULT_IDLE_THRESHOLD_MS = 45_000L
+    const val DEFAULT_IDLE_THRESHOLD_MS = ConfigReceiver.DEFAULT_POST_CALL_IDLE_RESET_MS
+    const val POST_CALL_IDLE_NEVER_MS = ConfigReceiver.POST_CALL_IDLE_NEVER_MS
     const val MIN_RECLAIM_INTERVAL_MS = 5_000L
     const val LAUNCHER_PACKAGE = "com.facebook.alohaapps.launcher"
     private const val WAKE_LOCK_TIMEOUT_MS = 3_000L
+
+    /** Ordered discrete stops for the Settings post-call idle delay slider. */
+    val POST_CALL_IDLE_PRESETS_MS: List<Long> = listOf(
+        45_000L,
+        60_000L,
+        120_000L,
+        180_000L,
+        240_000L,
+        300_000L,
+        POST_CALL_IDLE_NEVER_MS,
+    )
+
+    @JvmStatic
+    fun normalizePostCallIdleDelayMs(rawMs: Long): Long =
+        if (rawMs in POST_CALL_IDLE_PRESETS_MS) rawMs else DEFAULT_IDLE_THRESHOLD_MS
+
+    @JvmStatic
+    fun formatPostCallIdleDelay(delayMs: Long): String = when (normalizePostCallIdleDelayMs(delayMs)) {
+        45_000L -> "45s"
+        60_000L -> "1 min"
+        120_000L -> "2 min"
+        180_000L -> "3 min"
+        240_000L -> "4 min"
+        300_000L -> "5 min"
+        POST_CALL_IDLE_NEVER_MS -> "Never"
+        else -> "45s"
+    }
+
+    @JvmStatic
+    fun postCallIdleDelayToStepIndex(delayMs: Long): Int {
+        val normalized = normalizePostCallIdleDelayMs(delayMs)
+        return POST_CALL_IDLE_PRESETS_MS.indexOf(normalized).coerceAtLeast(0)
+    }
+
+    @JvmStatic
+    fun stepIndexToPostCallIdleDelay(index: Int): Long =
+        POST_CALL_IDLE_PRESETS_MS[index.coerceIn(0, POST_CALL_IDLE_PRESETS_MS.lastIndex)]
+
+    @JvmStatic
+    fun readPostCallIdleDelayMs(context: Context): Long {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val raw = try {
+            prefs.getLong(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, DEFAULT_IDLE_THRESHOLD_MS)
+        } catch (_: ClassCastException) {
+            DEFAULT_IDLE_THRESHOLD_MS
+        }
+        return normalizePostCallIdleDelayMs(raw)
+    }
+
+    @JvmStatic
+    fun writePostCallIdleDelayMs(context: Context, delayMs: Long): Long {
+        val normalized = normalizePostCallIdleDelayMs(delayMs)
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putLong(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, normalized).apply()
+        if (normalized == POST_CALL_IDLE_NEVER_MS) {
+            cancelPendingIdleReset()
+        }
+        return normalized
+    }
+
+    @JvmStatic
+    fun cancelPendingIdleReset() {
+        lastSlideshowPausedMs = 0L
+    }
 
     private val IGNORED_TRANSITION_PACKAGES = setOf(
         "com.android.systemui",
@@ -49,6 +114,9 @@ object IdleReclaimCoordinator {
 
     @Volatile
     var isSettingsResumed: Boolean = false
+
+    @Volatile
+    var isCallingRestartActive: Boolean = false
 
     @Volatile
     var lastSlideshowPausedMs: Long = 0L
@@ -133,7 +201,7 @@ object IdleReclaimCoordinator {
         } else if (wasCallActive) {
             wasCallActive = false
             resetIdleTimer(nowMs)
-            Log.i(TAG, "Call/calling app exited; reset 45s idle timer (nowMs=$nowMs)")
+            Log.i(TAG, "Call/calling app exited; reset post-call idle timer (nowMs=$nowMs)")
         }
         return callNow
     }
@@ -167,14 +235,14 @@ object IdleReclaimCoordinator {
             lastForegroundPackage = LAUNCHER_PACKAGE
             if (exitedCallOrApp) {
                 resetIdleTimer(nowMs)
-                Log.i(TAG, "Returned to launcher from ${prev ?: "active call"}; reset 45s idle timer (nowMs=$nowMs)")
+                Log.i(TAG, "Returned to launcher from ${prev ?: "active call"}; reset post-call idle timer (nowMs=$nowMs)")
             }
             return
         }
         if (wasCallActive) {
             wasCallActive = false
             resetIdleTimer(nowMs)
-            Log.i(TAG, "Exited active call to $pkg; reset 45s idle timer (nowMs=$nowMs)")
+            Log.i(TAG, "Exited active call to $pkg; reset post-call idle timer (nowMs=$nowMs)")
         }
         lastForegroundPackage = pkg
     }
@@ -185,6 +253,7 @@ object IdleReclaimCoordinator {
         lastReclaimAttemptMs = 0L
         isSlideshowResumed = false
         isSettingsResumed = false
+        isCallingRestartActive = false
         lastSlideshowPausedMs = 0L
         wasCallActive = false
         lastForegroundPackage = null
@@ -217,12 +286,14 @@ object IdleReclaimCoordinator {
         isScreenAsleep: Boolean = false,
         isNightClockActive: Boolean = false,
     ): Boolean {
+        if (idleThresholdMs < 0L) return false
         if (!isInteractive) return false
         if (isScreenAsleep) return false
         if (isNightClockActive) return false
         if (nowMs < yieldUntilMs) return false
         if (isSlideshowResumed) return false
         if (isSettingsResumed) return false
+        if (isCallingRestartActive) return false
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) return false
         if (isCallActive(audioMode, foregroundPackage)) return false
         return launcherIdleMs >= idleThresholdMs
@@ -258,6 +329,11 @@ object IdleReclaimCoordinator {
     @JvmStatic
     @JvmOverloads
     fun reclaimSlideshow(context: Context, nowMs: Long = System.currentTimeMillis(), force: Boolean = false): Boolean {
+        if (!force && readPostCallIdleDelayMs(context) == POST_CALL_IDLE_NEVER_MS) {
+            cancelPendingIdleReset()
+            Log.d(TAG, "reclaimSlideshow skipped: post-call idle reset disabled (Never)")
+            return false
+        }
         if (!force && !ScreenControl.isInteractive(context)) {
             Log.d(TAG, "reclaimSlideshow skipped: display is non-interactive (screen off)")
             return false
@@ -276,6 +352,10 @@ object IdleReclaimCoordinator {
         }
         if (!force && isSettingsResumed) {
             Log.d(TAG, "reclaimSlideshow skipped: SettingsActivity is holding screen open")
+            return false
+        }
+        if (!force && isCallingRestartActive) {
+            Log.d(TAG, "reclaimSlideshow skipped: CallingServiceRestarter is active")
             return false
         }
         val audioMode = try {

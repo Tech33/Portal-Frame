@@ -142,4 +142,85 @@ class DreamLaunchNoBounceRobolectricTest {
         onDestroy.invoke(activity)
         assertNull(shadowApp.nextStartedActivity)
     }
+
+    @Test
+    fun `frameDreamService_suppressesLaunchWhenPostCallIdleDelayIsNever`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val shadowApp = Shadows.shadowOf(ctx)
+        IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS)
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        val service = Robolectric.buildService(FrameDreamService::class.java).create().get()
+        service.onDreamingStarted()
+
+        assertNull(
+            "FrameDreamService must not launch SlideshowComposeActivity when post-call idle delay is Never",
+            shadowApp.nextStartedActivity
+        )
+    }
+
+    @Test
+    fun `frameDreamService_suppressesLaunchWhenCallIsActive`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val shadowApp = Shadows.shadowOf(ctx)
+        IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, 45_000L)
+        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        audioManager.mode = android.media.AudioManager.MODE_IN_CALL
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        try {
+            val service = Robolectric.buildService(FrameDreamService::class.java).create().get()
+            service.onDreamingStarted()
+
+            assertNull(
+                "FrameDreamService must not launch SlideshowComposeActivity during an active call",
+                shadowApp.nextStartedActivity
+            )
+        } finally {
+            audioManager.mode = android.media.AudioManager.MODE_NORMAL
+        }
+    }
+
+    @Test
+    fun `frameDreamService_suppressesLaunchBeforePostCallIdleDelayElapses`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val shadowApp = Shadows.shadowOf(ctx)
+        val now = System.currentTimeMillis()
+        IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, 120_000L)
+        IdleReclaimCoordinator.onSlideshowPaused(now - 30_000L)
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        val service = Robolectric.buildService(FrameDreamService::class.java).create().get()
+        service.onDreamingStarted()
+
+        assertNull(
+            "FrameDreamService must defer launching SlideshowComposeActivity until configured idle delay elapses",
+            shadowApp.nextStartedActivity
+        )
+    }
+
+    @Test
+    fun `frameDreamService_launchesAfterPostCallIdleDelayElapses`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val shadowApp = Shadows.shadowOf(ctx)
+        val now = System.currentTimeMillis()
+        IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, 45_000L)
+        IdleReclaimCoordinator.onSlideshowPaused(now - 60_000L)
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        val service = Robolectric.buildService(FrameDreamService::class.java).create().get()
+        service.onDreamingStarted()
+
+        val started = shadowApp.nextStartedActivity
+        assertNotNull("FrameDreamService should launch SlideshowComposeActivity after idle delay elapses", started)
+        assertEquals(SlideshowComposeActivity::class.java.name, started?.component?.className)
+    }
 }
