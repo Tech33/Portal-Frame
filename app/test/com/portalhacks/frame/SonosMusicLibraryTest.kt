@@ -495,10 +495,22 @@ class SonosMusicLibraryTest {
         assertFalse(MediaMonitor.currentState.isPlaying)
         assertEquals(45_000L, MediaMonitor.currentState.positionMs)
 
-        // Now simulate UPnP failure when toggling back to Play -> must revert to paused
-        SonosMonitor.soapTransportForTest = { _, _, _, _, _ -> null }
+        // Now simulate UPnP failure when toggling back to Play -> must revert to paused.
+        // Hold the failing transport call open so we deterministically verify the optimistic
+        // state before the background revert executes (avoids CI race when transport returns null immediately).
+        val playStarted = java.util.concurrent.CountDownLatch(1)
+        val releasePlay = java.util.concurrent.CountDownLatch(1)
+        SonosMonitor.soapTransportForTest = { _, _, _, action, _ ->
+            if (action == "Play") {
+                playStarted.countDown()
+                releasePlay.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            null
+        }
         SonosMonitor.togglePlayPause("192.168.50.11")
-        assertTrue(MediaMonitor.currentState.isPlaying) // optimistic flip
+        assertTrue(playStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(MediaMonitor.currentState.isPlaying) // optimistic flip while UPnP is in flight
+        releasePlay.countDown()
         SonosMonitor.drainExecutorsForTest()
         assertFalse(MediaMonitor.currentState.isPlaying) // reverted on failure
         MediaMonitor.resetForTest()
