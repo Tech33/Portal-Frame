@@ -2,6 +2,7 @@ package com.portalhacks.frame
 
 import android.media.AudioManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
@@ -259,5 +261,240 @@ class IdleReclaimWatchdogRobolectricTest {
             )
         )
         assertNull(Shadows.shadowOf(ctx).nextStartedActivity)
+    }
+
+    @Test
+    fun `isCallActive_and_shouldAutoReclaim_coverAlohaCallPackagesAndMessengerSubstring`() {
+        val callPackages = listOf(
+            "com.facebook.aloha.app.messenger",
+            "com.facebook.aloha.app.whatsapp",
+            "com.facebook.alohaapps.contacts",
+            "com.example.messenger.call",
+        )
+        for (pkg in callPackages) {
+            assertTrue(
+                "Expected isCallActive=true for $pkg",
+                IdleReclaimCoordinator.isCallActive(AudioManager.MODE_NORMAL, pkg)
+            )
+            assertFalse(
+                "Expected shouldAutoReclaim=false for $pkg even when idle >= 45s",
+                IdleReclaimCoordinator.shouldAutoReclaim(
+                    nowMs = 100_000L,
+                    launcherIdleMs = 45_000L,
+                    audioMode = AudioManager.MODE_NORMAL,
+                    foregroundPackage = pkg,
+                )
+            )
+        }
+        assertFalse(
+            IdleReclaimCoordinator.isCallActive(AudioManager.MODE_NORMAL, "com.facebook.alohaapps.launcher")
+        )
+    }
+
+    @Test
+    fun `watchdog_requestsCallYield_whenSlideshowResumedAndCallActive`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        var yieldCount = 0
+        IdleReclaimCoordinator.onCallYieldRequested = { yieldCount++ }
+
+        // Not resumed -> must NOT yield
+        IdleReclaimCoordinator.isSlideshowResumed = false
+        ScreensaverGuardService.tickIdleReclaimWatchdog(
+            ctx = ctx,
+            nowMs = 10_000L,
+            audioModeOverride = AudioManager.MODE_IN_COMMUNICATION,
+            foregroundPackageOverride = "com.facebook.alohaapps.launcher",
+        )
+        assertEquals(0, yieldCount)
+
+        // Resumed + non-call -> must NOT yield
+        IdleReclaimCoordinator.onSlideshowResumed()
+        ScreensaverGuardService.tickIdleReclaimWatchdog(
+            ctx = ctx,
+            nowMs = 10_000L,
+            audioModeOverride = AudioManager.MODE_NORMAL,
+            foregroundPackageOverride = "com.facebook.alohaapps.launcher",
+        )
+        assertEquals(0, yieldCount)
+
+        // Resumed + audio-mode-only call -> MUST yield
+        ScreensaverGuardService.tickIdleReclaimWatchdog(
+            ctx = ctx,
+            nowMs = 10_000L,
+            audioModeOverride = AudioManager.MODE_IN_COMMUNICATION,
+            foregroundPackageOverride = null,
+        )
+        assertEquals(1, yieldCount)
+
+        // Resumed + Aloha Messenger call package in MODE_NORMAL -> MUST yield
+        ScreensaverGuardService.tickIdleReclaimWatchdog(
+            ctx = ctx,
+            nowMs = 10_000L,
+            audioModeOverride = AudioManager.MODE_NORMAL,
+            foregroundPackageOverride = "com.facebook.aloha.app.messenger",
+        )
+        assertEquals(2, yieldCount)
+    }
+
+    @Test
+    fun `accessibilityService_requestsCallYield_onCallWindowStateChangedWhileResumed`() {
+        val service = Robolectric.setupService(PortalAccessibilityService::class.java)
+        var yieldCount = 0
+        IdleReclaimCoordinator.onCallYieldRequested = { yieldCount++ }
+
+        fun sendWindowStateChanged(pkg: String) {
+            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                packageName = pkg
+            }
+            service.onAccessibilityEvent(event)
+            event.recycle()
+        }
+
+        // Not resumed -> must NOT yield
+        IdleReclaimCoordinator.isSlideshowResumed = false
+        sendWindowStateChanged("com.facebook.aloha.app.whatsapp")
+        assertEquals(0, yieldCount)
+
+        // Resumed + launcher -> must NOT yield
+        IdleReclaimCoordinator.onSlideshowResumed()
+        sendWindowStateChanged("com.facebook.alohaapps.launcher")
+        assertEquals(0, yieldCount)
+
+        // Resumed + WhatsApp / Messenger / Contacts -> MUST yield
+        sendWindowStateChanged("com.facebook.aloha.app.whatsapp")
+        assertEquals(1, yieldCount)
+        sendWindowStateChanged("com.facebook.aloha.app.messenger")
+        assertEquals(2, yieldCount)
+        sendWindowStateChanged("com.facebook.alohaapps.contacts")
+        assertEquals(3, yieldCount)
+    }
+
+    @Test
+    fun `watchdog_resets45sIdleTimerAfterExiting120sCall_forAllAlohaCallPackages`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val callPackages = listOf(
+            "com.facebook.aloha.app.whatsapp",
+            "com.facebook.aloha.app.messenger",
+            "com.facebook.alohaapps.contacts",
+        )
+        for (pkg in callPackages) {
+            IdleReclaimCoordinator.resetReclaimState()
+            ScreenControl.markAwake()
+            val pauseMs = 1_000L
+            val exitMs = pauseMs + 120_000L
+            IdleReclaimCoordinator.onSlideshowPaused(nowMs = pauseMs)
+
+            // During the 120s call, watchdog must not reclaim and must mark wasCallActive
+            assertFalse(
+                ScreensaverGuardService.tickIdleReclaimWatchdog(
+                    ctx = ctx,
+                    nowMs = pauseMs + 60_000L,
+                    audioModeOverride = AudioManager.MODE_NORMAL,
+                    foregroundPackageOverride = pkg,
+                )
+            )
+            assertTrue("Expected wasCallActive=true for $pkg", IdleReclaimCoordinator.wasCallActive)
+
+            // Exiting call back to launcher resets the 45s idle timer to exitMs
+            assertFalse(
+                "Must not reclaim immediately (+0ms) after exiting $pkg",
+                ScreensaverGuardService.tickIdleReclaimWatchdog(
+                    ctx = ctx,
+                    nowMs = exitMs,
+                    audioModeOverride = AudioManager.MODE_NORMAL,
+                    foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+                )
+            )
+            assertFalse(IdleReclaimCoordinator.wasCallActive)
+            assertEquals(exitMs, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+            assertFalse(
+                "Must not reclaim at +5s after exiting $pkg",
+                ScreensaverGuardService.tickIdleReclaimWatchdog(
+                    ctx = ctx,
+                    nowMs = exitMs + 5_000L,
+                    audioModeOverride = AudioManager.MODE_NORMAL,
+                    foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+                )
+            )
+            assertFalse(
+                "Must not reclaim at +40s after exiting $pkg",
+                ScreensaverGuardService.tickIdleReclaimWatchdog(
+                    ctx = ctx,
+                    nowMs = exitMs + 40_000L,
+                    audioModeOverride = AudioManager.MODE_NORMAL,
+                    foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+                )
+            )
+            assertTrue(
+                "Must reclaim at +45s after exiting $pkg",
+                ScreensaverGuardService.tickIdleReclaimWatchdog(
+                    ctx = ctx,
+                    nowMs = exitMs + 45_000L,
+                    audioModeOverride = AudioManager.MODE_NORMAL,
+                    foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `onForegroundWindowChanged_resetsOnlyOnRealExitToLauncher_andIgnoresRepeatsAndOverlays`() {
+        val pauseMs = 1_000L
+        IdleReclaimCoordinator.onSlideshowPaused(nowMs = pauseMs)
+
+        // Repeated launcher events while already on launcher do NOT reset timer
+        IdleReclaimCoordinator.onForegroundWindowChanged(
+            packageName = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+            audioMode = AudioManager.MODE_NORMAL,
+            nowMs = 10_000L,
+        )
+        assertEquals(pauseMs, IdleReclaimCoordinator.lastSlideshowPausedMs)
+        IdleReclaimCoordinator.onForegroundWindowChanged(
+            packageName = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+            audioMode = AudioManager.MODE_NORMAL,
+            nowMs = 20_000L,
+        )
+        assertEquals(pauseMs, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+        // System overlays and Frame itself do NOT reset timer or clobber state
+        IdleReclaimCoordinator.onForegroundWindowChanged("com.android.systemui", AudioManager.MODE_NORMAL, 25_000L)
+        IdleReclaimCoordinator.onForegroundWindowChanged("com.portalhacks.frame", AudioManager.MODE_NORMAL, 26_000L)
+        assertEquals(pauseMs, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+        // Exiting a non-Frame foreground app back to launcher resets timer
+        IdleReclaimCoordinator.onForegroundWindowChanged("com.facebook.aloha.app.messenger", AudioManager.MODE_NORMAL, 30_000L)
+        assertTrue(IdleReclaimCoordinator.wasCallActive)
+        IdleReclaimCoordinator.onForegroundWindowChanged(
+            packageName = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+            audioMode = AudioManager.MODE_NORMAL,
+            nowMs = 130_000L,
+        )
+        assertFalse(IdleReclaimCoordinator.wasCallActive)
+        assertEquals(130_000L, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+        // Repeated launcher event after returning does NOT keep pushing the timer forward
+        IdleReclaimCoordinator.onForegroundWindowChanged(
+            packageName = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+            audioMode = AudioManager.MODE_NORMAL,
+            nowMs = 150_000L,
+        )
+        assertEquals(130_000L, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+        // Non-call third-party app exit back to launcher also resets timer
+        IdleReclaimCoordinator.onForegroundWindowChanged("com.spotify.music", AudioManager.MODE_NORMAL, 160_000L)
+        IdleReclaimCoordinator.onForegroundWindowChanged(
+            packageName = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
+            audioMode = AudioManager.MODE_NORMAL,
+            nowMs = 200_000L,
+        )
+        assertEquals(200_000L, IdleReclaimCoordinator.lastSlideshowPausedMs)
+
+        // resetReclaimState clears wasCallActive and lastForegroundPackage
+        IdleReclaimCoordinator.onForegroundWindowChanged("com.facebook.alohaapps.contacts", AudioManager.MODE_NORMAL, 210_000L)
+        assertTrue(IdleReclaimCoordinator.wasCallActive)
+        IdleReclaimCoordinator.resetReclaimState()
+        assertFalse(IdleReclaimCoordinator.wasCallActive)
+        assertNull(IdleReclaimCoordinator.lastForegroundPackage)
     }
 }

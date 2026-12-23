@@ -297,11 +297,6 @@ class ScreensaverGuardService : Service() {
             if (ScreenControl.isAsleep) {
                 return false
             }
-            val nightClockActive = ScreenControl.isNightClockActive(ctx)
-            if (nightClockActive) {
-                return false
-            }
-            val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
             val audioMode = audioModeOverride ?: try {
                 (ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode
                     ?: android.media.AudioManager.MODE_NORMAL
@@ -313,6 +308,23 @@ class ScreensaverGuardService : Service() {
             } catch (_: Exception) {
                 null
             }
+            if (IdleReclaimCoordinator.isSlideshowResumed &&
+                IdleReclaimCoordinator.isCallActive(audioMode, foregroundPackage)
+            ) {
+                Log.i(
+                    TAG,
+                    "IdleReclaim watchdog detected active call while slideshow resumed (fg=${foregroundPackage ?: "unknown"}, audioMode=$audioMode); yielding"
+                )
+                IdleReclaimCoordinator.onCallStateObserved(audioMode, foregroundPackage, nowMs)
+                IdleReclaimCoordinator.requestCallYield()
+                return false
+            }
+            IdleReclaimCoordinator.onCallStateObserved(audioMode, foregroundPackage, nowMs)
+            val nightClockActive = ScreenControl.isNightClockActive(ctx)
+            if (nightClockActive) {
+                return false
+            }
+            val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
             if (!IdleReclaimCoordinator.shouldAutoReclaim(
                     nowMs = nowMs,
                     launcherIdleMs = idleMs,

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -139,6 +140,26 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val audioMode = try {
+                (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                    ?: AudioManager.MODE_NORMAL
+            } catch (_: Exception) {
+                AudioManager.MODE_NORMAL
+            }
+            val eventPkg = event.packageName?.toString()
+            if (IdleReclaimCoordinator.isSlideshowResumed) {
+                if (IdleReclaimCoordinator.isCallActive(audioMode, eventPkg)) {
+                    Log.i(TAG, "Call window state changed (pkg=${eventPkg ?: "unknown"}, audioMode=$audioMode); yielding slideshow")
+                    IdleReclaimCoordinator.onForegroundWindowChanged(eventPkg, audioMode)
+                    IdleReclaimCoordinator.requestCallYield()
+                    return
+                }
+            } else {
+                IdleReclaimCoordinator.onForegroundWindowChanged(eventPkg, audioMode)
+            }
+        }
+
         val root = rootInActiveWindow ?: event?.source ?: return
         val pkg = (root.packageName ?: event?.packageName)?.toString() ?: ""
 

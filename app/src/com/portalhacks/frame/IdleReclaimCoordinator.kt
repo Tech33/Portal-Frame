@@ -16,13 +16,25 @@ object IdleReclaimCoordinator {
     const val DEFAULT_YIELD_WINDOW_MS = 90_000L
     const val DEFAULT_IDLE_THRESHOLD_MS = 45_000L
     const val MIN_RECLAIM_INTERVAL_MS = 5_000L
+    const val LAUNCHER_PACKAGE = "com.facebook.alohaapps.launcher"
     private const val WAKE_LOCK_TIMEOUT_MS = 3_000L
+
+    private val IGNORED_TRANSITION_PACKAGES = setOf(
+        "com.android.systemui",
+        "android",
+    )
 
     private val CALL_PACKAGES = setOf(
         "com.whatsapp",
         "com.facebook.orca",
         "com.facebook.aloha.calling",
+        "com.facebook.aloha.app.messenger",
+        "com.facebook.aloha.app.whatsapp",
+        "com.facebook.alohaapps.contacts",
     )
+
+    @Volatile
+    var onCallYieldRequested: (() -> Unit)? = null
 
     @Volatile
     var yieldUntilMs: Long = 0L
@@ -42,10 +54,20 @@ object IdleReclaimCoordinator {
     var lastSlideshowPausedMs: Long = 0L
         private set
 
+    @Volatile
+    var wasCallActive: Boolean = false
+        private set
+
+    @Volatile
+    var lastForegroundPackage: String? = null
+        private set
+
     @JvmStatic
     fun onSlideshowResumed() {
         isSlideshowResumed = true
         lastSlideshowPausedMs = 0L
+        wasCallActive = false
+        lastForegroundPackage = null
     }
 
     @JvmStatic
@@ -83,12 +105,90 @@ object IdleReclaimCoordinator {
     }
 
     @JvmStatic
+    fun requestCallYield() {
+        onCallYieldRequested?.invoke()
+    }
+
+    @JvmStatic
+    fun resetIdleTimer(nowMs: Long = System.currentTimeMillis()) {
+        if (!isSlideshowResumed) {
+            lastSlideshowPausedMs = nowMs
+        }
+    }
+
+    /**
+     * Tracks active-call transitions observed by the watchdog.
+     * When a call transitions from active (`true`) to inactive (`false`), resets the
+     * idle timer baseline to [nowMs] so the slideshow waits a full 45s after hangup.
+     */
+    @JvmStatic
+    fun onCallStateObserved(
+        audioMode: Int,
+        foregroundPackage: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val callNow = isCallActive(audioMode, foregroundPackage)
+        if (callNow) {
+            wasCallActive = true
+        } else if (wasCallActive) {
+            wasCallActive = false
+            resetIdleTimer(nowMs)
+            Log.i(TAG, "Call/calling app exited; reset 45s idle timer (nowMs=$nowMs)")
+        }
+        return callNow
+    }
+
+    /**
+     * Tracks `TYPE_WINDOW_STATE_CHANGED` transitions from [PortalAccessibilityService].
+     * Resets the idle timer baseline only when transitioning out of a call or non-Frame
+     * foreground app back to the launcher — never on repeated launcher events or
+     * transient system overlays.
+     */
+    @JvmStatic
+    fun onForegroundWindowChanged(
+        packageName: String?,
+        audioMode: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val pkg = packageName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        if (PortalAccessibilityService.isFramePackage(pkg) || pkg in IGNORED_TRANSITION_PACKAGES) {
+            return
+        }
+        val callNow = isCallActive(audioMode, pkg)
+        if (callNow) {
+            wasCallActive = true
+            lastForegroundPackage = pkg
+            return
+        }
+        if (pkg == LAUNCHER_PACKAGE) {
+            val prev = lastForegroundPackage
+            val exitedCallOrApp = wasCallActive || (prev != null && prev != LAUNCHER_PACKAGE)
+            wasCallActive = false
+            lastForegroundPackage = LAUNCHER_PACKAGE
+            if (exitedCallOrApp) {
+                resetIdleTimer(nowMs)
+                Log.i(TAG, "Returned to launcher from ${prev ?: "active call"}; reset 45s idle timer (nowMs=$nowMs)")
+            }
+            return
+        }
+        if (wasCallActive) {
+            wasCallActive = false
+            resetIdleTimer(nowMs)
+            Log.i(TAG, "Exited active call to $pkg; reset 45s idle timer (nowMs=$nowMs)")
+        }
+        lastForegroundPackage = pkg
+    }
+
+    @JvmStatic
     fun resetReclaimState() {
         yieldUntilMs = 0L
         lastReclaimAttemptMs = 0L
         isSlideshowResumed = false
         isSettingsResumed = false
         lastSlideshowPausedMs = 0L
+        wasCallActive = false
+        lastForegroundPackage = null
+        onCallYieldRequested = null
     }
 
     @JvmStatic
@@ -100,7 +200,10 @@ object IdleReclaimCoordinator {
             return true
         }
         val pkg = foregroundPackage?.trim()?.lowercase() ?: return false
-        return pkg in CALL_PACKAGES || pkg.contains("whatsapp") || pkg.contains("calling")
+        return pkg in CALL_PACKAGES ||
+            pkg.contains("whatsapp") ||
+            pkg.contains("calling") ||
+            pkg.contains("messenger")
     }
 
     @JvmStatic

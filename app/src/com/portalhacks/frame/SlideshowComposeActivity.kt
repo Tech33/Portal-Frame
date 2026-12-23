@@ -1369,6 +1369,49 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
     }
 
+    private val callYieldCallback: () -> Unit = {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            yieldForActiveCall()
+        } else {
+            handler.post { yieldForActiveCall() }
+        }
+    }
+
+    private fun currentAudioMode(): Int = try {
+        (getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.mode
+            ?: android.media.AudioManager.MODE_NORMAL
+    } catch (_: Exception) {
+        android.media.AudioManager.MODE_NORMAL
+    }
+
+    private fun currentForegroundPackage(): String? = try {
+        PortalAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+    } catch (_: Exception) {
+        null
+    }
+
+    internal fun yieldForActiveCall() {
+        Log.i(TAG, "yieldForActiveCall: yielding immediately to active call/Self View")
+        if (IdleReclaimCoordinator.onCallYieldRequested === callYieldCallback) {
+            IdleReclaimCoordinator.onCallYieldRequested = null
+        }
+        IdleReclaimCoordinator.onSlideshowPaused()
+        if (::controller.isInitialized) {
+            controller.stop()
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        @Suppress("DEPRECATION")
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
+        moveTaskToBack(true)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -1381,6 +1424,8 @@ class SlideshowComposeActivity : ComponentActivity() {
                     or View.SYSTEM_UI_FLAG_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 )
+        } else if (IdleReclaimCoordinator.isCallActive(currentAudioMode(), currentForegroundPackage())) {
+            yieldForActiveCall()
         }
     }
 
@@ -1396,7 +1441,12 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (IdleReclaimCoordinator.isCallActive(currentAudioMode(), currentForegroundPackage())) {
+            yieldForActiveCall()
+            return
+        }
         IdleReclaimCoordinator.onSlideshowResumed()
+        IdleReclaimCoordinator.onCallYieldRequested = callYieldCallback
         SendspinManager.ensureConnected(this)
         val interactive = ScreenControl.isInteractive(this)
         if (!interactive) {
@@ -1503,6 +1553,9 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (IdleReclaimCoordinator.onCallYieldRequested === callYieldCallback) {
+            IdleReclaimCoordinator.onCallYieldRequested = null
+        }
         IdleReclaimCoordinator.onSlideshowPaused()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(false)
@@ -1510,7 +1563,8 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
         @Suppress("DEPRECATION")
         window.clearFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
         flipWebView?.onPause()
@@ -1528,6 +1582,9 @@ class SlideshowComposeActivity : ComponentActivity() {
     private fun cleanupActivityResources() {
         if (isCleanedUp) return
         isCleanedUp = true
+        if (IdleReclaimCoordinator.onCallYieldRequested === callYieldCallback) {
+            IdleReclaimCoordinator.onCallYieldRequested = null
+        }
 
         SonosMonitor.removeStateListener(sonosStateListener)
         MediaMonitor.removeListener(clockMediaListener)
