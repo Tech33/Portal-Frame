@@ -59,11 +59,20 @@ import java.util.Locale
  *
  * This is the screensaver target ([FrameDreamService] launches it).
  */
+sealed interface PortalScreenMode {
+    data object Slideshow : PortalScreenMode
+    data class NativeClock(val fromNightSchedule: Boolean) : PortalScreenMode
+    data object WebViewFlipClock : PortalScreenMode
+    data object HaDashboard : PortalScreenMode
+}
+
 class SlideshowComposeActivity : ComponentActivity() {
 
     private lateinit var loader: ImageLoader
     private lateinit var controller: SlideshowController
     private var flipWebView: WebView? = null
+    private var nativeClockHost: NativeClockHostView? = null
+    internal var currentScreenMode: PortalScreenMode = PortalScreenMode.Slideshow
     internal var showSpeakerPicker by mutableStateOf(false)
     internal var showMusicLibrary by mutableStateOf(false)
     internal var pendingGroupMemberIds by mutableStateOf<Set<String>>(emptySet())
@@ -113,6 +122,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private var currentAlbums: List<String> = emptyList()
     private var currentIds: List<String> = ArrayList()
+    private var manualClockOnly = false
     private var lowLightClockOnly = false
     private var scheduledClockOnly = false
     private var noPresenceClockOnly = false
@@ -249,8 +259,19 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
     }
 
+    private val clockMediaListener = object : MediaMonitor.Listener {
+        override fun onMediaStateChanged(state: MediaMonitor.State) {
+            nativeClockHost?.updateMedia(state)
+        }
+    }
+
     private fun isClockModeActive(): Boolean =
-        (flipWebView?.visibility == View.VISIBLE) || controller.isClockOnly() || lowLightClockOnly || scheduledClockOnly || noPresenceClockOnly
+        (currentScreenMode is PortalScreenMode.NativeClock) ||
+            (currentScreenMode is PortalScreenMode.WebViewFlipClock) ||
+            manualClockOnly ||
+            lowLightClockOnly ||
+            scheduledClockOnly ||
+            noPresenceClockOnly
 
     private fun handleIncomingBroadcastMessage(msg: String, fromPoller: Boolean = false) {
         val trimmed = msg.trim()
@@ -668,9 +689,47 @@ class SlideshowComposeActivity : ComponentActivity() {
             onDismissOverlaysRequested = {
                 dismissOverlays()
             }
+            onRequestManualClockOnly = {
+                manualClockOnly = true
+                applyScreenMode(PortalScreenMode.NativeClock(fromNightSchedule = false))
+            }
+            onWeatherUpdated = { weather ->
+                nativeClockHost?.updateWeather(weather)
+            }
         }
         SonosMonitor.addStateListener(sonosStateListener)
+        MediaMonitor.addListener(clockMediaListener)
         root.addView(slideshowContainer)
+
+        val clockHost = NativeClockHostView(this).apply {
+            onExitClicked = { fromNightSchedule ->
+                manualClockOnly = false
+                lowLightClockOnly = false
+                noPresenceClockOnly = false
+                if (fromNightSchedule) {
+                    val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                    val start = prefs.getInt(
+                        ConfigReceiver.KEY_NIGHT_CLOCK_START_MIN,
+                        ConfigReceiver.DEFAULT_NIGHT_CLOCK_START_MIN,
+                    )
+                    val end = prefs.getInt(
+                        ConfigReceiver.KEY_NIGHT_CLOCK_END_MIN,
+                        ConfigReceiver.DEFAULT_NIGHT_CLOCK_END_MIN,
+                    )
+                    NightClockDismissal.dismissForCurrentWindow(prefs, Calendar.getInstance(), start, end)
+                    scheduledClockOnly = false
+                }
+                applyScreenMode(PortalScreenMode.Slideshow)
+            }
+            onDisableNightClicked = {
+                val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, false).apply()
+                scheduledClockOnly = false
+                applyScreenMode(PortalScreenMode.Slideshow)
+            }
+        }
+        nativeClockHost = clockHost
+        root.addView(clockHost)
 
         // 2. Build the WebView for the Immortal Flip clock style (hidden by default)
         val webView = WebView(this).apply {
@@ -1471,6 +1530,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         isCleanedUp = true
 
         SonosMonitor.removeStateListener(sonosStateListener)
+        MediaMonitor.removeListener(clockMediaListener)
         if (::controller.isInitialized) {
             controller.release()
         }
@@ -1589,44 +1649,75 @@ class SlideshowComposeActivity : ComponentActivity() {
     }
 
     private fun applyClockOnlyMode() {
+        if (currentScreenMode is PortalScreenMode.HaDashboard || haContainer?.visibility == View.VISIBLE) {
+            return
+        }
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-        val clockOnlyActive = lowLightClockOnly || scheduledClockOnly || noPresenceClockOnly
+        val clockOnlyActive = manualClockOnly || lowLightClockOnly || scheduledClockOnly || noPresenceClockOnly
         val useFlipForNight = prefs.getBoolean(ConfigReceiver.KEY_CLOCK_FLIP, ConfigReceiver.DEFAULT_CLOCK_FLIP)
 
         if (clockOnlyActive) {
+            val targetMode = if (useFlipForNight) {
+                PortalScreenMode.WebViewFlipClock
+            } else {
+                PortalScreenMode.NativeClock(fromNightSchedule = scheduledClockOnly)
+            }
+            applyScreenMode(targetMode)
+        } else {
+            applyScreenMode(PortalScreenMode.Slideshow)
+        }
+    }
+
+    internal fun applyScreenMode(mode: PortalScreenMode) {
+        currentScreenMode = mode
+        if (mode !is PortalScreenMode.Slideshow) {
             dismissOverlays()
-            // Proactively sweep 100% photo bitmap cache to drop RAM to <25MB during night/clock mode
             if (::loader.isInitialized) {
                 loader.clearMemory()
             }
             AlbumCache.clearMemCache()
             System.gc()
-            if (useFlipForNight) {
-                // Show WebView Flip Clock (hide slideshow completely to prevent any photo bleed)
-                slideshowContainer?.visibility = View.GONE
-                controller.setClockOnly(false)
-                controller.blank()
+            if (::controller.isInitialized) {
                 controller.stop()
-                flipWebView?.visibility = View.VISIBLE
-                flipWebView?.onResume()
-            } else {
-                // Show Classic Native Clock
+            }
+        }
+
+        when (mode) {
+            PortalScreenMode.Slideshow -> {
+                nativeClockHost?.hide()
                 flipWebView?.visibility = View.GONE
                 flipWebView?.onPause()
+                haContainer?.visibility = View.GONE
                 slideshowContainer?.visibility = View.VISIBLE
-                if (!controller.running) {
+                if (::controller.isInitialized && !controller.running) {
                     controller.start()
                 }
-                controller.setClockOnly(true)
             }
-        } else {
-            // Normal Slideshow Mode
-            flipWebView?.visibility = View.GONE
-            flipWebView?.onPause()
-            slideshowContainer?.visibility = View.VISIBLE
-            controller.setClockOnly(false)
-            if (!controller.running) {
-                controller.start()
+            is PortalScreenMode.NativeClock -> {
+                slideshowContainer?.visibility = View.GONE
+                flipWebView?.visibility = View.GONE
+                flipWebView?.onPause()
+                haContainer?.visibility = View.GONE
+                val weather = if (::controller.isInitialized) controller.currentWeather() else null
+                nativeClockHost?.show(
+                    fromNightSchedule = mode.fromNightSchedule,
+                    weather = weather,
+                    mediaState = MediaMonitor.currentState,
+                )
+            }
+            PortalScreenMode.WebViewFlipClock -> {
+                slideshowContainer?.visibility = View.GONE
+                nativeClockHost?.hide()
+                haContainer?.visibility = View.GONE
+                flipWebView?.visibility = View.VISIBLE
+                flipWebView?.onResume()
+            }
+            PortalScreenMode.HaDashboard -> {
+                slideshowContainer?.visibility = View.GONE
+                nativeClockHost?.hide()
+                flipWebView?.visibility = View.GONE
+                flipWebView?.onPause()
+                haContainer?.visibility = View.VISIBLE
             }
         }
     }
@@ -1648,7 +1739,8 @@ class SlideshowComposeActivity : ComponentActivity() {
         val now = Calendar.getInstance()
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val wasNight = scheduledClockOnly
-        scheduledClockOnly = isMinuteInRange(minute, start, end)
+        val inRange = isMinuteInRange(minute, start, end)
+        scheduledClockOnly = inRange && !NightClockDismissal.isDismissedForCurrentWindow(prefs, now, start, end)
         if (wasNight && !scheduledClockOnly && ScreenControl.isInteractive(this)) {
             surfacePendingUpdateIfAny()
         }
@@ -1906,5 +1998,45 @@ class SlideshowComposeActivity : ComponentActivity() {
                 s1 == s2 && h1 == h2 && p1 == p2
             }.getOrDefault(false)
         }
+    }
+}
+
+internal object NightClockDismissal {
+    const val KEY_DISMISSED_WINDOW = "night_clock_dismissed_window"
+
+    fun currentWindowKey(now: Calendar, startMin: Int, endMin: Int): String {
+        val cal = (now.clone() as Calendar)
+        val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        if (startMin > endMin && minute < endMin) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d_%d_%d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH),
+            startMin,
+            endMin,
+        )
+    }
+
+    fun isDismissedForCurrentWindow(
+        prefs: android.content.SharedPreferences,
+        now: Calendar,
+        startMin: Int,
+        endMin: Int,
+    ): Boolean {
+        val saved = prefs.getString(KEY_DISMISSED_WINDOW, null) ?: return false
+        return saved == currentWindowKey(now, startMin, endMin)
+    }
+
+    fun dismissForCurrentWindow(
+        prefs: android.content.SharedPreferences,
+        now: Calendar,
+        startMin: Int,
+        endMin: Int,
+    ) {
+        prefs.edit().putString(KEY_DISMISSED_WINDOW, currentWindowKey(now, startMin, endMin)).apply()
     }
 }

@@ -159,7 +159,7 @@ class SonosSpeakerAndLibraryRobolectricTest {
         // 2. Re-open overlays, then activate screensaver / ambient clock-only mode -> dismisses overlays
         showSpeakerPicker = true
         showMusicLibrary = true
-        controller.setClockOnly(true)
+        controller.onDismissOverlaysRequested?.invoke()
         assertFalse(showSpeakerPicker)
         assertFalse(showMusicLibrary)
     }

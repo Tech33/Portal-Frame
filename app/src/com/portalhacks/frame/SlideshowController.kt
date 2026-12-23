@@ -123,10 +123,9 @@ class SlideshowController(
     private val info: TextView
     private val clock: TextView
     private val clockBox: LinearLayout
-    private val bigClock: FlipClockView // centered, animated flip clock for low-light mode
-    private val bigDate: TextView
-    private val clockOnlyBox: LinearLayout
-    private val clockExit: TextView
+    var onRequestManualClockOnly: (() -> Unit)? = null
+    internal var onWeatherUpdated: ((Weather.Now?) -> Unit)? = null
+    internal fun currentWeather(): Weather.Now? = weather
     private val broadcastBanner: TextView
     private val dateLine: TextView
     private val clockEditHint: TextView // "drag/pinch/tap" hint shown while editing the clock
@@ -492,10 +491,6 @@ class SlideshowController(
                 clockBox.translationX = clockDx * reqW + shiftX
                 clockBox.translationY = clockDy * reqH + shiftY
             }
-            if (clockOnlyBox.visibility == View.VISIBLE) {
-                clockOnlyBox.translationX = clockOnlyDx * reqW + shiftX
-                clockOnlyBox.translationY = clockOnlyDy * reqH + shiftY
-            }
             handler.postDelayed(this, 900_000L) // every 15 minutes
         }
     }
@@ -849,68 +844,6 @@ class SlideshowController(
             FrameLayout.LayoutParams.MATCH_PARENT,
         )
 
-        // Centered, larger, weather-less clock for low-light "clock only" mode — a touch
-        // dimmer than the overlay clock. Hidden until setClockOnly(true).
-        bigClock = FlipClockView(context, Ui.clockFace(context), Ui.medium(context))
-        bigDate = TextView(context)
-        bigDate.setTextColor(0xFF9AA0AE.toInt())
-        bigDate.typeface = Ui.medium(context)
-        bigDate.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-        bigDate.gravity = Gravity.CENTER_HORIZONTAL
-        bigDate.setShadowLayer(8f, 0f, 1f, Color.BLACK)
-        bigDate.setSingleLine(true)
-        clockOnlyBox = LinearLayout(context)
-        clockOnlyBox.orientation = LinearLayout.VERTICAL
-        clockOnlyBox.gravity = Gravity.CENTER_HORIZONTAL
-        clockOnlyBox.clipChildren = false
-        clockOnlyBox.clipToPadding = false
-        clockOnlyBox.addView(
-            bigClock,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-        val bdlp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-        )
-        bdlp.topMargin = Ui.dp(context, 4f)
-        clockOnlyBox.addView(bigDate, bdlp)
-        // Full-width box so the centered clock never clips; vertically centred on screen.
-        val colp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-        )
-        colp.gravity = Gravity.CENTER_VERTICAL
-        clockOnlyBox.layoutParams = colp
-        clockOnlyBox.visibility = View.GONE
-
-        clockExit = TextView(context).apply {
-            text = "✕ Exit"
-            setTextColor(Color.WHITE)
-            typeface = Ui.medium(context)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            gravity = Gravity.CENTER
-            background = Ui.roundRect(0x77000000, Ui.dp(context, 22f)).apply {
-                setStroke(Ui.dp(context, 1f), 0x55FFFFFF)
-            }
-            setPadding(Ui.dp(context, 26f), Ui.dp(context, 12f), Ui.dp(context, 26f), Ui.dp(context, 12f))
-            visibility = View.GONE
-            elevation = Ui.dp(context, 50f).toFloat()
-            clipToOutline = true
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onDismiss?.run() }
-        }
-        val exp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            topMargin = Ui.dp(context, 24f)
-            leftMargin = Ui.dp(context, 24f)
-            marginStart = Ui.dp(context, 24f)
-        }
-        clockExit.layoutParams = exp
-
         broadcastBanner = TextView(context).apply {
             setTextColor(Color.WHITE)
             typeface = Ui.medium(context)
@@ -1001,7 +934,7 @@ class SlideshowController(
             text = "🙈 Privacy"
             setOnClickListener {
                 hideActionMenu()
-                setClockOnly(true)
+                onRequestManualClockOnly?.invoke()
             }
         }
         actionMenuCard.addView(actionMenuPrivacy)
@@ -1181,7 +1114,7 @@ class SlideshowController(
         root.addView(twistHost)
 
         twistHost.addView(slideshowViewport)
-        twistHost.addView(clockOnlyBox)
+
         twistHost.addView(clockEditHint)
         twistHost.addView(buildTouchOverlay())
         initPlayButton()
@@ -1189,7 +1122,7 @@ class SlideshowController(
         initMusicPickerOverlay()
         initNowPlaying()
         initNowPlayingStage()
-        twistHost.addView(clockExit)
+
         twistHost.addView(musicShortcutsContainer)
         twistHost.addView(nowPlayingCard)
         twistHost.addView(playButtonOverlay)
@@ -1211,7 +1144,6 @@ class SlideshowController(
         SonosMonitor.onSpeakersDiscovered = { handler.post { updateOverlayShortcuts() } }
         clockBox.post { applyClockTransformNow() } // apply saved position/size once laid out
         dateLine.post { applyDateTransformNow() } // apply saved date position/size once laid out
-        clockOnlyBox.post { applyClockOnlyTransformNow() }
 
         // Run clock/night + weather + shimmer from the start so they're alive even
         // during the initial "Loading…" wait before the first photo arrives.
@@ -6843,16 +6775,6 @@ class SlideshowController(
         clockOnlyDx = p.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DX, ConfigReceiver.DEFAULT_CLOCK_ONLY_DX)
         clockOnlyDy = p.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DY, ConfigReceiver.DEFAULT_CLOCK_ONLY_DY)
         clockOnlyScale = p.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_SCALE, ConfigReceiver.DEFAULT_CLOCK_ONLY_SCALE)
-        clockOnlyBox.post { applyClockOnlyTransformNow() }
-    }
-
-    private fun applyClockOnlyTransformNow() {
-        clockOnlyBox.pivotX = clockOnlyBox.width / 2f
-        clockOnlyBox.pivotY = clockOnlyBox.height / 2f
-        clockOnlyBox.scaleX = clockOnlyScale
-        clockOnlyBox.scaleY = clockOnlyScale
-        clockOnlyBox.translationX = clockOnlyDx * reqW
-        clockOnlyBox.translationY = clockOnlyDy * reqH
     }
 
     private fun persistClockOnlyTransform() {
@@ -6890,15 +6812,6 @@ class SlideshowController(
 
     /** True if (x,y) in root coords falls on the clock (its scaled bounds, padded for easy grab). */
     private fun isOnClock(x: Float, y: Float): Boolean {
-        if (clockOnly) {
-            if (clockOnlyBox.width == 0) return false
-            val pad = Ui.dp(context, 24f)
-            val cx = clockOnlyBox.left + clockOnlyBox.translationX + clockOnlyBox.width / 2f
-            val cy = clockOnlyBox.top + clockOnlyBox.translationY + clockOnlyBox.height / 2f
-            val halfW = clockOnlyBox.width / 2f * clockOnlyScale + pad
-            val halfH = clockOnlyBox.height / 2f * clockOnlyScale + pad
-            return x >= cx - halfW && x <= cx + halfW && y >= cy - halfH && y <= cy + halfH
-        }
         if (clockBox.width == 0) return false
         val pad = Ui.dp(context, 24f)
         val cx = clockBox.left + clockBox.translationX + clockBox.width / 2f
@@ -6927,14 +6840,8 @@ class SlideshowController(
 
     private fun enterClockEdit() {
         editingClock = true
-        if (clockOnly) {
-            clockOnlyBox.background = Ui.roundRect(0x33000000, Ui.dp(context, 14f)).apply {
-                setStroke(Ui.dp(context, 2f), Ui.BLUE)
-            }
-        } else {
-            clockBox.background = Ui.roundRect(0x33000000, Ui.dp(context, 14f)).apply {
-                setStroke(Ui.dp(context, 2f), Ui.BLUE)
-            }
+        clockBox.background = Ui.roundRect(0x33000000, Ui.dp(context, 14f)).apply {
+            setStroke(Ui.dp(context, 2f), Ui.BLUE)
         }
         clockEditHint.animate().cancel()
         clockEditHint.text = "Drag to move · pinch to resize · tap to finish"
@@ -6944,13 +6851,8 @@ class SlideshowController(
 
     private fun exitClockEdit() {
         editingClock = false
-        if (clockOnly) {
-            clockOnlyBox.background = null
-            persistClockOnlyTransform()
-        } else {
-            clockBox.background = null
-            persistClockTransform()
-        }
+        clockBox.background = null
+        persistClockTransform()
         clockEditHint.animate().cancel()
         clockEditHint.visibility = View.GONE
         clockEditHint.alpha = 1f
@@ -7318,7 +7220,7 @@ class SlideshowController(
             isFocusable = true
             setOnClickListener {
                 resumeSlideshow()
-                setClockOnly(true)
+                onRequestManualClockOnly?.invoke()
             }
         }
         bottomControlDock.addView(settingsBtn)
@@ -7652,20 +7554,6 @@ class SlideshowController(
 
     /** Move the clock by a touch delta, clamped so its centre stays on screen. */
     private fun dragClockBy(dx: Float, dy: Float) {
-        if (clockOnly) {
-            val baseCx = clockOnlyBox.left + clockOnlyBox.width / 2f
-            val baseCy = clockOnlyBox.top + clockOnlyBox.height / 2f
-            val edge = Ui.dp(context, 8f).toFloat()
-            val w = if (reqW > 0) reqW.toFloat() else clockOnlyBox.rootView.width.toFloat()
-            val h = if (reqH > 0) reqH.toFloat() else clockOnlyBox.rootView.height.toFloat()
-            val tx = (clockOnlyBox.translationX + dx).coerceIn(edge - baseCx, w - edge - baseCx)
-            val ty = (clockOnlyBox.translationY + dy).coerceIn(edge - baseCy, h - edge - baseCy)
-            clockOnlyBox.translationX = tx
-            clockOnlyBox.translationY = ty
-            if (w > 0) clockOnlyDx = tx / w
-            if (h > 0) clockOnlyDy = ty / h
-            return
-        }
         val baseCx = clockBox.left + clockBox.width / 2f
         val baseCy = clockBox.top + clockBox.height / 2f
         val edge = Ui.dp(context, 8f).toFloat()
@@ -7680,13 +7568,6 @@ class SlideshowController(
     }
 
     private fun applyClockScale() {
-        if (clockOnly) {
-            clockOnlyBox.pivotX = clockOnlyBox.width / 2f
-            clockOnlyBox.pivotY = clockOnlyBox.height / 2f
-            clockOnlyBox.scaleX = clockOnlyScale
-            clockOnlyBox.scaleY = clockOnlyScale
-            return
-        }
         clockBox.pivotX = clockBox.width / 2f
         clockBox.pivotY = clockBox.height / 2f
         clockBox.scaleX = clockScale
@@ -7916,15 +7797,10 @@ class SlideshowController(
                             } else if (abs(dx) < TAP_SLOP && abs(dy) < TAP_SLOP &&
                                 dt < TAP_TIMEOUT_MS
                             ) {
-                                if (clockOnly) {
-                                    // In low-light clock mode, center tap returns to photos
-                                    setClockOnly(false)
+                                if (slideshowPaused) {
+                                    resumeSlideshow()
                                 } else {
-                                    if (slideshowPaused) {
-                                        resumeSlideshow()
-                                    } else {
-                                        pauseSlideshow()
-                                    }
+                                    pauseSlideshow()
                                 }
                             }
                         }
@@ -8242,9 +8118,7 @@ class SlideshowController(
     }
 
     /**
-     * Low-light "clock only" mode: a black screen showing just the clock (photos paused).
-     * Mirrors the Portal night-mode "only show clock in low light" behaviour. Driven by
-     * the ambient light sensor in [SlideshowComposeActivity].
+     * Low-light "clock only" mode: now hosted by [NativeClockHostView] via [PortalScreenMode].
      */
     fun setBroadcastMessage(msg: String) {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
@@ -8297,50 +8171,7 @@ class SlideshowController(
         }
     }
 
-    fun setClockOnly(on: Boolean) {
-        if (clockOnly == on) {
-            return
-        }
-        clockOnly = on
-        if (on) {
-            handler.removeCallbacks(autoTick) // pause advancing
-            shimmer.stopSweep()
-            blank() // photos -> black
-            applyClockOnlyTransform()
-            clockBox.visibility = View.GONE // hide the bottom overlay clock
-            broadcastBanner.visibility = View.GONE
-            if (::musicShortcutsContainer.isInitialized) musicShortcutsContainer.visibility = View.GONE
-            setVolumeDrawerExpanded(false)
-            dismissMediaStage(immediate = true)
-            onDismissOverlaysRequested?.invoke()
-            nowPlayingCard.visibility = View.GONE
-            clockOnlyBox.visibility = View.VISIBLE // big centered clock instead
-            clockExit.visibility = View.VISIBLE
-            clockExit.bringToFront()
-            startClock() // ensure ticking + populate the big clock now
-        } else {
-            clockOnlyBox.visibility = View.GONE
-            clockExit.visibility = View.GONE
-            updateOverlayShortcuts()
-            if (!shimmerHidden) {
-                shimmer.startSweep()
-            }
-            clockBox.visibility = if (showClock) View.VISIBLE else View.GONE
-            if (MediaMonitor.currentState.isPlaying) {
-                nowPlayingCard.visibility = View.VISIBLE
-            }
-            val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-            val lastMsg = prefs.getString("last_broadcast_msg", "") ?: ""
-            if (lastMsg.isNotEmpty()) {
-                setBroadcastMessage(lastMsg)
-            }
-            if (running && items.isNotEmpty()) {
-                showImmediate(index) // resume photos + auto-advance
-            }
-        }
-    }
 
-    fun isClockOnly(): Boolean = clockOnly
 
     private val hideBannerRunnable = Runnable {
         broadcastBanner.animate().alpha(0f).setDuration(600).withEndAction {
@@ -9225,12 +9056,6 @@ class SlideshowController(
         val time = timeFmt.format(c.time)
         val date = dateFmt.format(c.time)
         // Centered low-light clock (no weather) — kept current even when the overlay is off.
-        bigClock.setTime(
-            c.get(Calendar.HOUR_OF_DAY),
-            c.get(Calendar.MINUTE),
-            use24Hour,
-        )
-        bigDate.text = buildBigDateLine(c, weather)
         if (::fullStageClockTimeView.isInitialized) {
             fullStageClockTimeView.text = time
             fullStageClockDateView.text = buildClockStatusLine(date)
@@ -9278,10 +9103,28 @@ class SlideshowController(
         return sb
     }
 
-    private fun buildBigDateLine(c: Calendar, w: Weather.Now?): String {
+    private fun buildBigDateLine(c: Calendar, w: Weather.Now?): SpannableStringBuilder {
         val date = bigDateFmt.format(c.time)
-        val base = if (w == null) date else "$date  ${w.temp}°  ${w.summary()}"
-        return base + getBatterySuffix()
+        val sb = SpannableStringBuilder()
+        val showBattery = prefs.getBoolean(ConfigReceiver.KEY_BATTERY, ConfigReceiver.DEFAULT_BATTERY)
+        if (showBattery && batteryLevel >= 0) {
+            val batDrawable = BatteryPillDrawable(batteryLevel, batteryIsCharging)
+            val dpW = Ui.dp(context, 22f)
+            val dpH = Ui.dp(context, 11f)
+            batDrawable.setBounds(0, 0, dpW, dpH)
+            sb.append(" ")
+            sb.setSpan(ImageSpan(batDrawable, ImageSpan.ALIGN_CENTER), 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (batteryIsCharging) {
+                sb.append(" ⚡$batteryLevel% | ")
+            } else {
+                sb.append(" $batteryLevel% | ")
+            }
+        }
+        sb.append(date)
+        if (w != null) {
+            sb.append("  ${w.temp}°  ${w.summary()}")
+        }
+        return sb
     }
 
     /**
@@ -9374,6 +9217,7 @@ class SlideshowController(
             val now = Weather.fetch(fahrenheit, context) ?: return@execute
             handler.post {
                 weather = now
+                onWeatherUpdated?.invoke(now)
                 updateClock()
             }
         }
@@ -9722,7 +9566,7 @@ class SlideshowController(
         }
     }
 
-    private class FlipClockView(
+    internal class FlipClockView(
         c: Context,
         digitTypeface: android.graphics.Typeface,
         labelTypeface: android.graphics.Typeface,
