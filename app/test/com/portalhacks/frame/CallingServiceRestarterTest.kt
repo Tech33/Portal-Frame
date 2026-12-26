@@ -422,21 +422,21 @@ class CallingServiceRestarterTest {
 
         assertFalse(
             IdleReclaimCoordinator.shouldAutoReclaim(
-                nowMs = 120_000L,
-                launcherIdleMs = 119_000L,
+                nowMs = 130_000L,
+                launcherIdleMs = 125_000L,
                 audioMode = AudioManager.MODE_NORMAL,
                 foregroundPackage = CallingServiceRestarter.SETTINGS_PACKAGE,
             )
         )
-        assertFalse(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 120_000L))
+        assertFalse(IdleReclaimCoordinator.reclaimSlideshow(ctx, nowMs = 130_000L))
 
         // Clearing via reset restores normal reclaim eligibility
         CallingServiceRestarter.resetForTesting()
         assertFalse(IdleReclaimCoordinator.isCallingRestartActive)
         assertTrue(
             IdleReclaimCoordinator.shouldAutoReclaim(
-                nowMs = 120_000L,
-                launcherIdleMs = 119_000L,
+                nowMs = 130_000L,
+                launcherIdleMs = 125_000L,
                 audioMode = AudioManager.MODE_NORMAL,
                 foregroundPackage = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
             )

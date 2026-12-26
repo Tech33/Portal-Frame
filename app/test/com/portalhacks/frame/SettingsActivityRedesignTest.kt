@@ -64,8 +64,8 @@ class SettingsActivityRedesignTest {
         IdleReclaimCoordinator.onSettingsResumed()
         assertFalse(
             IdleReclaimCoordinator.shouldAutoReclaim(
-                nowMs = 120_000L,
-                launcherIdleMs = 119_000L,
+                nowMs = 130_000L,
+                launcherIdleMs = 125_000L,
                 audioMode = AudioManager.MODE_NORMAL,
                 foregroundPackage = "com.facebook.alohaapps.launcher",
             )
@@ -75,8 +75,8 @@ class SettingsActivityRedesignTest {
         IdleReclaimCoordinator.onSettingsPaused()
         assertTrue(
             IdleReclaimCoordinator.shouldAutoReclaim(
-                nowMs = 120_000L,
-                launcherIdleMs = 119_000L,
+                nowMs = 130_000L,
+                launcherIdleMs = 125_000L,
                 audioMode = AudioManager.MODE_NORMAL,
                 foregroundPackage = "com.facebook.alohaapps.launcher",
             )
@@ -84,7 +84,7 @@ class SettingsActivityRedesignTest {
         assertTrue(
             ScreensaverGuardService.tickIdleReclaimWatchdog(
                 ctx = ctx,
-                nowMs = 120_000L,
+                nowMs = 130_000L,
                 audioModeOverride = AudioManager.MODE_NORMAL,
                 foregroundPackageOverride = "com.facebook.alohaapps.launcher",
             )

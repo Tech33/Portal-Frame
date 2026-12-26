@@ -148,22 +148,22 @@ class IdleReclaimWatchdogRobolectricTest {
         val ctx = RuntimeEnvironment.getApplication()
         IdleReclaimCoordinator.onSlideshowPaused(nowMs = 10_000L)
 
-        // Not yet idle enough (44s)
+        // Not yet idle enough (119s)
         assertFalse(
             ScreensaverGuardService.tickIdleReclaimWatchdog(
                 ctx = ctx,
-                nowMs = 54_000L,
+                nowMs = 129_000L,
                 audioModeOverride = AudioManager.MODE_NORMAL,
                 foregroundPackageOverride = "com.facebook.alohaapps.launcher",
             )
         )
         assertNull(Shadows.shadowOf(ctx).nextStartedActivity)
 
-        // At 45s idle threshold, watchdog automatically reclaims slideshow
+        // At 120s (2 min) default idle threshold, watchdog automatically reclaims slideshow
         assertTrue(
             ScreensaverGuardService.tickIdleReclaimWatchdog(
                 ctx = ctx,
-                nowMs = 55_000L,
+                nowMs = 130_000L,
                 audioModeOverride = AudioManager.MODE_NORMAL,
                 foregroundPackageOverride = "com.facebook.alohaapps.launcher",
             )
@@ -418,19 +418,19 @@ class IdleReclaimWatchdogRobolectricTest {
                 )
             )
             assertFalse(
-                "Must not reclaim at +40s after exiting $pkg",
+                "Must not reclaim at +115s after exiting $pkg",
                 ScreensaverGuardService.tickIdleReclaimWatchdog(
                     ctx = ctx,
-                    nowMs = exitMs + 40_000L,
+                    nowMs = exitMs + 115_000L,
                     audioModeOverride = AudioManager.MODE_NORMAL,
                     foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
                 )
             )
             assertTrue(
-                "Must reclaim at +45s after exiting $pkg",
+                "Must reclaim at +120s after exiting $pkg",
                 ScreensaverGuardService.tickIdleReclaimWatchdog(
                     ctx = ctx,
-                    nowMs = exitMs + 45_000L,
+                    nowMs = exitMs + 120_000L,
                     audioModeOverride = AudioManager.MODE_NORMAL,
                     foregroundPackageOverride = IdleReclaimCoordinator.LAUNCHER_PACKAGE,
                 )

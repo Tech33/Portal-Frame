@@ -35,9 +35,9 @@ class PostCallIdleDelayTest {
     }
 
     @Test
-    fun `default_is45Seconds_andAll7PresetsRoundTripWithExpectedLabels`() {
-        assertEquals(45_000L, IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx))
-        assertEquals("45s", IdleReclaimCoordinator.formatPostCallIdleDelay(45_000L))
+    fun `default_is2Minutes_andAll7PresetsRoundTripWithExpectedLabels`() {
+        assertEquals(120_000L, IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx))
+        assertEquals("2 min", IdleReclaimCoordinator.formatPostCallIdleDelay(120_000L))
 
         val expected = listOf(
             45_000L to "45s",
@@ -151,26 +151,26 @@ class PostCallIdleDelayTest {
     }
 
     @Test
-    fun `unknownOrCorruptedPersistedValues_safelyFallBackTo45Seconds`() {
+    fun `unknownOrCorruptedPersistedValues_safelyFallBackTo2Minutes`() {
         val prefs = ctx.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         for (invalid in listOf(0L, -2L, -999L, 30_000L, 90_000L, 999_999L)) {
             prefs.edit().putLong(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, invalid).commit()
             assertEquals(
-                "Expected fallback to 45s for invalid value $invalid",
-                45_000L,
+                "Expected fallback to 2 min for invalid value $invalid",
+                120_000L,
                 IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx),
             )
-            assertEquals(0, IdleReclaimCoordinator.postCallIdleDelayToStepIndex(invalid))
+            assertEquals(2, IdleReclaimCoordinator.postCallIdleDelayToStepIndex(invalid))
         }
 
         // Corrupted wrong-type entry (String instead of Long)
         prefs.edit().putString(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, "not_a_number").commit()
-        assertEquals(45_000L, IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx))
+        assertEquals(120_000L, IdleReclaimCoordinator.readPostCallIdleDelayMs(ctx))
 
-        // writePostCallIdleDelayMs normalizes invalid input to 45s before saving
+        // writePostCallIdleDelayMs normalizes invalid input to 2 min before saving
         val normalized = IdleReclaimCoordinator.writePostCallIdleDelayMs(ctx, 12_345L)
-        assertEquals(45_000L, normalized)
-        assertEquals(45_000L, prefs.getLong(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, -99L))
+        assertEquals(120_000L, normalized)
+        assertEquals(120_000L, prefs.getLong(ConfigReceiver.KEY_POST_CALL_IDLE_RESET_MS, -99L))
     }
 
     @Test

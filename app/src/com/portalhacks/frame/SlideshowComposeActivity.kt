@@ -727,10 +727,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 applyScreenMode(PortalScreenMode.Slideshow)
             }
             onDisableNightClicked = {
-                val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-                prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, false).apply()
-                scheduledClockOnly = false
-                applyScreenMode(PortalScreenMode.Slideshow)
+                disableNightClockFromOverlay()
             }
         }
         nativeClockHost = clockHost
@@ -1708,6 +1705,17 @@ class SlideshowComposeActivity : ComponentActivity() {
         // startActivity(CATEGORY_HOME) / finishAndRemoveTask() nukes the newly launched instance
         // and bounces the Portal back to alohaapps.launcher in a flicker loop.
         cleanupActivityResources()
+    }
+
+    internal fun disableNightClockFromOverlay() {
+        val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, false).apply()
+        manualClockOnly = false
+        lowLightClockOnly = false
+        noPresenceClockOnly = false
+        scheduledClockOnly = false
+        handler.removeCallbacks(scheduleTick)
+        applyScreenMode(PortalScreenMode.Slideshow)
     }
 
     private fun applyClockOnlyMode() {

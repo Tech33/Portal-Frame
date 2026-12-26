@@ -283,7 +283,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_MEDIA_WIDGET_SCALE = "media_widget_scale"
         const val KEY_MEDIA_WIDGET_IDLE_TIMEOUT = "media_widget_idle_timeout" // Long: ms (15000, 30000, 60000, 300000, -1L for Never)
         const val KEY_POST_CALL_IDLE_RESET_MS = "post_call_idle_reset_ms" // Long: ms (45000..300000, -1L for Never)
-        const val DEFAULT_POST_CALL_IDLE_RESET_MS = 45_000L
+        const val DEFAULT_POST_CALL_IDLE_RESET_MS = 120_000L
         const val POST_CALL_IDLE_NEVER_MS = -1L
         const val KEY_MEDIA_WIDGET_SHOW_VISUALIZER = "media_widget_show_visualizer"
         const val KEY_DEFAULT_MEDIA_STAGE_MODE = "default_media_stage_mode" // "PILL", "HALF_SPLIT", "FULL"
@@ -371,7 +371,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_RECENT_FIRST = true
         const val DEFAULT_CLOCK_DX = 0f
         const val DEFAULT_CLOCK_DY = 0f
-        const val DEFAULT_CLOCK_SCALE = 1f
+        const val DEFAULT_CLOCK_SCALE = 1.15f
         const val DEFAULT_DATE_DX = 0f
         const val DEFAULT_DATE_DY = 0f
         const val DEFAULT_DATE_SCALE = 1f
@@ -379,7 +379,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_CLOCK_ONLY_DY = 0f
         const val DEFAULT_CLOCK_ONLY_SCALE = 1f
         const val DEFAULT_UPDATE_AUTO_CHECK = true
-        const val DEFAULT_FONT_SCALE = 1.0f
+        const val DEFAULT_FONT_SCALE = 1.30f
         const val DEFAULT_HA_BRIDGE_MODE = false
 
         const val DEFAULT_MQTT_ENABLED = false
@@ -402,13 +402,13 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_SENDSPIN_ENABLED = true
         const val DEFAULT_SENDSPIN_HOST = ""
 
-        const val DEFAULT_PRESENCE_ENABLED = true
+        const val DEFAULT_PRESENCE_ENABLED = false
         const val DEFAULT_PRESENCE_TIMEOUT_MIN = 10
         const val DEFAULT_AIRPLAY_ENABLED = true
         const val DEFAULT_NOW_PLAYING_ENABLED = true
         const val DEFAULT_NOW_PLAYING_STYLE = "capsule"
         const val DEFAULT_NOW_PLAYING_OPACITY = 72
-        const val DEFAULT_MEDIA_WIDGET_SCALE = 1.0f
+        const val DEFAULT_MEDIA_WIDGET_SCALE = 1.50f
         const val MIN_MEDIA_WIDGET_SCALE = 0.6f
         const val MAX_MEDIA_WIDGET_SCALE = 1.6f
         const val DEFAULT_MEDIA_WIDGET_IDLE_TIMEOUT = 15_000L // 15 seconds default

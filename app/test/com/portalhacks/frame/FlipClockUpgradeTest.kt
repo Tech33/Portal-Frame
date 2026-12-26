@@ -210,4 +210,46 @@ class FlipClockUpgradeTest {
         assertEquals(View.VISIBLE, nativeClockHost.visibility)
         assertEquals(PortalScreenMode.NativeClock(fromNightSchedule = false), activity.currentScreenMode)
     }
+
+    @Test
+    fun disableNightClockFromOverlay_clearsAllClockOnlyFlagsAndStaysOnSlideshow() {
+        val activity = Robolectric.buildActivity(SlideshowComposeActivity::class.java).get()
+        val prefs = activity.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, true).commit()
+
+        val slideshowContainer = FrameLayout(activity)
+        val nativeClockHost = NativeClockHostView(activity)
+        val cls = SlideshowComposeActivity::class.java
+        cls.getDeclaredField("slideshowContainer").apply { isAccessible = true }.set(activity, slideshowContainer)
+        cls.getDeclaredField("nativeClockHost").apply { isAccessible = true }.set(activity, nativeClockHost)
+
+        val manualField = cls.getDeclaredField("manualClockOnly").apply { isAccessible = true }
+        val lowLightField = cls.getDeclaredField("lowLightClockOnly").apply { isAccessible = true }
+        val noPresenceField = cls.getDeclaredField("noPresenceClockOnly").apply { isAccessible = true }
+        val scheduledField = cls.getDeclaredField("scheduledClockOnly").apply { isAccessible = true }
+
+        manualField.setBoolean(activity, true)
+        lowLightField.setBoolean(activity, true)
+        noPresenceField.setBoolean(activity, true)
+        scheduledField.setBoolean(activity, true)
+        activity.applyScreenMode(PortalScreenMode.NativeClock(fromNightSchedule = true))
+
+        activity.disableNightClockFromOverlay()
+
+        assertFalse(prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, true))
+        assertFalse(manualField.getBoolean(activity))
+        assertFalse(lowLightField.getBoolean(activity))
+        assertFalse(noPresenceField.getBoolean(activity))
+        assertFalse(scheduledField.getBoolean(activity))
+        assertEquals(PortalScreenMode.Slideshow, activity.currentScreenMode)
+        assertEquals(View.GONE, nativeClockHost.visibility)
+        assertEquals(View.VISIBLE, slideshowContainer.visibility)
+
+        // Calling applyClockOnlyMode() afterwards must NOT bounce back to NativeClock
+        val applyMethod = cls.getDeclaredMethod("applyClockOnlyMode").apply { isAccessible = true }
+        applyMethod.invoke(activity)
+        assertEquals(PortalScreenMode.Slideshow, activity.currentScreenMode)
+        assertEquals(View.GONE, nativeClockHost.visibility)
+        assertEquals(View.VISIBLE, slideshowContainer.visibility)
+    }
 }

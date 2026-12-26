@@ -12,8 +12,8 @@ class MediaCapsuleConfigTest {
         // Default style must be the new slim floating capsule docked at bottom
         assertEquals("capsule", ConfigReceiver.DEFAULT_NOW_PLAYING_STYLE)
 
-        // Media widget default scale is 1.0f with min 0.6f and max 1.6f
-        assertEquals(1.0f, ConfigReceiver.DEFAULT_MEDIA_WIDGET_SCALE, 0.001f)
+        // Media widget default scale is 1.50f (XL 1.5x) with min 0.6f and max 1.6f
+        assertEquals(1.50f, ConfigReceiver.DEFAULT_MEDIA_WIDGET_SCALE, 0.001f)
         assertEquals(0.6f, ConfigReceiver.MIN_MEDIA_WIDGET_SCALE, 0.001f)
         assertEquals(1.6f, ConfigReceiver.MAX_MEDIA_WIDGET_SCALE, 0.001f)
     }

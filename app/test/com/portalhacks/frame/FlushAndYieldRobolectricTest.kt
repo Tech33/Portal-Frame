@@ -94,7 +94,7 @@ class FlushAndYieldRobolectricTest {
         assertTrue(
             IdleReclaimCoordinator.shouldAutoReclaim(
                 nowMs = 100_000L,
-                launcherIdleMs = 45_000L,
+                launcherIdleMs = 120_000L,
                 audioMode = AudioManager.MODE_NORMAL,
                 foregroundPackage = "com.facebook.aloha.launcher",
             )

@@ -44,7 +44,7 @@ object IdleReclaimCoordinator {
         240_000L -> "4 min"
         300_000L -> "5 min"
         POST_CALL_IDLE_NEVER_MS -> "Never"
-        else -> "45s"
+        else -> "2 min"
     }
 
     @JvmStatic

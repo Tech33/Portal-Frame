@@ -472,83 +472,21 @@ class PhotosActivity : Activity() {
         cloudPollRunnable = poll
         main.post(poll)
 
-        val fontScale = Ui.fontScale(this)
-        val f = FrameLayout(this)
-        f.setBackgroundColor(Color.BLACK)
-
-        val boxSize = Ui.dp(this, 280f)
-        val boxTop = Ui.dp(this, 56f)
-
-        // QR Code display container with Apple squircle border
-        val qrImage = ImageView(this)
-        qrImage.scaleType = ImageView.ScaleType.FIT_CENTER
-        val border = Ui.roundRect(0xFFFFFFFF.toInt(), Ui.dp(this, 24f))
-        qrImage.background = border
-        val pad = Ui.dp(this, 16f)
-        qrImage.setPadding(pad, pad, pad, pad)
-
-        val qrBitmap = generateQrCode(cloudUrl, 280)
-        if (qrBitmap != null) {
-            qrImage.setImageBitmap(qrBitmap)
-        }
-
-        val bp = FrameLayout.LayoutParams(boxSize, boxSize)
-        bp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        bp.topMargin = boxTop
-        f.addView(qrImage, bp)
-
-        val colW = Math.min(Ui.dp(this, 640f), resources.displayMetrics.widthPixels - Ui.dp(this, 48f))
-
-        val title = TextView(this)
-        title.text = "Add an Album"
-        title.setTextColor(Color.WHITE)
-        title.typeface = Ui.bold(this)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * fontScale)
-        title.gravity = Gravity.CENTER_HORIZONTAL
-        val titleLp = FrameLayout.LayoutParams(colW, WRAP)
-        titleLp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        titleLp.topMargin = Ui.dp(this, 16f)
-        f.addView(title, titleLp)
-
-        val exitBtn = pillButton("✕ Exit", 0xFF2C2C2E.toInt(), Color.WHITE) {
-            finish()
-        }.apply {
-            val pad = Ui.dp(this@PhotosActivity, 18f)
-            setPadding(pad, 0, pad, 0)
-            val btnH = Ui.dp(this@PhotosActivity, 42f)
-            minHeight = btnH
-            minimumHeight = btnH
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        }
-        val exitLp = FrameLayout.LayoutParams(WRAP, WRAP).apply {
-            gravity = Gravity.TOP or Gravity.START
-            topMargin = Ui.dp(this@PhotosActivity, 14f)
-            leftMargin = Ui.dp(this@PhotosActivity, 20f)
-            marginStart = Ui.dp(this@PhotosActivity, 20f)
-        }
-        f.addView(exitBtn, exitLp)
-
-        val belowBox = LinearLayout(this)
-        belowBox.orientation = LinearLayout.VERTICAL
-        belowBox.gravity = Gravity.CENTER_HORIZONTAL
-
-        belowBox.addView(sectionHeading("Scan with your phone"), LinearLayout.LayoutParams(MATCH, WRAP))
-
-        val subtitle = TextView(this)
-        this.scanHint = subtitle
         var helperText = "Scan the QR code to open the setup helper on your phone, or visit:\nraw.githack.com/Tech33/Portal-Frame/main/add.html\nPairing Code: $formattedCode"
         if (ip != null) {
             helperText += "\n\nOffline backup: visit http://$ip:8080 on the same Wi-Fi"
         }
-        subtitle.text = helperText
-        subtitle.setTextColor(0xFFE5E5EA.toInt())
-        subtitle.typeface = Ui.medium(this)
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * fontScale)
-        subtitle.gravity = Gravity.CENTER_HORIZONTAL
-        subtitle.setLineSpacing(Ui.dp(this, 4f).toFloat(), 1f)
-        val subLp = LinearLayout.LayoutParams(MATCH, WRAP)
-        subLp.topMargin = Ui.dp(this, 8f)
-        belowBox.addView(subtitle, subLp)
+
+        val qrScreen = FullscreenQrScreen.build(
+            context = this,
+            titleText = "Add an Album",
+            headingText = "Scan with your phone",
+            subtitleText = helperText,
+            qrContent = cloudUrl,
+            onExit = { finish() },
+        )
+        this.scanHint = qrScreen.subtitleView
+        val belowBox = qrScreen.belowBox
 
         val manualHeading = sectionHeading("Or enter the link manually")
         val manualHeadingLp = LinearLayout.LayoutParams(MATCH, WRAP)
@@ -557,7 +495,7 @@ class PhotosActivity : Activity() {
 
         val edit = Ui.field(this, "Paste a Google Photos or iCloud link")
         edit.setSingleLine(true)
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f * fontScale)
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f * Ui.fontScale(this))
         edit.inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_VARIATION_URI or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -608,16 +546,7 @@ class PhotosActivity : Activity() {
 
         belowBox.addView(buttonRow)
 
-        val belowLp = FrameLayout.LayoutParams(colW, WRAP)
-        belowLp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        belowLp.topMargin = boxTop + boxSize + Ui.dp(this, 20f)
-        f.addView(belowBox, belowLp)
-
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(f, FrameLayout.LayoutParams(MATCH, MATCH))
-        }
-        root.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
+        root.addView(qrScreen.rootView, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     private var initialAnnouncementPayload: String? = null
