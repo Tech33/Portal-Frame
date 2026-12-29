@@ -75,15 +75,19 @@ class DefaultsAndPausedScreenTest {
         assertEquals(1f, clockBox.alpha, 0.001f)
 
         val dock = getField(controller, "bottomControlDock") as LinearLayout
+        val exitBtn = findTextView(dock) { it.text.toString() == "✕ Exit this Frame App" }
         val remoteBtn = findTextView(dock) { it.text.toString().contains("Web Remote") }
         val settingsBtn = findTextView(dock) { it.text.toString().contains("Settings") }
-        val privacyBtn = findTextView(dock) { it.text.toString() == "Privacy" }
+        val privacyBtn = findTextView(dock) { it.text.toString() == "Privacy Clock" }
 
+        assertNotNull(exitBtn)
         assertNotNull(remoteBtn)
         assertNotNull(settingsBtn)
         assertNotNull(privacyBtn)
+        assertEquals(1, exitBtn!!.maxLines)
+        assertEquals(1, privacyBtn!!.maxLines)
 
-        assertEquals(remoteBtn!!.textSize, privacyBtn!!.textSize, 0.1f)
+        assertEquals(remoteBtn!!.textSize, privacyBtn.textSize, 0.1f)
         assertEquals(settingsBtn!!.textSize, privacyBtn.textSize, 0.1f)
         assertEquals(remoteBtn.paddingTop, privacyBtn.paddingTop)
         assertEquals(remoteBtn.paddingBottom, privacyBtn.paddingBottom)

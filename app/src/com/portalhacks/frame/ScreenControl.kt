@@ -180,8 +180,12 @@ object ScreenControl {
     fun isNightClockActive(
         context: Context,
         nowMinute: Int? = null,
+        nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        if (ConfigReceiver.isNightClockSuppressed(prefs, nowMs)) {
+            return false
+        }
         if (!prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)) {
             return false
         }

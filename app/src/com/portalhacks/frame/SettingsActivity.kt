@@ -1012,6 +1012,243 @@ class SettingsActivity : ComponentActivity() {
             CardFooter("Controls how long Portal-Frame waits after a call ends before resuming the slideshow.")
         }
 
+        val cardForegroundAppIdleTimeout: @Composable () -> Unit = {
+            var persistedTimeoutMs by remember {
+                mutableLongStateOf(IdleReclaimCoordinator.readForegroundAppIdleTimeoutMs(ctx))
+            }
+            DisposableEffect(Unit) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
+                    if (changedKey == ConfigReceiver.KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS) {
+                        persistedTimeoutMs = IdleReclaimCoordinator.readForegroundAppIdleTimeoutMs(ctx)
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose {
+                    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                }
+            }
+            val currentStepIndex = IdleReclaimCoordinator.foregroundAppIdleTimeoutToStepIndex(persistedTimeoutMs)
+            var sliderIndex by remember(currentStepIndex) { mutableStateOf(currentStepIndex.toFloat()) }
+            val displayedIndex = sliderIndex.roundToInt().coerceIn(0, IdleReclaimCoordinator.FOREGROUND_APP_IDLE_PRESETS_MS.lastIndex)
+            val displayedTimeoutMs = IdleReclaimCoordinator.stepIndexToForegroundAppIdleTimeout(displayedIndex)
+            val displayedLabel = IdleReclaimCoordinator.formatForegroundAppIdleTimeout(displayedTimeoutMs)
+
+            Card("Foreground app idle timeout", highlighted = highlightedEntryId == "foreground_app_idle_timeout") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Foreground app idle timeout",
+                        color = PortalColors.Text,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        displayedLabel,
+                        color = if (displayedTimeoutMs == IdleReclaimCoordinator.POST_CALL_IDLE_NEVER_MS) PortalColors.Orange else PortalColors.Blue,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Slider(
+                    value = sliderIndex,
+                    onValueChange = { raw ->
+                        val snapped = raw.roundToInt().coerceIn(0, IdleReclaimCoordinator.FOREGROUND_APP_IDLE_PRESETS_MS.lastIndex)
+                        sliderIndex = snapped.toFloat()
+                        val selectedMs = IdleReclaimCoordinator.stepIndexToForegroundAppIdleTimeout(snapped)
+                        if (selectedMs != persistedTimeoutMs) {
+                            persistedTimeoutMs = IdleReclaimCoordinator.writeForegroundAppIdleTimeoutMs(ctx, selectedMs)
+                        }
+                    },
+                    valueRange = 0f..IdleReclaimCoordinator.FOREGROUND_APP_IDLE_PRESETS_MS.lastIndex.toFloat(),
+                    steps = (IdleReclaimCoordinator.FOREGROUND_APP_IDLE_PRESETS_MS.size - 2).coerceAtLeast(0),
+                    onValueChangeFinished = {
+                        val snapped = sliderIndex.roundToInt().coerceIn(0, IdleReclaimCoordinator.FOREGROUND_APP_IDLE_PRESETS_MS.lastIndex)
+                        val selectedMs = IdleReclaimCoordinator.stepIndexToForegroundAppIdleTimeout(snapped)
+                        persistedTimeoutMs = IdleReclaimCoordinator.writeForegroundAppIdleTimeoutMs(ctx, selectedMs)
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = PortalColors.Blue,
+                        activeTrackColor = PortalColors.Blue,
+                        inactiveTrackColor = PortalColors.Text.copy(alpha = 0.18f),
+                    ),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("2 min", color = PortalColors.TextMuted, fontSize = 12.sp)
+                    Text("10 min", color = PortalColors.TextMuted, fontSize = 12.sp)
+                    Text("Never", color = PortalColors.TextMuted, fontSize = 12.sp)
+                }
+            }
+            CardFooter("How long another app (such as Chrome) can stay idle before Portal-Frame reclaims the screen. Set to Never to disable reclaim over other apps.")
+        }
+
+        val cardDiagnosticLogging: @Composable () -> Unit = {
+            var diagEnabled by remember { mutableStateOf(DiagLogger.isEnabled(ctx)) }
+            var diagUploadUrl by remember { mutableStateOf(DiagLogger.getUploadUrl(ctx)) }
+            var showDiagUrlDialog by remember { mutableStateOf(false) }
+            var isSendingDiag by remember { mutableStateOf(false) }
+            var diagStats by remember { mutableStateOf(DiagLogger.getLogStats(ctx)) }
+            val currentResumeTick = resumeTick.intValue
+
+            LaunchedEffect(currentResumeTick, diagEnabled, diagUploadUrl) {
+                diagStats = DiagLogger.getLogStats(ctx)
+            }
+            DisposableEffect(Unit) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
+                    when (changedKey) {
+                        ConfigReceiver.KEY_DIAG_LOGGING_ENABLED -> diagEnabled = DiagLogger.isEnabled(ctx)
+                        ConfigReceiver.KEY_DIAG_UPLOAD_URL -> diagUploadUrl = DiagLogger.getUploadUrl(ctx)
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose {
+                    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                }
+            }
+
+            Card("Diagnostic logging", highlighted = highlightedEntryId == "diagnostic_logging") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            "Enable diagnostic logging",
+                            color = PortalColors.Text,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            "Writes structured state events to rolling local file (2 MB cap)",
+                            color = PortalColors.TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = diagEnabled,
+                        onCheckedChange = { enabled ->
+                            diagEnabled = enabled
+                            DiagLogger.setEnabled(ctx, enabled)
+                            diagStats = DiagLogger.getLogStats(ctx)
+                        },
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "Upload URL (HTTPS)",
+                            color = PortalColors.Text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (diagUploadUrl.isBlank()) "Not configured (local only)" else diagUploadUrl,
+                            color = PortalColors.TextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallAction("Upload URL", true) {
+                            showDiagUrlDialog = true
+                        }
+                        SmallAction(if (isSendingDiag) "Sending…" else "Send Now", !isSendingDiag && diagUploadUrl.isNotBlank()) {
+                            isSendingDiag = true
+                            DiagLogger.flushUploadAsync { ok, status ->
+                                runOnUiThread {
+                                    isSendingDiag = false
+                                    diagStats = DiagLogger.getLogStats(ctx).copy(lastUploadStatus = status)
+                                    Toast.makeText(
+                                        ctx,
+                                        if (ok) "Diagnostics sent" else status,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Log: ${DiagLogger.formatBytes(diagStats.sizeBytes)} · ${diagStats.eventCount} events · ${diagStats.lastUploadStatus}",
+                    color = PortalColors.TextMuted,
+                    fontSize = 12.sp,
+                )
+            }
+            CardFooter("Optional HTTPS endpoint receives batched diagnostics every 60s. Only state transitions, package names, audio focus codes, and error summaries are logged.")
+
+            if (showDiagUrlDialog) {
+                var draftUrl by remember(diagUploadUrl) { mutableStateOf(diagUploadUrl) }
+                var urlError by remember { mutableStateOf<String?>(null) }
+                AlertDialog(
+                    onDismissRequest = { showDiagUrlDialog = false },
+                    title = {
+                        Text("Diagnostic Upload URL (HTTPS)", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    },
+                    text = {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                "Enter an https:// endpoint to receive batched JSON logs (leave blank for local-only logging):",
+                                color = PortalColors.TextMuted,
+                                fontSize = 13.sp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            androidx.compose.material3.OutlinedTextField(
+                                value = draftUrl,
+                                onValueChange = {
+                                    draftUrl = it
+                                    urlError = null
+                                },
+                                placeholder = { Text("https://logs.example.com/ingest", color = Color.Gray, fontSize = 14.sp) },
+                                singleLine = true,
+                                isError = urlError != null,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (urlError != null) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(urlError!!, color = PortalColors.Orange, fontSize = 12.sp)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val clean = draftUrl.trim()
+                            if (clean.isNotEmpty() && !DiagLogger.isValidUploadUrl(clean)) {
+                                urlError = "URL must start with https://"
+                                return@TextButton
+                            }
+                            DiagLogger.setUploadUrl(ctx, clean)
+                            diagUploadUrl = clean
+                            diagStats = DiagLogger.getLogStats(ctx)
+                            showDiagUrlDialog = false
+                        }) {
+                            Text("Save", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDiagUrlDialog = false }) {
+                            Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
+                        }
+                    },
+                    containerColor = PortalColors.Surface,
+                    shape = RoundedCornerShape(20.dp),
+                )
+            }
+        }
+
         val cardCallingServices: @Composable () -> Unit = {
             val restarterStatus by CallingServiceRestarter.statusFlow.collectAsState()
             var dryRunCallingRestart by remember { mutableStateOf(true) }
@@ -1300,7 +1537,10 @@ class SettingsActivity : ComponentActivity() {
                             count = albums.size,
                             onMoveUp = { Albums.move(prefs, url, -1) },
                             onMoveDown = { Albums.move(prefs, url, 1) },
-                            onRemove = { Albums.remove(prefs, url) },
+                            onRemove = {
+                                Albums.remove(prefs, url)
+                                Albums.broadcastReload(this@SettingsActivity)
+                            },
                         )
                     }
                     Spacer(Modifier.height(14.dp))
@@ -2596,7 +2836,9 @@ class SettingsActivity : ComponentActivity() {
                     if (showHeader) IosTopBar("System", backText = "Settings", onBack = navigateBack, onDone = { startScreensaverNow() })
                     cardScreensaverStatus()
                     cardPostCallIdleDelay()
+                    cardForegroundAppIdleTimeout()
                     cardCallingServices()
+                    cardDiagnosticLogging()
                     cardSoftwareUpdate()
                     cardRevertUninstall()
                 }
@@ -3004,6 +3246,7 @@ class SettingsActivity : ComponentActivity() {
                         .putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, true)
                         .putInt(ConfigReceiver.KEY_NIGHT_CLOCK_START_MIN, start)
                         .putInt(ConfigReceiver.KEY_NIGHT_CLOCK_END_MIN, end)
+                        .putLong(ConfigReceiver.KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
                         .apply()
                     showNightClockDialog = false
                 },
@@ -3848,7 +4091,11 @@ class SettingsActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(
                         checked = on,
-                        onCheckedChange = { on = it; Albums.setEnabled(prefs, url, it) },
+                        onCheckedChange = {
+                            on = it
+                            Albums.setEnabled(prefs, url, it)
+                            Albums.broadcastReload(this@SettingsActivity)
+                        },
                         colors = SwitchDefaults.colors(checkedTrackColor = PortalColors.Blue),
                     )
                     Spacer(Modifier.width(10.dp))
@@ -5495,7 +5742,9 @@ class SettingsActivity : ComponentActivity() {
             // System
             SettingSearchEntry("screensaver_status", "Screensaver & Protected Mode", "Lock Frame as the Portal screensaver", "screensaver protected mode adb lock dream", SettingsSection.SYSTEM),
             SettingSearchEntry("post_call_idle_delay", "Post-call idle delay", "Wait time after a call ends before resuming the slideshow", "post call idle delay reset timer reclaim never 45s", SettingsSection.SYSTEM),
+            SettingSearchEntry("foreground_app_idle_timeout", "Foreground app idle timeout", "Idle time before reclaiming over Chrome or other apps", "foreground app chrome browser idle timeout reclaim never 5 min", SettingsSection.SYSTEM),
             SettingSearchEntry("calling_services", "Restart Calling (WhatsApp & Messenger)", "Last-resort force-stop via App Info with dry-run mode", "calling whatsapp messenger restart force stop dry run diagnostic", SettingsSection.SYSTEM),
+            SettingSearchEntry("diagnostic_logging", "Diagnostic logging", "Rolling local log and optional HTTPS upload endpoint", "diagnostic logging diag upload url https send now debug", SettingsSection.SYSTEM),
             SettingSearchEntry("software_updates", "Software Updates", "Check GitHub for signed Frame updates", "update version github download install auto check", SettingsSection.SYSTEM),
             SettingSearchEntry("uninstall", "Uninstall Frame", "Remove app and revert Portal to stock", "uninstall remove danger zone revert", SettingsSection.SYSTEM, SettingsSection.UNINSTALL),
         )

@@ -168,6 +168,7 @@ class PortalAccessibilityService : AccessibilityService() {
             if (IdleReclaimCoordinator.isSlideshowResumed) {
                 if (IdleReclaimCoordinator.isCallActive(audioMode, eventPkg)) {
                     Log.i(TAG, "Call window state changed (pkg=${eventPkg ?: "unknown"}, audioMode=$audioMode); yielding slideshow")
+                    DiagLogger.log("Accessibility", "call_yield", "pkg=${eventPkg ?: "unknown"} audioMode=$audioMode")
                     IdleReclaimCoordinator.onForegroundWindowChanged(eventPkg, audioMode)
                     IdleReclaimCoordinator.requestCallYield()
                     return

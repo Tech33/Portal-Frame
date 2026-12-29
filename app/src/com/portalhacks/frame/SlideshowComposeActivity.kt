@@ -31,6 +31,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -122,6 +123,9 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     private var currentAlbums: List<String> = emptyList()
     private var currentIds: List<String> = ArrayList()
+    private var chromecastFallbackActive = false
+    private var chromecastFallbackFailed = false
+    private var sourceGeneration = 0L
     private var manualClockOnly = false
     private var lowLightClockOnly = false
     private var scheduledClockOnly = false
@@ -140,6 +144,10 @@ class SlideshowComposeActivity : ComponentActivity() {
             val lux = e.values.firstOrNull() ?: return
             when {
                 lux <= LOW_LUX -> {
+                    if (ConfigReceiver.isNightClockSuppressed(prefs)) {
+                        lowLightClockOnly = false
+                        return
+                    }
                     lowLightClockOnly = true
                     applyClockOnlyMode()
                 }
@@ -150,6 +158,18 @@ class SlideshowComposeActivity : ComponentActivity() {
             }
         }
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
+
+    internal val suppressionAutoReturnDelayMs = 3_000L
+
+    private val autoReturnToSlideshowAfterSuppression = Runnable {
+        if (ConfigReceiver.isNightClockSuppressed(this)) {
+            manualClockOnly = false
+            lowLightClockOnly = false
+            noPresenceClockOnly = false
+            scheduledClockOnly = false
+            applyScreenMode(PortalScreenMode.Slideshow)
+        }
     }
 
     private val scheduleTick = object : Runnable {
@@ -204,9 +224,13 @@ class SlideshowComposeActivity : ComponentActivity() {
                     handleIncomingBroadcastMessage(msg, fromPoller)
                 }
                 ConfigReceiver.ACTION_REFRESH_ALBUMS -> {
-                    currentAlbums = Albums.enabled(prefs)
-                    rebuildFromCaches(showHint = false, forceReapply = true)
-                    fetchAllAndApply(showHint = false)
+                    if (Albums.enabled(prefs).isEmpty()) {
+                        syncActivePhotoSource(forceReapply = true)
+                    } else {
+                        currentAlbums = Albums.enabled(prefs)
+                        rebuildFromCaches(showHint = false, forceReapply = true)
+                        fetchAllAndApply(showHint = false)
+                    }
                     controller.showTemporaryBanner("🖼️ Albums synced ✓")
                 }
                 ConfigReceiver.ACTION_PAUSE_TOGGLE -> {
@@ -254,6 +278,10 @@ class SlideshowComposeActivity : ComponentActivity() {
                 ConfigReceiver.ACTION_MEDIA_PREV -> MediaMonitor.prev()
                 ConfigReceiver.ACTION_RELOAD_SETTINGS -> {
                     controller.reloadSettings()
+                    syncActivePhotoSource(forceReapply = false)
+                    nativeClockHost?.updateDisableNightState()
+                    updateScheduledClockOnly()
+                    applyClockOnlyMode()
                 }
             }
         }
@@ -493,11 +521,10 @@ class SlideshowComposeActivity : ComponentActivity() {
     private fun handleEnableAllAlbums() {
         Log.i(TAG, "Re-enabling all configured family albums")
         Albums.enableAll(prefs)
-        currentAlbums = Albums.enabled(prefs)
-        val count = currentAlbums.size
+        val count = Albums.enabled(prefs).size
         val countMsg = if (count == 1) "1 family album enabled" else "$count family albums enabled"
         controller.showTemporaryBanner("🖼️ Enabled all $countMsg ✓")
-        fetchAllAndApply(showHint = true, forceReapply = true)
+        syncActivePhotoSource(forceReapply = true)
     }
 
     private var isScreenAsleep = false
@@ -622,16 +649,32 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
     }
 
+    private var pendingOpenFullNowPlaying: Boolean = false
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (IdleReclaimCoordinator.isCallActive(currentAudioMode(), currentForegroundPackage())) {
+            yieldForActiveCall()
+            return
+        }
         if (intent.getStringExtra("action") == "wake" || intent.action == ConfigReceiver.ACTION_WAKE) {
             wakeScreen()
+        }
+        if (intent.getBooleanExtra(ConfigReceiver.EXTRA_OPEN_FULL_NOW_PLAYING, false)) {
+            pendingOpenFullNowPlaying = true
+            if (::controller.isInitialized) {
+                pendingOpenFullNowPlaying = false
+                controller.openNowPlayingStage(SlideshowController.MediaStageMode.FULL, animate = true)
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(ConfigReceiver.EXTRA_OPEN_FULL_NOW_PLAYING, false) == true) {
+            pendingOpenFullNowPlaying = true
+        }
         AlbumCache.setContext(this)
         AutoUpdateWorker.reportSuccessIfUpgraded(this)
         AutoUpdateWorker.postHeartbeat(this)
@@ -695,8 +738,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 dismissOverlays()
             }
             onRequestManualClockOnly = {
-                manualClockOnly = true
-                applyScreenMode(PortalScreenMode.NativeClock(fromNightSchedule = false))
+                enterManualClockOnlyFromPrivacy()
             }
             onWeatherUpdated = { weather ->
                 nativeClockHost?.updateWeather(weather)
@@ -708,6 +750,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
         val clockHost = NativeClockHostView(this).apply {
             onExitClicked = { fromNightSchedule ->
+                handler.removeCallbacks(autoReturnToSlideshowAfterSuppression)
                 manualClockOnly = false
                 lowLightClockOnly = false
                 noPresenceClockOnly = false
@@ -802,7 +845,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         // Start Presence Detector (Aloha CV heartbeats)
         presenceDetector = PresenceDetector(this) { isPresent ->
             val wasClockOnly = noPresenceClockOnly
-            noPresenceClockOnly = !isPresent
+            noPresenceClockOnly = !isPresent && !ConfigReceiver.isNightClockSuppressed(prefs)
             if (wasClockOnly != noPresenceClockOnly) {
                 applyClockOnlyMode()
             }
@@ -1503,37 +1546,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             handler.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000)
         }
 
-        currentAlbums = Albums.enabled(prefs)
-
-        if (currentAlbums.isEmpty()) {
-            // No albums playing (none configured, or all stopped): show the bundled samples.
-            controller.start()
-            controller.setStatusHint("💡 Ready for your photos · Add in Settings or broadcast #album:<url>")
-            controller.checkCustomMessage()
-            applyClockOnlyMode()
-            return
-        }
-
-        // Sync playback ordering with active showcase mode (handles changes made in SettingsActivity)
-        val activeShowcaseMode = prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
-        controller.setShowcaseOrder(activeShowcaseMode, applyNow = false)
-
-        // Albums configured: start straight from their merged caches if we have them
-        // (disk-cached images make the first photo appear near-instantly); otherwise
-        // show a black "Loading…" screen — never the samples.
-        val cached = mergedSlides(prefs, currentAlbums)
-        if (cached.isNotEmpty()) {
-            currentIds = idsOf(cached)
-            controller.setItems(cached)
-        } else {
-            currentIds = ArrayList()
-            controller.setStatusHint("Loading photos…")
-        }
-
-        // Refresh now, then keep checking periodically while we're on screen.
-        fetchAllAndApply(cached.isEmpty())
-        handler.removeCallbacks(refreshTick)
-        handler.postDelayed(refreshTick, REFRESH_INTERVAL_MS)
+        syncActivePhotoSource(forceReapply = true)
 
         // Continuous cloud broadcast listener: checks for new albums, notes, and showcase commands every 10s
         CloudRelayPoller.poll(this, force = true)
@@ -1542,6 +1555,10 @@ class SlideshowComposeActivity : ComponentActivity() {
 
         // Apply clock only mode at the end to override slideshow if needed
         applyClockOnlyMode()
+        if (pendingOpenFullNowPlaying && ::controller.isInitialized) {
+            pendingOpenFullNowPlaying = false
+            controller.openNowPlayingStage(SlideshowController.MediaStageMode.FULL, animate = true)
+        }
     }
 
     private val cloudPollRunnable = object : Runnable {
@@ -1692,6 +1709,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        handler.removeCallbacks(autoReturnToSlideshowAfterSuppression)
         if (::controller.isInitialized) {
             controller.resetFullStageTransientUi()
         }
@@ -1707,15 +1725,41 @@ class SlideshowComposeActivity : ComponentActivity() {
         cleanupActivityResources()
     }
 
-    internal fun disableNightClockFromOverlay() {
+    internal fun enterManualClockOnlyFromPrivacy() {
+        handler.removeCallbacks(autoReturnToSlideshowAfterSuppression)
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, false).apply()
-        manualClockOnly = false
-        lowLightClockOnly = false
-        noPresenceClockOnly = false
-        scheduledClockOnly = false
-        handler.removeCallbacks(scheduleTick)
-        applyScreenMode(PortalScreenMode.Slideshow)
+        prefs.edit().putLong(ConfigReceiver.KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L).commit()
+        nativeClockHost?.updateDisableNightState()
+        manualClockOnly = true
+        applyScreenMode(PortalScreenMode.NativeClock(fromNightSchedule = false))
+    }
+
+    internal fun disableNightClockFromOverlay(nowMs: Long = System.currentTimeMillis()) {
+        val suppressedUntilMs = ConfigReceiver.cycleNightClockSuppression(this, nowMs)
+        handler.removeCallbacks(autoReturnToSlideshowAfterSuppression)
+        if (suppressedUntilMs > nowMs) {
+            lowLightClockOnly = false
+            noPresenceClockOnly = false
+            scheduledClockOnly = false
+            manualClockOnly = true
+            nativeClockHost?.updateDisableNightState(nowMs)
+            if (prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)) {
+                handler.removeCallbacks(scheduleTick)
+                handler.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000)
+            }
+            handler.postDelayed(autoReturnToSlideshowAfterSuppression, suppressionAutoReturnDelayMs)
+            val remaining = ConfigReceiver.formatNightClockSuppressionRemaining(suppressedUntilMs, nowMs) ?: "1h left"
+            Toast.makeText(this, "Night Clock off · $remaining", Toast.LENGTH_SHORT).show()
+        } else {
+            nativeClockHost?.updateDisableNightState(nowMs)
+            updateScheduledClockOnly(nowMs)
+            if (prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)) {
+                handler.removeCallbacks(scheduleTick)
+                handler.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000)
+            }
+            applyClockOnlyMode()
+            Toast.makeText(this, "Night Clock re-enabled", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun applyClockOnlyMode() {
@@ -1723,6 +1767,11 @@ class SlideshowComposeActivity : ComponentActivity() {
             return
         }
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        if (ConfigReceiver.isNightClockSuppressed(prefs)) {
+            lowLightClockOnly = false
+            noPresenceClockOnly = false
+            scheduledClockOnly = false
+        }
         val clockOnlyActive = manualClockOnly || lowLightClockOnly || scheduledClockOnly || noPresenceClockOnly
         val useFlipForNight = prefs.getBoolean(ConfigReceiver.KEY_CLOCK_FLIP, ConfigReceiver.DEFAULT_CLOCK_FLIP)
 
@@ -1742,14 +1791,15 @@ class SlideshowComposeActivity : ComponentActivity() {
         currentScreenMode = mode
         if (mode !is PortalScreenMode.Slideshow) {
             dismissOverlays()
+            if (::controller.isInitialized) {
+                controller.stop()
+                controller.blank()
+            }
             if (::loader.isInitialized) {
                 loader.clearMemory()
             }
             AlbumCache.clearMemCache()
             System.gc()
-            if (::controller.isInitialized) {
-                controller.stop()
-            }
         }
 
         when (mode) {
@@ -1792,8 +1842,16 @@ class SlideshowComposeActivity : ComponentActivity() {
         }
     }
 
-    private fun updateScheduledClockOnly() {
+    internal fun updateScheduledClockOnly(nowMs: Long = System.currentTimeMillis()) {
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val wasNight = scheduledClockOnly
+        if (ConfigReceiver.isNightClockSuppressed(prefs, nowMs)) {
+            scheduledClockOnly = false
+            if (wasNight && ScreenControl.isInteractive(this)) {
+                surfacePendingUpdateIfAny()
+            }
+            return
+        }
         if (!prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)) {
             scheduledClockOnly = false
             return
@@ -1806,9 +1864,8 @@ class SlideshowComposeActivity : ComponentActivity() {
             ConfigReceiver.KEY_NIGHT_CLOCK_END_MIN,
             ConfigReceiver.DEFAULT_NIGHT_CLOCK_END_MIN,
         )
-        val now = Calendar.getInstance()
+        val now = Calendar.getInstance().apply { timeInMillis = nowMs }
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val wasNight = scheduledClockOnly
         val inRange = isMinuteInRange(minute, start, end)
         scheduledClockOnly = inRange && !NightClockDismissal.isDismissedForCurrentWindow(prefs, now, start, end)
         if (wasNight && !scheduledClockOnly && ScreenControl.isInteractive(this)) {
@@ -1854,9 +1911,138 @@ class SlideshowComposeActivity : ComponentActivity() {
      * When [forceReapply] is true (e.g. after a showcase change or cache clear), the new
      * photos are applied immediately even if the id count or items match.
      */
+    /**
+     * Single entry point for switching between user albums and the Chromecast backdrop fallback
+     * (with bundled slides only as an offline/error last resort). Safe to call from `onResume()`
+     * and `ACTION_RELOAD_SETTINGS` without requiring an app restart.
+     */
+    internal fun syncActivePhotoSource(forceReapply: Boolean = false) {
+        val enabled = Albums.enabled(prefs)
+        val albumsChanged = enabled != currentAlbums
+        if (!forceReapply && !albumsChanged) {
+            if (enabled.isEmpty() && !chromecastFallbackActive) {
+                // Fall through to trigger Chromecast fetch
+            } else {
+                return
+            }
+        }
+        currentAlbums = enabled
+        val gen = ++sourceGeneration
+
+        if (enabled.isEmpty()) {
+            val reason = if (Albums.list(prefs).isEmpty()) "no_albums_configured" else "all_albums_disabled"
+            chromecastFallbackActive = true
+            chromecastFallbackFailed = false
+            currentIds = ArrayList()
+            Log.i(TAG, "No active albums ($reason) — switching to Chromecast backdrop fallback")
+            DiagLogger.log("Photos", "chromecast_fallback_start", "reason=$reason")
+            controller.setStatusHint("Loading photos…")
+            fetchChromecastAndApply(reason, gen)
+            handler.removeCallbacks(refreshTick)
+            handler.postDelayed(refreshTick, REFRESH_INTERVAL_MS)
+            return
+        }
+
+        val wasFallback = chromecastFallbackActive
+        chromecastFallbackActive = false
+        chromecastFallbackFailed = false
+        if (wasFallback) {
+            Log.i(TAG, "Active albums restored (${enabled.size}) — leaving Chromecast backdrop fallback")
+            DiagLogger.log("Photos", "chromecast_fallback_exit", "albums=${enabled.size}")
+        }
+        controller.setStatusHint("")
+
+        // Sync playback ordering with active showcase mode (handles changes made in SettingsActivity)
+        val activeShowcaseMode = prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+        controller.setShowcaseOrder(activeShowcaseMode, applyNow = false)
+
+        // Albums configured: start straight from their merged caches if we have them
+        // (disk-cached images make the first photo appear near-instantly); otherwise
+        // show a black "Loading…" screen — never the samples.
+        val cached = mergedSlides(prefs, currentAlbums)
+        if (cached.isNotEmpty()) {
+            currentIds = idsOf(cached)
+            controller.setItems(cached, isChromecastFallback = false, isRemote = true)
+        } else {
+            currentIds = ArrayList()
+            controller.setStatusHint("Loading photos…")
+        }
+
+        // Refresh now, then keep checking periodically while we're on screen.
+        fetchAllAndApply(cached.isEmpty(), forceReapply = forceReapply)
+        handler.removeCallbacks(refreshTick)
+        handler.postDelayed(refreshTick, REFRESH_INTERVAL_MS)
+    }
+
+    internal fun fetchChromecastAndApply(reason: String, gen: Long = sourceGeneration) {
+        if (!::loader.isInitialized) return
+        loader.executor().execute {
+            val result = try {
+                ChromecastBackdropSource.fetchWithStatus(this)
+            } catch (e: Exception) {
+                val err = e.message ?: e.javaClass.simpleName
+                Log.w(TAG, "Chromecast backdrop fetch threw: $err")
+                ChromecastBackdropSource.Result(
+                    slides = ChromecastBackdropSource.offlineFallbackSlides(),
+                    isChromecast = false,
+                    source = "bundled",
+                    error = err,
+                )
+            }
+            runOnUiThread {
+                applyChromecastResult(result, reason, gen)
+            }
+        }
+    }
+
+    internal fun applyChromecastResult(
+        result: ChromecastBackdropSource.Result,
+        reason: String,
+        gen: Long = sourceGeneration,
+    ) {
+        if (gen != sourceGeneration || Albums.enabled(prefs).isNotEmpty()) {
+            Log.i(TAG, "Discarding stale Chromecast fallback result (gen=$gen current=$sourceGeneration)")
+            return
+        }
+        val slides = result.slides.ifEmpty { ChromecastBackdropSource.offlineFallbackSlides() }
+        val isChromecast = result.isChromecast && result.slides.isNotEmpty()
+        currentIds = idsOf(slides)
+        if (isChromecast) {
+            chromecastFallbackActive = true
+            chromecastFallbackFailed = false
+            controller.setStatusHint("")
+            controller.setItems(slides, isChromecastFallback = true, isRemote = true)
+            Log.i(TAG, "Chromecast backdrop active: ${slides.size} photos (source=${result.source}, reason=$reason)")
+            DiagLogger.log(
+                "Photos",
+                "chromecast_fallback_loaded",
+                "count=${slides.size} source=${result.source} reason=$reason",
+            )
+        } else {
+            chromecastFallbackActive = true
+            chromecastFallbackFailed = true
+            controller.setItems(slides, isChromecastFallback = false, isRemote = false)
+            controller.setStatusHint("💡 Ready for your photos · Add in Settings or broadcast #album:<url>")
+            Log.w(
+                TAG,
+                "Chromecast backdrop fetch failed; using ${slides.size} bundled slides (error=${result.error}, reason=$reason)",
+            )
+            DiagLogger.log(
+                "Photos",
+                "chromecast_fallback_failed",
+                "fallback=${slides.size} error=${result.error ?: "empty"} reason=$reason",
+            )
+        }
+        controller.checkCustomMessage()
+        applyClockOnlyMode()
+    }
+
     private fun fetchAllAndApply(showHint: Boolean, forceReapply: Boolean = false) {
         val albums = currentAlbums
         if (albums.isEmpty()) {
+            if (chromecastFallbackFailed) {
+                fetchChromecastAndApply("retry", sourceGeneration)
+            }
             return
         }
         val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)

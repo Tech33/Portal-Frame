@@ -212,13 +212,15 @@ class FlipClockUpgradeTest {
     }
 
     @Test
-    fun disableNightClockFromOverlay_clearsAllClockOnlyFlagsAndStaysOnSlideshow() {
+    fun disableNightClockFromOverlay_cyclesSuppressionUpdatesPillAndExitsBackToSlideshow() {
         val activity = Robolectric.buildActivity(SlideshowComposeActivity::class.java).get()
         val prefs = activity.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, true).commit()
 
         val slideshowContainer = FrameLayout(activity)
         val nativeClockHost = NativeClockHostView(activity)
+        val disableNight = getField(nativeClockHost, "clockDisableNight") as TextView
+        val exitBtn = getField(nativeClockHost, "clockExit") as TextView
         val cls = SlideshowComposeActivity::class.java
         cls.getDeclaredField("slideshowContainer").apply { isAccessible = true }.set(activity, slideshowContainer)
         cls.getDeclaredField("nativeClockHost").apply { isAccessible = true }.set(activity, nativeClockHost)
@@ -234,18 +236,33 @@ class FlipClockUpgradeTest {
         scheduledField.setBoolean(activity, true)
         activity.applyScreenMode(PortalScreenMode.NativeClock(fromNightSchedule = true))
 
-        activity.disableNightClockFromOverlay()
+        assertEquals("☾ Disable Night Clock", disableNight.text.toString())
+        assertEquals("✕ Back to Slideshow", exitBtn.text.toString())
 
-        assertFalse(prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, true))
-        assertFalse(manualField.getBoolean(activity))
+        val nowMs = System.currentTimeMillis()
+        activity.disableNightClockFromOverlay(nowMs)
+
+        // KEY_NIGHT_CLOCK remains enabled so night clock resumes automatically after the hold expires
+        assertTrue(prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, false))
+        assertEquals(
+            nowMs + 60L * 60L * 1000L,
+            prefs.getLong(ConfigReceiver.KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L),
+        )
+        assertTrue(ConfigReceiver.isNightClockSuppressed(prefs, nowMs))
+        assertTrue(manualField.getBoolean(activity))
         assertFalse(lowLightField.getBoolean(activity))
         assertFalse(noPresenceField.getBoolean(activity))
         assertFalse(scheduledField.getBoolean(activity))
+        assertEquals("☾ Night Clock off · 1h left", disableNight.text.toString())
+        assertTrue(activity.currentScreenMode is PortalScreenMode.NativeClock)
+
+        // User exits via Back to Slideshow -> stays on Slideshow even if applyClockOnlyMode() runs
+        manualField.setBoolean(activity, false)
+        activity.applyScreenMode(PortalScreenMode.Slideshow)
         assertEquals(PortalScreenMode.Slideshow, activity.currentScreenMode)
         assertEquals(View.GONE, nativeClockHost.visibility)
         assertEquals(View.VISIBLE, slideshowContainer.visibility)
 
-        // Calling applyClockOnlyMode() afterwards must NOT bounce back to NativeClock
         val applyMethod = cls.getDeclaredMethod("applyClockOnlyMode").apply { isAccessible = true }
         applyMethod.invoke(activity)
         assertEquals(PortalScreenMode.Slideshow, activity.currentScreenMode)

@@ -54,11 +54,19 @@ class ConfigReceiver : BroadcastReceiver() {
         // installed app could broadcast to it. `url` adds a recognised shared-album link
         // (empty clears ALL albums); `remove_url` removes one. Unrecognised links are
         // ignored so a hostile broadcast can't point the frame at an arbitrary URL.
+        var albumsChanged = false
         if (intent.hasExtra("url")) {
             val url = intent.getStringExtra("url")?.trim() ?: ""
             when {
-                url.isEmpty() -> { Albums.clear(prefs); Log.i("PortalFrame", "albums cleared") }
-                isAlbumUrl(url) -> if (Albums.add(prefs, url)) Log.i("PortalFrame", "album added: '$url'")
+                url.isEmpty() -> {
+                    Albums.clear(prefs)
+                    albumsChanged = true
+                    Log.i("PortalFrame", "albums cleared")
+                }
+                isAlbumUrl(url) -> if (Albums.add(prefs, url)) {
+                    albumsChanged = true
+                    Log.i("PortalFrame", "album added: '$url'")
+                }
                 else -> Log.w("PortalFrame", "ignoring unrecognised album_url")
             }
         }
@@ -66,6 +74,7 @@ class ConfigReceiver : BroadcastReceiver() {
             val url = intent.getStringExtra("remove_url")?.trim() ?: ""
             if (url.isNotEmpty()) {
                 Albums.remove(prefs, url)
+                albumsChanged = true
                 Log.i("PortalFrame", "album removed: '$url'")
             }
         }
@@ -74,9 +83,13 @@ class ConfigReceiver : BroadcastReceiver() {
                 val url = intent.getStringExtra(pair.first)?.trim() ?: ""
                 if (url.isNotEmpty()) {
                     Albums.setEnabled(prefs, url, pair.second)
+                    albumsChanged = true
                     Log.i("PortalFrame", "album ${if (pair.second) "resumed" else "stopped"}: '$url'")
                 }
             }
+        }
+        if (albumsChanged) {
+            Albums.broadcastReload(ctx)
         }
 
         // Toggle the screensaver guard over ADB (keeps Frame as the dream even when the
@@ -142,6 +155,16 @@ class ConfigReceiver : BroadcastReceiver() {
             Log.i("PortalFrame", "foreground_app_idle_timeout_ms set to: $to")
             any = true
         }
+        if (intent.hasExtra(KEY_DIAG_UPLOAD_URL)) {
+            val url = intent.getStringExtra(KEY_DIAG_UPLOAD_URL)?.trim() ?: ""
+            if (url.isEmpty() || DiagLogger.isValidUploadUrl(url)) {
+                ed.putString(KEY_DIAG_UPLOAD_URL, url)
+                Log.i("PortalFrame", "diag_upload_url updated (set=${url.isNotEmpty()})")
+                any = true
+            } else {
+                Log.w("PortalFrame", "ignoring non-HTTPS diag_upload_url")
+            }
+        }
         if (intent.hasExtra(KEY_TRANSITION) || intent.hasExtra("transition")) {
             val trans = (intent.getStringExtra(KEY_TRANSITION) ?: intent.getStringExtra("transition"))?.trim()?.lowercase(java.util.Locale.US)
             if (!trans.isNullOrEmpty()) {
@@ -201,6 +224,32 @@ class ConfigReceiver : BroadcastReceiver() {
             Log.i("PortalFrame", "sendspin_manual_host set to: $host")
             any = true
         }
+        if (intent.getBooleanExtra("get_night_clock_suppressed_until_ms", false) ||
+            action == ACTION_GET_NIGHT_CLOCK_SUPPRESSION
+        ) {
+            val nowMs = System.currentTimeMillis()
+            val untilMs = getNightClockSuppressedUntilMs(ctx, nowMs)
+            val remaining = formatNightClockSuppressionRemaining(untilMs, nowMs) ?: "none"
+            val summary = "night_clock_suppressed_until_ms=$untilMs suppressed=${untilMs > nowMs} remaining=$remaining"
+            Log.i("PortalFrame", summary)
+            resultData = summary
+            return
+        }
+        if (intent.hasExtra(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS)) {
+            val raw = when {
+                intent.extras?.get(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS) is Long ->
+                    intent.getLongExtra(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
+                intent.extras?.get(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS) is Int ->
+                    intent.getIntExtra(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0).toLong()
+                intent.extras?.get(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS) is String ->
+                    intent.getStringExtra(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS)?.trim()?.toLongOrNull() ?: 0L
+                else -> 0L
+            }.coerceAtLeast(0L)
+            ed.putLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, raw)
+            Log.i("PortalFrame", "$KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS set to: $raw")
+            any = true
+            ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+        }
         if (any) {
             ed.apply()
         }
@@ -230,6 +279,9 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_CLOCK_24H = "clock_24h"   // boolean: explicit 24-hour clock mode
         const val KEY_CLOCK_LOW_LIGHT = "clock_low_light" // boolean: clock-only in low light
         const val KEY_NIGHT_CLOCK = "night_clock" // boolean: show full-screen clock on schedule
+        const val KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS = "night_clock_suppressed_until_ms" // Long epoch ms
+        const val NIGHT_CLOCK_SUPPRESSION_DURATION_MS = 24L * 60L * 60L * 1000L
+        const val ACTION_GET_NIGHT_CLOCK_SUPPRESSION = "com.portalhacks.frame.GET_NIGHT_CLOCK_SUPPRESSION"
         const val KEY_BATTERY = "battery"       // boolean: show battery percentage widget
         const val KEY_CHIME = "chime"           // boolean: hourly chime active
         const val KEY_CHIME_START_MIN = "chime_start_min" // start minutes after midnight
@@ -303,6 +355,9 @@ class ConfigReceiver : BroadcastReceiver() {
         const val POST_CALL_IDLE_NEVER_MS = -1L
         const val KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS = "foreground_app_idle_timeout_ms" // Long: ms (default 5 min, -1L for Never)
         const val DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS = 300_000L
+        const val KEY_DIAG_LOGGING_ENABLED = "diag_logging_enabled" // Boolean: rolling local diagnostics logger
+        const val KEY_DIAG_UPLOAD_URL = "diag_upload_url" // String: optional HTTPS POST batch endpoint
+        const val EXTRA_OPEN_FULL_NOW_PLAYING = "open_full_now_playing"
         const val KEY_MEDIA_WIDGET_SHOW_VISUALIZER = "media_widget_show_visualizer"
         const val KEY_DEFAULT_MEDIA_STAGE_MODE = "default_media_stage_mode" // "PILL", "HALF_SPLIT", "FULL"
 
@@ -462,6 +517,7 @@ class ConfigReceiver : BroadcastReceiver() {
             arrayOf("presence_enabled", KEY_PRESENCE_ENABLED),
             arrayOf("airplay_enabled", KEY_AIRPLAY_ENABLED),
             arrayOf("now_playing_enabled", KEY_NOW_PLAYING_ENABLED),
+            arrayOf("diag_logging_enabled", KEY_DIAG_LOGGING_ENABLED),
         )
 
         /** True for a recognised shared-album HTTPS link (Google Photos or iCloud). */
@@ -505,6 +561,115 @@ class ConfigReceiver : BroadcastReceiver() {
                 .ifEmpty {
                     prefs.getString(KEY_SENDSPIN_HOST, DEFAULT_SENDSPIN_HOST)?.trim().orEmpty()
                 }
+        }
+
+        /**
+         * Returns true while the 24-hour "Disable Night" hold is active (`suppressedUntilMs > nowMs`).
+         * Automatically clears expired values (`1..nowMs`) back to `0L` so night clock mode
+         * resumes cleanly after 24 hours.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun isNightClockSuppressed(
+            ctx: Context,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Boolean {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return isNightClockSuppressed(prefs, nowMs)
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun isNightClockSuppressed(
+            prefs: android.content.SharedPreferences,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Boolean {
+            val suppressedUntilMs = prefs.getLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
+            if (suppressedUntilMs in 1L..nowMs) {
+                prefs.edit().putLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L).apply()
+                return false
+            }
+            return suppressedUntilMs > nowMs
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun getNightClockSuppressedUntilMs(
+            ctx: Context,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return if (isNightClockSuppressed(prefs, nowMs)) {
+                prefs.getLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
+            } else {
+                0L
+            }
+        }
+
+        /**
+         * Cycles the night clock suppression hold synchronously using `.commit()`.
+         * - Inactive / expired (`<= 0ms` remaining): `1h`
+         * - `> 0ms` and `<= 1h`: `4h`
+         * - `<= 4h`: `8h`
+         * - `<= 8h`: `16h`
+         * - `<= 16h`: `24h`
+         * - `> 16h`: `0L` (off / re-enabled)
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun cycleNightClockSuppression(
+            ctx: Context,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return cycleNightClockSuppression(prefs, nowMs)
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun cycleNightClockSuppression(
+            prefs: android.content.SharedPreferences,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long {
+            val hourMs = 60L * 60L * 1000L
+            val suppressedUntilMs = prefs.getLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
+            val remainingMs = suppressedUntilMs - nowMs
+            val nextDurationHours = when {
+                remainingMs <= 0L -> 1L
+                remainingMs <= 1L * hourMs -> 4L
+                remainingMs <= 4L * hourMs -> 8L
+                remainingMs <= 8L * hourMs -> 16L
+                remainingMs <= 16L * hourMs -> 24L
+                else -> 0L
+            }
+            val newUntilMs = if (nextDurationHours > 0L) {
+                nowMs + nextDurationHours * hourMs
+            } else {
+                0L
+            }
+            prefs.edit().putLong(KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, newUntilMs).commit()
+            return newUntilMs
+        }
+
+        /**
+         * Formats the remaining suppression duration as a short label (e.g. `"23h left"`, `"45m left"`).
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun formatNightClockSuppressionRemaining(
+            suppressedUntilMs: Long,
+            nowMs: Long = System.currentTimeMillis(),
+        ): String? {
+            val remainingMs = suppressedUntilMs - nowMs
+            if (remainingMs <= 0L) return null
+            if (remainingMs < 60_000L) return "<1m left"
+            val totalMinutes = (remainingMs + 59_999L) / 60_000L
+            val hours = totalMinutes / 60L
+            val mins = totalMinutes % 60L
+            return when {
+                hours >= 1L -> "${hours}h left"
+                else -> "${mins}m left"
+            }
         }
     }
 }

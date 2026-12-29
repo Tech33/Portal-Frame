@@ -436,6 +436,7 @@ object SendspinManager {
         }
         Log.w(TAG, "Auto-disabling Sendspin after $attempts failed IDLE discovery attempts")
         MediaDiagnostics.record("Sendspin", "auto_disabled_idle", "attempts=$attempts")
+        DiagLogger.log("Sendspin", "auto_disabled_idle", "attempts=$attempts", urgent = true)
         prefs.edit()
             .putBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, false)
             .putString(ConfigReceiver.KEY_SENDSPIN_LAST_STATUS, AUTO_DISABLED_STATUS_MESSAGE)
@@ -711,6 +712,7 @@ object SendspinManager {
                 }
                 notifyStateChanged()
                 MediaDiagnostics.record("Sendspin", "state_${st.name.lowercase()}", "server='$connectedServerName' host='${activeServerHost() ?: ""}'")
+                DiagLogger.log("Sendspin", "state_${st.name.lowercase()}", "host='${activeServerHost() ?: ""}'")
                 Log.d(TAG, "Sendspin state=$st server=$connectedServerName")
             }
         }
@@ -740,6 +742,7 @@ object SendspinManager {
                     }
                     Log.i(TAG, "Portal entered voice call; yielded Sendspin audio focus/track (autoResume=$resumePlaybackAfterCall)")
                     MediaDiagnostics.record("Sendspin", "voice_call_yield", "autoResume=$resumePlaybackAfterCall")
+                    DiagLogger.log("CallState", "sendspin_voice_call_yield", "autoResume=$resumePlaybackAfterCall")
                     continue
                 }
                 if (!inCall && wasInCall) {

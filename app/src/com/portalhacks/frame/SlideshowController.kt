@@ -623,6 +623,7 @@ class SlideshowController(
 
     private var items: MutableList<Slide> = ArrayList()
     private var remote = false
+    private var chromecastFallback = false
     private var index = 0
     private var curIsPair = false // current frame shows a paired (two-photo) composite
 
@@ -7001,11 +7002,11 @@ class SlideshowController(
         val alphaInt = ((opacity * 255 / 100) * 0.70f).toInt().coerceIn(0x28, 0x88)
         val dockColor = (alphaInt shl 24) or 0x181A20
 
-        // Unified Bottom Control Dock: [✕ Exit] | [‹] [▶] [›] | [⚙ Settings]
+        // Unified Bottom Control Dock: [✕ Exit this Frame App] | [‹] [▶] [›] | [Web Remote] [Settings] [Privacy Clock]
         bottomControlDock = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val padH = Ui.dp(context, 24f)
+            val padH = Ui.dp(context, 18f)
             val padV = Ui.dp(context, 12f)
             setPadding(padH, padV, padH, padV)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -7025,12 +7026,14 @@ class SlideshowController(
 
         // 1. Exit Button
         val exitBtn = TextView(context).apply {
-            text = "✕ Exit"
+            text = "✕ Exit this Frame App"
             setTextColor(Color.WHITE)
             textSize = 18f
             typeface = Ui.bold(context)
             gravity = Gravity.CENTER
-            val paddingH = Ui.dp(context, 26f)
+            maxLines = 1
+            isSingleLine = true
+            val paddingH = Ui.dp(context, 20f)
             val paddingV = Ui.dp(context, 14f)
             setPadding(paddingH, paddingV, paddingH, paddingV)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -7056,8 +7059,8 @@ class SlideshowController(
                 Ui.dp(context, 1.5f),
                 Ui.dp(context, 32f),
             ).apply {
-                leftMargin = Ui.dp(context, 18f)
-                rightMargin = Ui.dp(context, 18f)
+                leftMargin = Ui.dp(context, 14f)
+                rightMargin = Ui.dp(context, 14f)
             }
             setBackgroundColor(0x33FFFFFF)
         }
@@ -7138,8 +7141,8 @@ class SlideshowController(
                 Ui.dp(context, 1.5f),
                 Ui.dp(context, 32f),
             ).apply {
-                leftMargin = Ui.dp(context, 18f)
-                rightMargin = Ui.dp(context, 18f)
+                leftMargin = Ui.dp(context, 14f)
+                rightMargin = Ui.dp(context, 14f)
             }
             setBackgroundColor(0x33FFFFFF)
         }
@@ -7151,7 +7154,9 @@ class SlideshowController(
             textSize = 18f
             typeface = Ui.medium(context)
             gravity = Gravity.CENTER
-            val paddingH = Ui.dp(context, 24f)
+            maxLines = 1
+            isSingleLine = true
+            val paddingH = Ui.dp(context, 18f)
             val paddingV = Ui.dp(context, 14f)
             setPadding(paddingH, paddingV, paddingH, paddingV)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -7180,7 +7185,9 @@ class SlideshowController(
             textSize = 18f
             typeface = Ui.medium(context)
             gravity = Gravity.CENTER
-            val paddingH = Ui.dp(context, 20f)
+            maxLines = 1
+            isSingleLine = true
+            val paddingH = Ui.dp(context, 18f)
             val paddingV = Ui.dp(context, 14f)
             setPadding(paddingH, paddingV, paddingH, paddingV)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -7202,12 +7209,14 @@ class SlideshowController(
         }
         bottomControlDock.addView(dockBtnSpacer)
         val privacyBtn = TextView(context).apply {
-            text = "Privacy"
+            text = "Privacy Clock"
             setTextColor(Color.WHITE)
             typeface = Ui.medium(context)
             textSize = 18f
             gravity = Gravity.CENTER
-            val paddingH = Ui.dp(context, 20f)
+            maxLines = 1
+            isSingleLine = true
+            val paddingH = Ui.dp(context, 18f)
             val paddingV = Ui.dp(context, 14f)
             setPadding(paddingH, paddingV, paddingH, paddingV)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -7722,29 +7731,33 @@ class SlideshowController(
         if (items.isEmpty()) {
             items = assetItems()
             remote = false
-            if (shuffle) {
-                smartShuffle(items)
-            }
-        }
-        if (onThisDay) {
-            promoteOnThisDay(items) // no-op for bundled samples (no dates)
+            chromecastFallback = false
         }
         if (items.isEmpty()) {
             status.text = "No slides found in assets/$SLIDES_DIR"
             back.setBackgroundColor(Color.DKGRAY)
             return
         }
-        index = 0
+        val initialIndex = if (syncPortals) {
+            val nowMs = System.currentTimeMillis()
+            lastSyncEpochDay = nowMs / 86_400_000L
+            items = ArrayList(computeSyncedPermutation(items, shuffle, lastSyncEpochDay))
+            computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
+        } else {
+            prepareOrderedDeck(items, prefs)
+        }
+        index = initialIndex
         Log.i(
             TAG,
             "Slideshow started with " + items.size +
-                (if (remote) " album photos" else " bundled slides"),
+                (if (remote) " album photos" else " bundled slides") +
+                " (start=$initialIndex)",
         )
         if (clockOnly) {
             startClock()
             return
         }
-        showImmediate(0)
+        showImmediate(initialIndex)
 
         // Show discoverability hint for the clock if at default transform
         if (clockDx == 0f && clockDy == 0f && clockScale == ConfigReceiver.DEFAULT_CLOCK_SCALE) {
@@ -7901,6 +7914,11 @@ class SlideshowController(
         ambientGlow.alpha = 0f
     }
 
+    private var lastLoadedShuffle: Boolean = false
+    private var lastLoadedRecentFirst: Boolean = ConfigReceiver.DEFAULT_RECENT_FIRST
+    private var lastLoadedOnThisDay: Boolean = ConfigReceiver.DEFAULT_ON_THIS_DAY
+    private var activeAlbumDeckKey: String? = null
+
     private fun loadSettingsFromPrefs(): Boolean {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val oldTransition = transitionMode
@@ -7921,6 +7939,9 @@ class SlideshowController(
             android.text.format.DateFormat.is24HourFormat(context)
         }
         val prevSync = syncPortals
+        val prevShuffle = shuffle
+        val prevRecentFirst = recentFirst
+        val prevOnThisDay = onThisDay
         shuffle = prefs.getBoolean(ConfigReceiver.KEY_SHUFFLE, false)
         syncPortals = prefs.getBoolean(ConfigReceiver.KEY_SYNC_PORTALS, ConfigReceiver.DEFAULT_SYNC_PORTALS)
         recentFirst = prefs.getBoolean(ConfigReceiver.KEY_RECENT_FIRST, ConfigReceiver.DEFAULT_RECENT_FIRST)
@@ -7947,6 +7968,10 @@ class SlideshowController(
         clockOnlyDx = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DX, ConfigReceiver.DEFAULT_CLOCK_ONLY_DX)
         clockOnlyDy = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_DY, ConfigReceiver.DEFAULT_CLOCK_ONLY_DY)
         clockOnlyScale = prefs.getFloat(ConfigReceiver.KEY_CLOCK_ONLY_SCALE, ConfigReceiver.DEFAULT_CLOCK_ONLY_SCALE)
+        val orderChanged = (shuffle != prevShuffle) || (recentFirst != prevRecentFirst) || (onThisDay != prevOnThisDay)
+        lastLoadedShuffle = shuffle
+        lastLoadedRecentFirst = recentFirst
+        lastLoadedOnThisDay = onThisDay
         if (syncPortals != prevSync && running && items.isNotEmpty()) {
             if (syncPortals) {
                 val nowMs = System.currentTimeMillis()
@@ -7957,7 +7982,24 @@ class SlideshowController(
                     showImmediate(targetIdx)
                 }
             } else {
-                scheduleAuto()
+                val targetIdx = prepareOrderedDeck(items, prefs)
+                index = targetIdx
+                if (!clockOnly && !isOverlayPauseActive()) {
+                    showImmediate(targetIdx)
+                } else {
+                    scheduleAuto()
+                }
+            }
+        } else if (orderChanged && !syncPortals && running && items.isNotEmpty()) {
+            slideHistory.clear()
+            forwardHistory.clear()
+            isNavigatingHistory = false
+            val targetIdx = prepareOrderedDeck(items, prefs)
+            index = targetIdx
+            if (!clockOnly && !isOverlayPauseActive()) {
+                showImmediate(targetIdx)
+            } else {
+                pendingDeferredSlideSync = true
             }
         }
         return oldTransition != transitionMode
@@ -8105,74 +8147,169 @@ class SlideshowController(
         forceFreshMix = (mode == "fresh_mix")
         forceAddedOrder = (mode == "recently_added")
         forceDescending = (mode != "recently_added") && ShowcaseCommandParser.isDescendingShowcaseMode(mode)
-        if (applyNow && items.isNotEmpty()) {
-            if (forceAddedOrder) {
-                items = ArrayList(sortByAddedDescending(items))
-                index = 0
-                if (running && !clockOnly) {
-                    if (isOverlayPauseActive()) pendingDeferredSlideSync = true else showImmediate(0)
-                }
-            } else if (forceDescending) {
-                items = ArrayList(sortByCaptureDescending(items))
-                index = 0
-                if (running && !clockOnly) {
-                    if (isOverlayPauseActive()) pendingDeferredSlideSync = true else showImmediate(0)
-                }
+        if (applyNow && items.isNotEmpty() && !syncPortals) {
+            val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            slideHistory.clear()
+            forwardHistory.clear()
+            isNavigatingHistory = false
+            val targetIdx = prepareOrderedDeck(items, prefs)
+            index = targetIdx
+            if (running && !clockOnly) {
+                if (isOverlayPauseActive()) pendingDeferredSlideSync = true else showImmediate(targetIdx)
             }
         }
     }
 
-    /** Swap the photo source at runtime (e.g. bundled samples -> album). */
-    fun setItems(newItems: List<Slide>?) {
+    private fun activeDeckMode(): String? = when {
+        syncPortals -> null
+        forceFreshMix -> DECK_FRESH_MIX
+        forceAddedOrder -> DECK_ADDED_DESC
+        forceDescending -> DECK_DATE_DESC
+        shuffle -> DECK_SHUFFLE
+        else -> DECK_SEQUENTIAL
+    }
+
+    private fun activeDeckKey(prefs: SharedPreferences): String? {
+        val mode = activeDeckMode() ?: return null
+        val albumUrls = when {
+            !remote -> emptyList()
+            chromecastFallback -> listOf(ChromecastBackdropSource.DECK_SOURCE_ID)
+            else -> Albums.enabled(prefs)
+        }
+        val showcaseMode = prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+            ?: ConfigReceiver.DEFAULT_SHOWCASE_MODE
+        val showcaseLocation = prefs.getString(ConfigReceiver.KEY_SHOWCASE_LOCATION, ConfigReceiver.DEFAULT_SHOWCASE_LOCATION)
+            ?: ConfigReceiver.DEFAULT_SHOWCASE_LOCATION
+        return ShuffleDeckStore.buildDeckKey(mode, albumUrls, showcaseMode, showcaseLocation)
+    }
+
+    /**
+     * Reconciles [sourceSlides] against the persisted deck/cursor for the active album and mode,
+     * saves the updated deck, updates [items], and returns the index to resume from.
+     * Single entry point used by `start()`, `setItems()`, `setShowcaseOrder()`, and `reloadSettings()`.
+     */
+    private fun prepareOrderedDeck(sourceSlides: List<Slide>, prefs: SharedPreferences): Int {
+        // Deduplicate by slide id (preserving first occurrence) so items.size == deck.ids.size always holds.
+        val seen = HashSet<String>(sourceSlides.size * 2)
+        val canonical = ArrayList<Slide>(sourceSlides.size)
+        for (s in sourceSlides) {
+            if (seen.add(s.id)) canonical.add(s)
+        }
+        val mode = activeDeckMode() ?: return 0
+        val sortedCanonical: MutableList<Slide> = when (mode) {
+            DECK_ADDED_DESC -> ArrayList(sortByAddedDescending(canonical))
+            DECK_DATE_DESC -> ArrayList(sortByCaptureDescending(canonical))
+            DECK_SEQUENTIAL -> if (recentFirst) {
+                canonical.toMutableList().apply { sortByDescending { it.timeMs } }
+            } else {
+                canonical
+            }
+            else -> canonical
+        }
+        val applyOnThisDay = onThisDay && !forceFreshMix && !forceDescending && !forceAddedOrder && !syncPortals
+        if (applyOnThisDay) {
+            annotateOnThisDayInPlace(sortedCanonical)
+        }
+        val isShuffleDeck = (mode == DECK_SHUFFLE || mode == DECK_FRESH_MIX)
+        val deckKey = activeDeckKey(prefs) ?: mode
+        activeAlbumDeckKey = deckKey
+        val persisted = ShuffleDeckStore.loadDeck(prefs, deckKey)
+        val deck = ShuffleDeckStore.reconcileDeck(
+            persistedIds = persisted.ids,
+            persistedCursor = persisted.cursor,
+            currentSlides = sortedCanonical,
+            random = rnd,
+            lastShownId = lastShownId,
+            freshOrderProvider = when {
+                mode == DECK_FRESH_MIX -> { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } }
+                applyOnThisDay -> { slides, rng ->
+                    val copy = slides.toMutableList()
+                    if (isShuffleDeck) {
+                        ShuffleDeckStore.fisherYatesShuffle(copy, rng)
+                    }
+                    promoteOnThisDay(copy)
+                    copy.map { it.id }
+                }
+                else -> null
+            },
+            shuffleNewItems = isShuffleDeck,
+            avoidLastShownRepeat = isShuffleDeck,
+        )
+        ShuffleDeckStore.saveDeck(prefs, deckKey, deck)
+        items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(sortedCanonical, deck.ids))
+        return deck.cursor.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    }
+
+    /**
+     * Advances the active deck by [step] slides. When reaching the end of the current cycle,
+     * builds and persists a fresh full-album cycle (reshuffled for shuffle / fresh_mix modes,
+     * deterministic index 0 for sequential modes) so no photo repeats until all are shown.
+     */
+    private fun advanceCycleOrWrap(step: Int): Int {
+        if (items.isEmpty()) return 0
+        if (index + step < items.size) {
+            return index + step
+        }
+        val mode = activeDeckMode()
+        if (mode != null && items.size > 1) {
+            val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            val isShuffleDeck = (mode == DECK_SHUFFLE || mode == DECK_FRESH_MIX)
+            val applyOnThisDay = onThisDay && !forceFreshMix && !forceDescending && !forceAddedOrder && !syncPortals
+            val freshDeck = ShuffleDeckStore.reconcileDeck(
+                persistedIds = emptyList(),
+                persistedCursor = 0,
+                currentSlides = items,
+                random = rnd,
+                lastShownId = lastShownId,
+                freshOrderProvider = when {
+                    mode == DECK_FRESH_MIX -> { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } }
+                    applyOnThisDay -> { slides, rng ->
+                        val copy = slides.toMutableList()
+                        if (isShuffleDeck) ShuffleDeckStore.fisherYatesShuffle(copy, rng)
+                        promoteOnThisDay(copy)
+                        copy.map { it.id }
+                    }
+                    else -> null
+                },
+                shuffleNewItems = isShuffleDeck,
+                avoidLastShownRepeat = isShuffleDeck,
+            )
+            val deckKey = activeAlbumDeckKey ?: activeDeckKey(prefs) ?: mode
+            activeAlbumDeckKey = deckKey
+            ShuffleDeckStore.saveDeck(prefs, deckKey, freshDeck)
+            items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, freshDeck.ids))
+        }
+        slideHistory.clear()
+        forwardHistory.clear()
+        return 0
+    }
+
+    /** Swap the photo source at runtime (e.g. bundled samples -> album or Chromecast fallback). */
+    @JvmOverloads
+    fun setItems(
+        newItems: List<Slide>?,
+        isChromecastFallback: Boolean = false,
+        isRemote: Boolean = true,
+    ) {
         if (newItems == null || newItems.isEmpty()) {
             return
         }
-        items = ArrayList(newItems)
         slideHistory.clear()
         forwardHistory.clear()
         isNavigatingHistory = false
         transitionDirection = 0
+        remote = isRemote
+        chromecastFallback = isRemote && isChromecastFallback
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-        var initialIndex = 0
-        if (syncPortals) {
+        val initialIndex = if (syncPortals) {
+            items = ArrayList(newItems)
             val nowMs = System.currentTimeMillis()
             lastSyncEpochDay = nowMs / 86_400_000L
             items = ArrayList(computeSyncedPermutation(items, shuffle, lastSyncEpochDay))
-            initialIndex = computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
-        } else if (forceFreshMix) {
-            val persisted = ShuffleDeckStore.loadDeck(prefs, DECK_FRESH_MIX)
-            val deck = ShuffleDeckStore.reconcileDeck(
-                persistedIds = persisted.ids,
-                persistedCursor = persisted.cursor,
-                currentSlides = items,
-                lastShownId = lastShownId,
-                freshOrderProvider = { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } },
-            )
-            ShuffleDeckStore.saveDeck(prefs, DECK_FRESH_MIX, deck)
-            items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, deck.ids))
-            initialIndex = deck.cursor.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        } else if (forceAddedOrder) {
-            items = ArrayList(sortByAddedDescending(items))
-        } else if (forceDescending) {
-            items = ArrayList(sortByCaptureDescending(items))
-        } else if (recentFirst && !shuffle) {
-            items.sortByDescending { it.timeMs }
-        } else if (shuffle) {
-            val persisted = ShuffleDeckStore.loadDeck(prefs, DECK_SHUFFLE)
-            val deck = ShuffleDeckStore.reconcileDeck(
-                persistedIds = persisted.ids,
-                persistedCursor = persisted.cursor,
-                currentSlides = items,
-                lastShownId = lastShownId,
-            )
-            ShuffleDeckStore.saveDeck(prefs, DECK_SHUFFLE, deck)
-            items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, deck.ids))
-            initialIndex = deck.cursor.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            computeSyncedSlideSlotIndex(nowMs, intervalMs, items.size)
+        } else {
+            prepareOrderedDeck(newItems, prefs)
         }
-        if (onThisDay && !forceFreshMix && !forceDescending && !forceAddedOrder && !syncPortals) {
-            promoteOnThisDay(items)
-        }
-        remote = true
         if (clockOnly) {
             return // keep showing the clock; the new photos display when light returns
         }
@@ -8189,7 +8326,12 @@ class SlideshowController(
         front.alpha = 0f
         index = initialIndex
         running = true
-        Log.i(TAG, "Source switched to " + items.size + " album photos (syncPortals=$syncPortals start=$initialIndex)")
+        val sourceLabel = when {
+            !remote -> "bundled fallback slides"
+            chromecastFallback -> "chromecast backdrop photos"
+            else -> "album photos"
+        }
+        Log.i(TAG, "Source switched to ${items.size} $sourceLabel (syncPortals=$syncPortals start=$initialIndex)")
         if (isOverlayPauseActive()) {
             pendingDeferredSlideSync = true
             return
@@ -8210,7 +8352,8 @@ class SlideshowController(
             isNavigatingHistory = true
         } else {
             isNavigatingHistory = false
-            targetIndex = nextStart(index, curIsPair)
+            val step = if (curIsPair) 2 else 1
+            targetIndex = advanceCycleOrWrap(step)
         }
         transitionTo(targetIndex, transitionDurationMs)
     }
@@ -8220,16 +8363,15 @@ class SlideshowController(
         resetAutoResumeTimer()
         scheduleAuto()
         transitionDirection = -1
+        isNavigatingHistory = true
         val targetIndex: Int
         if (slideHistory.size > 1) {
             val current = slideHistory.removeLast()
             forwardHistory.addLast(current)
             targetIndex = slideHistory.last()
-            isNavigatingHistory = true
         } else {
             val step = if (curIsPair) 2 else 1
             targetIndex = (index - step + items.size) % items.size
-            isNavigatingHistory = false
         }
         transitionTo(targetIndex, transitionDurationMs)
     }
@@ -8266,12 +8408,35 @@ class SlideshowController(
         val current = items[safeIdx]
         val durationMs = if (durationDays <= 0) 0L else durationDays.toLong() * 86_400_000L
         SnoozedPhotosStore.snooze(context, current.id, durationMs)
+        val deckKey = activeAlbumDeckKey
+        if (deckKey != null) {
+            val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            val persisted = ShuffleDeckStore.loadDeck(prefs, deckKey)
+            val updatedDeck = ShuffleDeckStore.removeId(persisted, current.id)
+            ShuffleDeckStore.saveDeck(prefs, deckKey, updatedDeck)
+        }
         val mutable = items.toMutableList()
         if (mutable.size > 1) {
             mutable.removeAt(safeIdx)
             items = mutable
-            index = safeIdx % items.size
-            showNext()
+            fun shiftHistory(deque: ArrayDeque<Int>) {
+                val kept = ArrayList<Int>(deque.size)
+                for (entry in deque) {
+                    when {
+                        entry == safeIdx -> {}
+                        entry > safeIdx -> kept.add(entry - 1)
+                        else -> kept.add(entry)
+                    }
+                }
+                deque.clear()
+                kept.forEach { deque.addLast(it) }
+            }
+            shiftHistory(slideHistory)
+            shiftHistory(forwardHistory)
+            isNavigatingHistory = false
+            val targetIdx = safeIdx % items.size
+            index = targetIdx
+            transitionTo(targetIdx, transitionDurationMs)
         }
         return current.id
     }
@@ -8289,36 +8454,15 @@ class SlideshowController(
                 transitionTo(syncedIdx, transitionDurationMs)
                 return@Runnable
             }
-            val step = if (curIsPair) 2 else 1
             val next: Int
-            if (index + step >= items.size) {
-                // Wrapped a full loop: reshuffle so the next loop differs and
-                // doesn't open with a photo we just showed.
-                if (forceFreshMix && items.size > 2) {
-                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-                    val freshDeck = ShuffleDeckStore.reconcileDeck(
-                        persistedIds = emptyList(),
-                        persistedCursor = 0,
-                        currentSlides = items,
-                        lastShownId = lastShownId,
-                        freshOrderProvider = { slides, rng -> buildFreshMixPool(slides, random = rng).map { it.id } },
-                    )
-                    ShuffleDeckStore.saveDeck(prefs, DECK_FRESH_MIX, freshDeck)
-                    items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, freshDeck.ids))
-                } else if (shuffle && !forceDescending && !forceAddedOrder && items.size > 2) {
-                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-                    val freshDeck = ShuffleDeckStore.reconcileDeck(
-                        persistedIds = emptyList(),
-                        persistedCursor = 0,
-                        currentSlides = items,
-                        lastShownId = lastShownId,
-                    )
-                    ShuffleDeckStore.saveDeck(prefs, DECK_SHUFFLE, freshDeck)
-                    items = ArrayList(ShuffleDeckStore.orderSlidesByDeck(items, freshDeck.ids))
-                }
-                next = 0
+            if (forwardHistory.isNotEmpty()) {
+                next = forwardHistory.removeLast()
+                slideHistory.addLast(next)
+                isNavigatingHistory = true
             } else {
-                next = index + step
+                isNavigatingHistory = false
+                val step = if (curIsPair) 2 else 1
+                next = advanceCycleOrWrap(step)
             }
             transitionTo(next, transitionDurationMs)
         }
@@ -8348,10 +8492,7 @@ class SlideshowController(
                 val captionText = if (isPair) captionForPair(i, j) else captionOf(i)
                 info.text = captionText
                 info.visibility = if (captions && captionText.isNotEmpty() && !clockOnly) View.VISIBLE else View.GONE
-                noteShown(i)
-                if (isPair) {
-                    noteShown(j)
-                }
+                noteShown(i, if (isPair) j else -1)
                 hideShimmer()
                 kbPath = newKenBurnsPath(b)
                 applyKenBurnsStart(back, kbPath)
@@ -8400,10 +8541,7 @@ class SlideshowController(
             val captionText = if (isPair) captionForPair(next, j) else captionOf(next)
             info.text = captionText
             info.visibility = if (captions && captionText.isNotEmpty() && !clockOnly) View.VISIBLE else View.GONE
-            noteShown(next)
-            if (isPair) {
-                noteShown(j)
-            }
+            noteShown(next, if (isPair) j else -1)
             hideShimmer()
             checkCustomMessage()
             // Incoming image shows the path's START transform during the fade; when it
@@ -8736,15 +8874,20 @@ class SlideshowController(
 
     // ---------------------------------------------------------------- smart shuffle
 
-    /** Remember a shown id so a reshuffle de-weights it (most-recent first). */
-    private fun noteShown(i: Int) {
-        if (items.isEmpty()) {
+    /** Remember a shown frame so cycle persistence and reshuffle de-weighting stay exact. */
+    private fun noteShown(i: Int, pairIndex: Int = -1) {
+        if (items.isEmpty() || i !in items.indices) {
             return
         }
         val id = items[i].id
         lastShownId = id
         recentIds.remove(id)
         recentIds.addFirst(id)
+        if (pairIndex in items.indices && pairIndex != i) {
+            val pairId = items[pairIndex].id
+            recentIds.remove(pairId)
+            recentIds.addFirst(pairId)
+        }
         val cap = max(1, items.size / 3)
         while (recentIds.size > cap) {
             recentIds.removeLast()
@@ -8757,14 +8900,10 @@ class SlideshowController(
                 }
             }
             if (!syncPortals && items.isNotEmpty()) {
-                val deckName = when {
-                    forceFreshMix -> DECK_FRESH_MIX
-                    shuffle && !forceDescending && !forceAddedOrder -> DECK_SHUFFLE
-                    else -> null
-                }
-                if (deckName != null) {
-                    val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-                    ShuffleDeckStore.saveCursor(prefs, deckName, (i + 1).coerceAtMost(items.size))
+                val deckKey = activeAlbumDeckKey ?: activeDeckKey(prefs)
+                if (deckKey != null) {
+                    val highestShown = if (pairIndex in items.indices) max(i, pairIndex) else i
+                    ShuffleDeckStore.saveCursor(prefs, deckKey, (highestShown + 1).coerceAtMost(items.size))
                 }
             }
         }
@@ -8851,6 +8990,25 @@ class SlideshowController(
     }
 
     // ---------------------------------------------------------------- On this day
+
+    /** Annotates "N years ago today ✨" captions in place without moving slides across the deck cursor. */
+    private fun annotateOnThisDayInPlace(list: MutableList<Slide>) {
+        val now = Calendar.getInstance()
+        val curMonth = now.get(Calendar.MONTH)
+        val curDay = now.get(Calendar.DAY_OF_MONTH)
+        val curYear = now.get(Calendar.YEAR)
+        val c = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        for (idx in list.indices) {
+            val s = list[idx]
+            if (s.timeMs == Slide.NO_DATE) continue
+            c.timeInMillis = s.timeMs
+            if (c.get(Calendar.MONTH) != curMonth || c.get(Calendar.DAY_OF_MONTH) != curDay) continue
+            val yearsAgo = curYear - c.get(Calendar.YEAR)
+            if (yearsAgo < 1) continue
+            val badge = if (yearsAgo == 1) "1 year ago today ✨" else "$yearsAgo years ago today ✨"
+            list[idx] = Slide(s.id, badge, s.timeMs, s.portrait, s.location, s.addedMs)
+        }
+    }
 
     /**
      * Move photos taken on today's month+day in a past year to the front (most
@@ -9749,6 +9907,9 @@ class SlideshowController(
     companion object {
         private const val DECK_SHUFFLE = "shuffle"
         private const val DECK_FRESH_MIX = "fresh_mix"
+        private const val DECK_SEQUENTIAL = "sequential"
+        private const val DECK_DATE_DESC = "date_desc"
+        private const val DECK_ADDED_DESC = "added_desc"
 
         data class SlideshowSnapshot(
             val index: Int = 0,

@@ -38,6 +38,15 @@ object AirPlayManager {
         private set
 
     @Volatile
+    internal var autoOpenedForCurrentSession: Boolean = false
+
+    @Volatile
+    internal var audioModeProviderForTest: (() -> Int)? = null
+
+    @Volatile
+    internal var foregroundPackageProviderForTest: (() -> String?)? = null
+
+    @Volatile
     var currentSenderName: String = ""
         private set
 
@@ -76,20 +85,40 @@ object AirPlayManager {
             currentSenderName = if (connected) senderName?.trim().orEmpty() else ""
             if (!connected) {
                 isPlaying = false
+                autoOpenedForCurrentSession = false
                 resetCachedTrackMetadata()
                 clearAirPlayMediaIfActive()
+                DiagLogger.log("AirPlay", "disconnected", "")
             } else {
                 MediaDiagnostics.record("AirPlay", "connected", "sender='$currentSenderName'")
+                DiagLogger.log("AirPlay", "connected", "sender='$currentSenderName'")
             }
         }
 
         override fun onPlaybackState(isPlaying: Boolean) {
+            val wasPlaying = this@AirPlayManager.isPlaying
             this@AirPlayManager.isPlaying = isPlaying
+            DiagLogger.log(
+                "AirPlay",
+                if (isPlaying) "playing" else "paused_or_stopped",
+                "wasPlaying=$wasPlaying connected=$isConnected openedInSession=$autoOpenedForCurrentSession",
+            )
             if (!isPlaying && !isConnected) {
+                autoOpenedForCurrentSession = false
                 clearAirPlayMediaIfActive()
                 return
             }
             pushStateToMediaMonitor()
+            if (shouldAutoOpenCoverArt(
+                    wasPlaying = wasPlaying,
+                    isPlaying = isPlaying,
+                    alreadyOpenedInSession = autoOpenedForCurrentSession,
+                    isCallActive = false,
+                )
+            ) {
+                autoOpenedForCurrentSession = true
+                maybeLaunchFullScreenCoverArt()
+            }
         }
 
         override fun onMetadata(
@@ -233,6 +262,7 @@ object AirPlayManager {
         } catch (_: Exception) {}
         isConnected = false
         isPlaying = false
+        autoOpenedForCurrentSession = false
         currentSenderName = ""
         resetCachedTrackMetadata()
         clearAirPlayMediaIfActive()
@@ -281,6 +311,31 @@ object AirPlayManager {
     internal fun unregisterMediaCallbacks() {
         MediaMonitor.airPlayActionCallback = null
         MediaMonitor.airPlayVolumeCallback = null
+    }
+
+    internal fun shouldAutoOpenCoverArt(
+        wasPlaying: Boolean,
+        isPlaying: Boolean,
+        alreadyOpenedInSession: Boolean,
+        isCallActive: Boolean,
+    ): Boolean {
+        if (!isPlaying) return false
+        if (wasPlaying) return false
+        if (alreadyOpenedInSession) return false
+        if (isCallActive) return false
+        return true
+    }
+
+    internal fun maybeLaunchFullScreenCoverArt(ctx: Context? = appCtx): Boolean {
+        val targetCtx = ctx ?: return false
+        val audioMode = audioModeProviderForTest?.invoke()
+        val fgPkg = foregroundPackageProviderForTest?.invoke()
+        return IdleReclaimCoordinator.launchFullNowPlaying(
+            context = targetCtx,
+            source = "AirPlay",
+            audioModeOverride = audioMode,
+            foregroundPackageOverride = fgPkg,
+        )
     }
 
     internal fun shouldPublishToMediaMonitor(
@@ -340,6 +395,10 @@ object AirPlayManager {
         currentArtwork = null
     }
 
+    internal fun attachContextForTest(ctx: Context?) {
+        appCtx = ctx
+    }
+
     internal fun resetForTest() {
         unregisterMediaCallbacks()
         controller?.unregisterListener(airPlayListener)
@@ -349,6 +408,9 @@ object AirPlayManager {
         desiredDeviceName = ""
         isConnected = false
         isPlaying = false
+        autoOpenedForCurrentSession = false
+        audioModeProviderForTest = null
+        foregroundPackageProviderForTest = null
         currentSenderName = ""
         resetCachedTrackMetadata()
     }

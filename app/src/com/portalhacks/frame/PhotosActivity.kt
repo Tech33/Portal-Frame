@@ -194,6 +194,7 @@ class PhotosActivity : Activity() {
             btnStop.setOnClickListener {
                 if (stopArmed) {
                     Albums.clear(prefs())
+                    Albums.broadcastReload(this@PhotosActivity)
                     showStatus()
                 } else {
                     stopArmed = true

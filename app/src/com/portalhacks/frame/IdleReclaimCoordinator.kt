@@ -84,6 +84,42 @@ object IdleReclaimCoordinator {
         return normalized
     }
 
+    /** Ordered discrete stops for the Settings foreground-app idle timeout slider. */
+    val FOREGROUND_APP_IDLE_PRESETS_MS: List<Long> = listOf(
+        120_000L,
+        300_000L,
+        600_000L,
+        900_000L,
+        POST_CALL_IDLE_NEVER_MS,
+    )
+
+    @JvmStatic
+    fun normalizeForegroundAppIdleTimeoutMs(rawMs: Long): Long = when {
+        rawMs < 0L -> POST_CALL_IDLE_NEVER_MS
+        rawMs in FOREGROUND_APP_IDLE_PRESETS_MS -> rawMs
+        else -> DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS
+    }
+
+    @JvmStatic
+    fun formatForegroundAppIdleTimeout(timeoutMs: Long): String = when (normalizeForegroundAppIdleTimeoutMs(timeoutMs)) {
+        120_000L -> "2 min"
+        300_000L -> "5 min"
+        600_000L -> "10 min"
+        900_000L -> "15 min"
+        POST_CALL_IDLE_NEVER_MS -> "Never"
+        else -> "5 min"
+    }
+
+    @JvmStatic
+    fun foregroundAppIdleTimeoutToStepIndex(timeoutMs: Long): Int {
+        val normalized = normalizeForegroundAppIdleTimeoutMs(timeoutMs)
+        return FOREGROUND_APP_IDLE_PRESETS_MS.indexOf(normalized).coerceAtLeast(0)
+    }
+
+    @JvmStatic
+    fun stepIndexToForegroundAppIdleTimeout(index: Int): Long =
+        FOREGROUND_APP_IDLE_PRESETS_MS[index.coerceIn(0, FOREGROUND_APP_IDLE_PRESETS_MS.lastIndex)]
+
     @JvmStatic
     fun readForegroundAppIdleTimeoutMs(context: Context): Long {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
@@ -234,6 +270,7 @@ object IdleReclaimCoordinator {
             wasCallActive = false
             resetIdleTimer(nowMs)
             Log.i(TAG, "Call/calling app exited; reset post-call idle timer (nowMs=$nowMs)")
+            DiagLogger.log("CallState", "call_ended", "fg=${foregroundPackage ?: "unknown"} audioMode=$audioMode")
         }
         return callNow
     }
@@ -403,6 +440,51 @@ object IdleReclaimCoordinator {
             )
         }
 
+    /**
+     * Launches [SlideshowComposeActivity] directly into the full-page now-playing /
+     * cover-art view (e.g. when an AirPlay stream transitions idle -> playing).
+     * Strictly yields to active voice calls or call packages.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun launchFullNowPlaying(
+        context: Context,
+        source: String = "AirPlay",
+        audioModeOverride: Int? = null,
+        foregroundPackageOverride: String? = null,
+    ): Boolean {
+        val audioMode = audioModeOverride ?: try {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+                ?: AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            AudioManager.MODE_NORMAL
+        }
+        val foregroundPackage = foregroundPackageOverride ?: try {
+            PortalAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (isCallActive(audioMode, foregroundPackage)) {
+            Log.i(TAG, "launchFullNowPlaying($source) blocked: call active (audioMode=$audioMode, fg=${foregroundPackage ?: "unknown"})")
+            DiagLogger.log("CallState", "now_playing_blocked_call", "src=$source audioMode=$audioMode fg=${foregroundPackage ?: "unknown"}")
+            return false
+        }
+        acquireBriefWakeLock(context)
+        val intent = buildReclaimIntent(context).apply {
+            putExtra(ConfigReceiver.EXTRA_OPEN_FULL_NOW_PLAYING, true)
+        }
+        return try {
+            context.startActivity(intent)
+            Log.i(TAG, "launchFullNowPlaying($source) launched full-page cover art")
+            DiagLogger.log("IdleReclaim", "launch_full_now_playing", "src=$source fg=${foregroundPackage ?: "unknown"}")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "launchFullNowPlaying($source) failed", e)
+            DiagLogger.log("IdleReclaim", "launch_full_now_playing_error", "src=$source err=${e.message}", urgent = true)
+            false
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun acquireBriefWakeLock(context: Context) {
         try {
@@ -463,10 +545,12 @@ object IdleReclaimCoordinator {
         }
         if (isCallActive(audioMode, foregroundPackage)) {
             Log.i(TAG, "reclaimSlideshow skipped: call active (audioMode=$audioMode, fg=${foregroundPackage ?: "unknown"})")
+            DiagLogger.log("CallState", "reclaim_blocked_call", "force=$force audioMode=$audioMode fg=${foregroundPackage ?: "unknown"}")
             return false
         }
         if (!force && isOtherAppPlayingAudio(context)) {
             Log.i(TAG, "reclaimSlideshow skipped: external audio playing (fg=${foregroundPackage ?: "unknown"})")
+            DiagLogger.log("IdleReclaim", "reclaim_blocked_media", "fg=${foregroundPackage ?: "unknown"}")
             return false
         }
         if (!force && isForegroundAppActive(foregroundPackage)) {
@@ -478,6 +562,7 @@ object IdleReclaimCoordinator {
                     TAG,
                     "reclaimSlideshow skipped: foreground app active (fg=$foregroundPackage, idle=${appIdleMs}ms < ${fgTimeoutMs}ms)"
                 )
+                DiagLogger.log("IdleReclaim", "reclaim_blocked_fg_app", "fg=$foregroundPackage idleMs=$appIdleMs timeoutMs=$fgTimeoutMs")
                 return false
             }
         }

@@ -38,6 +38,7 @@ class PortalFrameApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         processStartElapsedMs = SystemClock.elapsedRealtime()
+        DiagLogger.init(this)
         AlbumCache.setContext(this)
         ScreensaverGuardService.startIfEnabled(this)
         ScreensaverGuardService.scheduleWatchdog(this)

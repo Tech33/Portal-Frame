@@ -101,6 +101,15 @@ internal object Albums {
         return true
     }
 
+    /** Broadcasts [ConfigReceiver.ACTION_RELOAD_SETTINGS] to active app screens. */
+    @JvmStatic
+    fun broadcastReload(context: android.content.Context) {
+        context.sendBroadcast(
+            android.content.Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS)
+                .setPackage(context.packageName)
+        )
+    }
+
     /**
      * Single entry-point for adding an album: adds [url], explicitly enables it,
      * and broadcasts [ConfigReceiver.ACTION_RELOAD_SETTINGS] so active screens refresh.
@@ -110,10 +119,7 @@ internal object Albums {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, android.content.Context.MODE_PRIVATE)
         val added = add(prefs, url)
         setEnabled(prefs, url, true)
-        context.sendBroadcast(
-            android.content.Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS)
-                .setPackage(context.packageName)
-        )
+        broadcastReload(context)
         return added
     }
 

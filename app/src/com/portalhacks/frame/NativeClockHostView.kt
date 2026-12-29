@@ -180,11 +180,13 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
         }
 
         clockDisableNight = TextView(context).apply {
-            text = "☾ Disable Night"
+            text = "☾ Disable Night Clock"
             setTextColor(0xFFC7CCD6.toInt())
             typeface = Ui.medium(context)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             gravity = Gravity.CENTER
+            maxLines = 1
+            isSingleLine = true
             background = Ui.roundRect(0x55000000, Ui.dp(context, 22f)).apply {
                 setStroke(Ui.dp(context, 1f), 0x44FFFFFF)
             }
@@ -193,21 +195,24 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
             clipToOutline = true
             isClickable = true
             isFocusable = true
+            contentDescription = "Disable night clock. Tap to cycle duration from 1 to 24 hours."
             setOnClickListener {
                 onDisableNightClicked?.invoke()
             }
         }
 
         clockExit = TextView(context).apply {
-            text = "✕ Exit"
+            text = "✕ Back to Slideshow"
             setTextColor(0xFFFF453A.toInt())
             typeface = Ui.medium(context)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             gravity = Gravity.CENTER
+            maxLines = 1
+            isSingleLine = true
             background = Ui.roundRect(0x33FF453A, Ui.dp(context, 22f)).apply {
                 setStroke(Ui.dp(context, 1f), 0x88FF453A.toInt())
             }
-            setPadding(Ui.dp(context, 26f), Ui.dp(context, 12f), Ui.dp(context, 26f), Ui.dp(context, 12f))
+            setPadding(Ui.dp(context, 24f), Ui.dp(context, 12f), Ui.dp(context, 24f), Ui.dp(context, 12f))
             clipToOutline = true
             isClickable = true
             isFocusable = true
@@ -226,7 +231,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    marginEnd = Ui.dp(context, 24f)
+                    marginEnd = Ui.dp(context, 16f)
                 },
             )
             addView(
@@ -258,7 +263,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
         if (mediaState != null) {
             this.lastMediaState = mediaState
         }
-        clockDisableNight.visibility = if (fromNightSchedule) View.VISIBLE else View.GONE
+        updateDisableNightState()
         clockExitRow.visibility = View.VISIBLE
         clockExitRow.bringToFront()
 
@@ -345,6 +350,30 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
         clockOnlyBox.scaleY = scale
     }
 
+    internal fun updateDisableNightState(nowMs: Long = System.currentTimeMillis()) {
+        val suppressed = ConfigReceiver.isNightClockSuppressed(prefs, nowMs)
+        if (suppressed) {
+            val untilMs = prefs.getLong(ConfigReceiver.KEY_NIGHT_CLOCK_SUPPRESSED_UNTIL_MS, 0L)
+            val remaining = ConfigReceiver.formatNightClockSuppressionRemaining(untilMs, nowMs) ?: "24h left"
+            clockDisableNight.text = "☾ Night Clock off · $remaining"
+            clockDisableNight.setTextColor(0xFFFFD60A.toInt())
+            clockDisableNight.background = Ui.roundRect(0x44FF9F0A, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1f), 0xAAFF9F0A.toInt())
+            }
+            clockDisableNight.contentDescription = "Night clock off, $remaining. Tap to cycle duration or re-enable."
+            clockDisableNight.visibility = View.VISIBLE
+        } else {
+            clockDisableNight.text = "☾ Disable Night Clock"
+            clockDisableNight.setTextColor(0xFFC7CCD6.toInt())
+            clockDisableNight.background = Ui.roundRect(0x55000000, Ui.dp(context, 22f)).apply {
+                setStroke(Ui.dp(context, 1f), 0x44FFFFFF)
+            }
+            clockDisableNight.contentDescription = "Disable night clock. Tap to cycle duration from 1 to 24 hours."
+            val nightClockEnabled = prefs.getBoolean(ConfigReceiver.KEY_NIGHT_CLOCK, ConfigReceiver.DEFAULT_NIGHT_CLOCK)
+            clockDisableNight.visibility = if (fromNightSchedule || nightClockEnabled) View.VISIBLE else View.GONE
+        }
+    }
+
     private fun updateClockNow() {
         val c = Calendar.getInstance()
         bigClock.setTime(
@@ -353,6 +382,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
             use24Hour,
         )
         bigDate.text = buildBigDateLine(c, currentWeather)
+        updateDisableNightState(c.timeInMillis)
     }
 
     private fun buildBigDateLine(c: Calendar, w: Weather.Now?): SpannableStringBuilder {
