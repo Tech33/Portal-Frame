@@ -136,6 +136,12 @@ class ConfigReceiver : BroadcastReceiver() {
             Log.i("PortalFrame", "presence_timeout_min set to: $to")
             any = true
         }
+        if (intent.hasExtra(KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS)) {
+            val to = intent.getLongExtra(KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS, DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS)
+            ed.putLong(KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS, to)
+            Log.i("PortalFrame", "foreground_app_idle_timeout_ms set to: $to")
+            any = true
+        }
         if (intent.hasExtra(KEY_TRANSITION) || intent.hasExtra("transition")) {
             val trans = (intent.getStringExtra(KEY_TRANSITION) ?: intent.getStringExtra("transition"))?.trim()?.lowercase(java.util.Locale.US)
             if (!trans.isNullOrEmpty()) {
@@ -180,10 +186,19 @@ class ConfigReceiver : BroadcastReceiver() {
             Log.i("PortalFrame", "ma_url set to: $url")
             any = true
         }
-        if (intent.hasExtra(KEY_SENDSPIN_HOST) || intent.hasExtra("sendspin_server_host")) {
-            val host = (intent.getStringExtra(KEY_SENDSPIN_HOST) ?: intent.getStringExtra("sendspin_server_host"))?.trim() ?: ""
+        if (intent.hasExtra(KEY_SENDSPIN_MANUAL_HOST) ||
+            intent.hasExtra(KEY_SENDSPIN_HOST) ||
+            intent.hasExtra("sendspin_server_host")
+        ) {
+            val host = (
+                intent.getStringExtra(KEY_SENDSPIN_MANUAL_HOST)
+                    ?: intent.getStringExtra(KEY_SENDSPIN_HOST)
+                    ?: intent.getStringExtra("sendspin_server_host")
+                )?.trim() ?: ""
+            ed.putString(KEY_SENDSPIN_MANUAL_HOST, host)
             ed.putString(KEY_SENDSPIN_HOST, host)
-            Log.i("PortalFrame", "sendspin_server_host set to: $host")
+            ed.putString(KEY_SENDSPIN_LAST_STATUS, DEFAULT_SENDSPIN_LAST_STATUS)
+            Log.i("PortalFrame", "sendspin_manual_host set to: $host")
             any = true
         }
         if (any) {
@@ -275,6 +290,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_PRESENCE_ENABLED = "presence_enabled"
         const val KEY_PRESENCE_TIMEOUT_MIN = "presence_timeout_min"
         const val KEY_AIRPLAY_ENABLED = "airplay_enabled"
+        const val KEY_AIRPLAY_NAME = "airplay_name"
         const val KEY_NOW_PLAYING_ENABLED = "now_playing_enabled"
         const val KEY_NOW_PLAYING_STYLE = "now_playing_style" // "capsule", "glass_card"
         const val STYLE_CAPSULE = "capsule"
@@ -285,6 +301,8 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_POST_CALL_IDLE_RESET_MS = "post_call_idle_reset_ms" // Long: ms (45000..300000, -1L for Never)
         const val DEFAULT_POST_CALL_IDLE_RESET_MS = 120_000L
         const val POST_CALL_IDLE_NEVER_MS = -1L
+        const val KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS = "foreground_app_idle_timeout_ms" // Long: ms (default 5 min, -1L for Never)
+        const val DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS = 300_000L
         const val KEY_MEDIA_WIDGET_SHOW_VISUALIZER = "media_widget_show_visualizer"
         const val KEY_DEFAULT_MEDIA_STAGE_MODE = "default_media_stage_mode" // "PILL", "HALF_SPLIT", "FULL"
 
@@ -307,6 +325,8 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_MA_URL = "ma_url"
         const val KEY_SENDSPIN_ENABLED = "sendspin_enabled"
         const val KEY_SENDSPIN_HOST = "sendspin_server_host"
+        const val KEY_SENDSPIN_MANUAL_HOST = "sendspin_manual_host"
+        const val KEY_SENDSPIN_LAST_STATUS = "sendspin_last_status"
 
         // Broadcast Intent Actions
         const val ACTION_ENABLE_ALL_ALBUMS = "com.portalhacks.frame.ENABLE_ALL_ALBUMS"
@@ -401,10 +421,13 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_MA_URL = ""
         const val DEFAULT_SENDSPIN_ENABLED = true
         const val DEFAULT_SENDSPIN_HOST = ""
+        const val DEFAULT_SENDSPIN_MANUAL_HOST = ""
+        const val DEFAULT_SENDSPIN_LAST_STATUS = ""
 
         const val DEFAULT_PRESENCE_ENABLED = false
         const val DEFAULT_PRESENCE_TIMEOUT_MIN = 10
         const val DEFAULT_AIRPLAY_ENABLED = true
+        const val DEFAULT_AIRPLAY_NAME = ""
         const val DEFAULT_NOW_PLAYING_ENABLED = true
         const val DEFAULT_NOW_PLAYING_STYLE = "capsule"
         const val DEFAULT_NOW_PLAYING_OPACITY = 72
@@ -466,6 +489,22 @@ class ConfigReceiver : BroadcastReceiver() {
         fun getDeviceShortId(ctx: Context): String {
             val devId = android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "PORTAL"
             return if (devId.length >= 4) devId.takeLast(4).uppercase(java.util.Locale.US) else devId.uppercase(java.util.Locale.US)
+        }
+
+        fun getAirPlayDeviceName(ctx: Context): String {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val custom = prefs.getString(KEY_AIRPLAY_NAME, DEFAULT_AIRPLAY_NAME)?.trim().orEmpty()
+            return custom.ifEmpty { getDeviceDisplayName(ctx) }
+        }
+
+        fun getSendspinManualHost(ctx: Context): String {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return prefs.getString(KEY_SENDSPIN_MANUAL_HOST, DEFAULT_SENDSPIN_MANUAL_HOST)
+                ?.trim()
+                .orEmpty()
+                .ifEmpty {
+                    prefs.getString(KEY_SENDSPIN_HOST, DEFAULT_SENDSPIN_HOST)?.trim().orEmpty()
+                }
         }
     }
 }

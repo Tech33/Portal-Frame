@@ -137,7 +137,8 @@ class SonosPlaybackFilterTest {
         assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.ERROR, 5_000L, 0L))
         assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.CONNECTING, 0L, 10_000L))
         assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.CONNECTING, 0L, 18_000L))
-        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.IDLE, 0L, 18_000L))
+        assertFalse(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.IDLE, 0L, 18_000L))
+        assertTrue(SendspinManager.shouldRecoverClientState(com.sendspin.protocol.ClientState.IDLE, 0L, 20_000L))
 
         assertTrue(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = true, isGroupPlaying = false, inCall = false, isConnected = true))
         assertFalse(SendspinManager.shouldAutoResumeAfterCall(resumeRequested = false, isGroupPlaying = false, inCall = false, isConnected = true))

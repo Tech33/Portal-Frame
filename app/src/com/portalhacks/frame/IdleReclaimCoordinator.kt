@@ -15,9 +15,14 @@ object IdleReclaimCoordinator {
     private const val TAG = "IdleReclaimCoordinator"
     const val DEFAULT_YIELD_WINDOW_MS = 90_000L
     const val DEFAULT_IDLE_THRESHOLD_MS = ConfigReceiver.DEFAULT_POST_CALL_IDLE_RESET_MS
+    const val DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS = ConfigReceiver.DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS
     const val POST_CALL_IDLE_NEVER_MS = ConfigReceiver.POST_CALL_IDLE_NEVER_MS
     const val MIN_RECLAIM_INTERVAL_MS = 5_000L
     const val LAUNCHER_PACKAGE = "com.facebook.alohaapps.launcher"
+    private val LAUNCHER_PACKAGES = setOf(
+        LAUNCHER_PACKAGE,
+        "com.facebook.aloha.launcher",
+    )
     private const val WAKE_LOCK_TIMEOUT_MS = 3_000L
 
     /** Ordered discrete stops for the Settings post-call idle delay slider. */
@@ -80,6 +85,28 @@ object IdleReclaimCoordinator {
     }
 
     @JvmStatic
+    fun readForegroundAppIdleTimeoutMs(context: Context): Long {
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val raw = try {
+            prefs.getLong(
+                ConfigReceiver.KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS,
+                DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS,
+            )
+        } catch (_: ClassCastException) {
+            DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS
+        }
+        return if (raw < 0L) POST_CALL_IDLE_NEVER_MS else raw
+    }
+
+    @JvmStatic
+    fun writeForegroundAppIdleTimeoutMs(context: Context, timeoutMs: Long): Long {
+        val normalized = if (timeoutMs < 0L) POST_CALL_IDLE_NEVER_MS else timeoutMs
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putLong(ConfigReceiver.KEY_FOREGROUND_APP_IDLE_TIMEOUT_MS, normalized).apply()
+        return normalized
+    }
+
+    @JvmStatic
     fun cancelPendingIdleReset() {
         lastSlideshowPausedMs = 0L
     }
@@ -130,10 +157,15 @@ object IdleReclaimCoordinator {
     var lastForegroundPackage: String? = null
         private set
 
+    @Volatile
+    var lastUserInteractionMs: Long = 0L
+        private set
+
     @JvmStatic
     fun onSlideshowResumed() {
         isSlideshowResumed = true
         lastSlideshowPausedMs = 0L
+        lastUserInteractionMs = 0L
         wasCallActive = false
         lastForegroundPackage = null
     }
@@ -206,6 +238,50 @@ object IdleReclaimCoordinator {
         return callNow
     }
 
+    @JvmStatic
+    fun onUserInteraction(
+        packageName: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val pkg = packageName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        if (PortalAccessibilityService.isFramePackage(pkg) || pkg in IGNORED_TRANSITION_PACKAGES) {
+            return
+        }
+        lastUserInteractionMs = nowMs
+    }
+
+    @JvmStatic
+    fun isForegroundAppActive(foregroundPackage: String?): Boolean {
+        val pkg = foregroundPackage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+        if (pkg in LAUNCHER_PACKAGES) return false
+        if (PortalAccessibilityService.isFramePackage(pkg)) return false
+        if (pkg in IGNORED_TRANSITION_PACKAGES) return false
+        return true
+    }
+
+    @JvmStatic
+    fun isExternalMediaPlaying(
+        isMusicActive: Boolean,
+        isAirPlayActive: Boolean,
+        isSendspinActive: Boolean,
+    ): Boolean = isMusicActive && !isAirPlayActive && !isSendspinActive
+
+    @JvmStatic
+    fun isOtherAppPlayingAudio(context: Context): Boolean {
+        val isMusicActive = try {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMusicActive == true
+        } catch (_: Exception) {
+            false
+        }
+        val isAirPlayActive = AirPlayManager.isPlaying || AirPlayManager.isConnected
+        val isSendspinActive = SendspinManager.isActivelyPlaying
+        return isExternalMediaPlaying(
+            isMusicActive = isMusicActive,
+            isAirPlayActive = isAirPlayActive,
+            isSendspinActive = isSendspinActive,
+        )
+    }
+
     /**
      * Tracks `TYPE_WINDOW_STATE_CHANGED` transitions from [PortalAccessibilityService].
      * Resets the idle timer baseline only when transitioning out of a call or non-Frame
@@ -226,6 +302,7 @@ object IdleReclaimCoordinator {
         if (callNow) {
             wasCallActive = true
             lastForegroundPackage = pkg
+            lastUserInteractionMs = nowMs
             return
         }
         if (pkg == LAUNCHER_PACKAGE) {
@@ -244,6 +321,9 @@ object IdleReclaimCoordinator {
             resetIdleTimer(nowMs)
             Log.i(TAG, "Exited active call to $pkg; reset post-call idle timer (nowMs=$nowMs)")
         }
+        if (lastForegroundPackage != pkg) {
+            lastUserInteractionMs = nowMs
+        }
         lastForegroundPackage = pkg
     }
 
@@ -255,6 +335,7 @@ object IdleReclaimCoordinator {
         isSettingsResumed = false
         isCallingRestartActive = false
         lastSlideshowPausedMs = 0L
+        lastUserInteractionMs = 0L
         wasCallActive = false
         lastForegroundPackage = null
         onCallYieldRequested = null
@@ -285,6 +366,9 @@ object IdleReclaimCoordinator {
         isInteractive: Boolean = true,
         isScreenAsleep: Boolean = false,
         isNightClockActive: Boolean = false,
+        foregroundAppIdleTimeoutMs: Long = DEFAULT_FOREGROUND_APP_IDLE_TIMEOUT_MS,
+        isExternalAudioPlaying: Boolean = false,
+        lastUserInteractionMs: Long = this.lastUserInteractionMs,
     ): Boolean {
         if (idleThresholdMs < 0L) return false
         if (!isInteractive) return false
@@ -296,6 +380,14 @@ object IdleReclaimCoordinator {
         if (isCallingRestartActive) return false
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) return false
         if (isCallActive(audioMode, foregroundPackage)) return false
+        if (isExternalAudioPlaying) return false
+        if (isForegroundAppActive(foregroundPackage)) {
+            if (foregroundAppIdleTimeoutMs < 0L) return false
+            val lastActivityMs = maxOf(lastUserInteractionMs, lastSlideshowPausedMs)
+            val appIdleMs = if (lastActivityMs > 0L) (nowMs - lastActivityMs).coerceAtLeast(0L) else launcherIdleMs
+            if (appIdleMs < foregroundAppIdleTimeoutMs) return false
+            return launcherIdleMs >= foregroundAppIdleTimeoutMs
+        }
         return launcherIdleMs >= idleThresholdMs
     }
 
@@ -372,6 +464,22 @@ object IdleReclaimCoordinator {
         if (isCallActive(audioMode, foregroundPackage)) {
             Log.i(TAG, "reclaimSlideshow skipped: call active (audioMode=$audioMode, fg=${foregroundPackage ?: "unknown"})")
             return false
+        }
+        if (!force && isOtherAppPlayingAudio(context)) {
+            Log.i(TAG, "reclaimSlideshow skipped: external audio playing (fg=${foregroundPackage ?: "unknown"})")
+            return false
+        }
+        if (!force && isForegroundAppActive(foregroundPackage)) {
+            val fgTimeoutMs = readForegroundAppIdleTimeoutMs(context)
+            val lastActivityMs = maxOf(lastUserInteractionMs, lastSlideshowPausedMs)
+            val appIdleMs = if (lastActivityMs > 0L) (nowMs - lastActivityMs).coerceAtLeast(0L) else 0L
+            if (fgTimeoutMs < 0L || appIdleMs < fgTimeoutMs) {
+                Log.i(
+                    TAG,
+                    "reclaimSlideshow skipped: foreground app active (fg=$foregroundPackage, idle=${appIdleMs}ms < ${fgTimeoutMs}ms)"
+                )
+                return false
+            }
         }
         if (lastReclaimAttemptMs > 0L && (nowMs - lastReclaimAttemptMs) < MIN_RECLAIM_INTERVAL_MS) {
             Log.d(TAG, "reclaimSlideshow debounced (${nowMs - lastReclaimAttemptMs}ms since last attempt)")

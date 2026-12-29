@@ -103,6 +103,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":airplay"))
     implementation(libs.zxing.core)
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.google.mlkit:face-detection:16.1.7")

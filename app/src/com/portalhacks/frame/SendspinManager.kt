@@ -67,7 +67,14 @@ object SendspinManager {
     const val DEFAULT_SENDSPIN_PORT = 8927
     private const val IDLE_CLEAR_DELAY_MS = 45_000L
     private const val WATCHDOG_INTERVAL_MS = 2_500L
-    private const val RECOVERY_COOLDOWN_MS = 10_000L
+    private const val RECOVERY_COOLDOWN_MS = 5_000L
+    internal const val BASE_IDLE_RECOVERY_DELAY_MS = 20_000L
+    internal const val MAX_IDLE_RECOVERY_DELAY_MS = 300_000L
+    internal const val BASE_DISCONNECTED_RECOVERY_DELAY_MS = 5_000L
+    internal const val MAX_DISCONNECTED_RECOVERY_DELAY_MS = 60_000L
+    internal const val BASE_CONNECTING_RECOVERY_DELAY_MS = 18_000L
+    internal const val MAX_IDLE_AUTO_DISABLE_ATTEMPTS = 5
+    internal const val AUTO_DISABLED_STATUS_MESSAGE = "Auto-disabled: no server found"
 
     private var scope: CoroutineScope? = null
     private var connectJob: Job? = null
@@ -81,12 +88,15 @@ object SendspinManager {
     private var appCtx: Context? = null
     @Volatile private var lastServerWsUrl: String? = null
     @Volatile private var activeTargetUrl: String? = null
+    @Volatile private var hasAudioFocus = false
     @Volatile private var lostAudioFocus = false
     @Volatile private var wasInCall = false
     @Volatile private var resumePlaybackAfterCall = false
     @Volatile private var lastFocusLossWhilePlayingAtMs = 0L
     @Volatile private var lastRecoveryAtMs = 0L
     @Volatile private var lightweightReconnectTried = false
+    @Volatile private var idleRecoveryAttempts = 0
+    @Volatile private var disconnectedRecoveryAttempts = 0
 
     @Volatile var currentClientState: ClientState = ClientState.IDLE
         private set
@@ -166,13 +176,67 @@ object SendspinManager {
             mode == AudioManager.MODE_IN_COMMUNICATION ||
             mode == AudioManager.MODE_RINGTONE
 
+    internal fun computeIdleBackoffMs(
+        attempt: Int,
+        baseDelayMs: Long = BASE_IDLE_RECOVERY_DELAY_MS,
+        maxDelayMs: Long = MAX_IDLE_RECOVERY_DELAY_MS,
+    ): Long {
+        val safeAttempt = attempt.coerceIn(0, 10)
+        val shifted = baseDelayMs shl safeAttempt.coerceAtMost(6)
+        return shifted.coerceAtMost(maxDelayMs).coerceAtLeast(baseDelayMs)
+    }
+
+    internal fun shouldHoldAudioFocus(
+        state: ClientState,
+        isGroupPlaying: Boolean,
+        isSinkPlaying: Boolean,
+        inCall: Boolean,
+    ): Boolean {
+        if (inCall) return false
+        return state == ClientState.STREAMING ||
+            (state == ClientState.CLOCK_SYNCING && isGroupPlaying && isSinkPlaying)
+    }
+
+    internal fun shouldPublishToMediaMonitor(
+        sendspinIsPlaying: Boolean,
+        airPlayIsPlaying: Boolean,
+        currentMediaOrigin: MediaMonitor.PlaybackOrigin,
+    ): Boolean {
+        if (sendspinIsPlaying) return true
+        if (airPlayIsPlaying && currentMediaOrigin == MediaMonitor.PlaybackOrigin.AIRPLAY) return false
+        return true
+    }
+
+    internal fun shouldAutoDisableForIdle(
+        enabled: Boolean,
+        state: ClientState,
+        manualHost: String,
+        idleAttempts: Int,
+        maxAttempts: Int = MAX_IDLE_AUTO_DISABLE_ATTEMPTS,
+    ): Boolean {
+        if (!enabled) return false
+        if (manualHost.trim().isNotEmpty()) return false
+        if (state == ClientState.CLOCK_SYNCING || state == ClientState.STREAMING) return false
+        return idleAttempts >= maxAttempts
+    }
+
     internal fun shouldRecoverClientState(
         state: ClientState,
         disconnectedDurationMs: Long,
         connectingDurationMs: Long,
+        idleBackoffAttempt: Int = 0,
+        disconnectedBackoffAttempt: Int = 0,
     ): Boolean = when (state) {
-        ClientState.DISCONNECTED, ClientState.ERROR -> disconnectedDurationMs >= 5_000L
-        ClientState.CONNECTING, ClientState.HANDSHAKING, ClientState.IDLE -> connectingDurationMs >= 18_000L
+        ClientState.DISCONNECTED, ClientState.ERROR ->
+            disconnectedDurationMs >= computeIdleBackoffMs(
+                disconnectedBackoffAttempt,
+                BASE_DISCONNECTED_RECOVERY_DELAY_MS,
+                MAX_DISCONNECTED_RECOVERY_DELAY_MS,
+            )
+        ClientState.CONNECTING, ClientState.HANDSHAKING ->
+            connectingDurationMs >= BASE_CONNECTING_RECOVERY_DELAY_MS
+        ClientState.IDLE ->
+            connectingDurationMs >= computeIdleBackoffMs(idleBackoffAttempt)
         ClientState.CLOCK_SYNCING, ClientState.STREAMING -> false
     }
 
@@ -191,6 +255,7 @@ object SendspinManager {
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
                 lostAudioFocus = false
                 if (!isDeviceInVoiceCall(appCtx)) {
                     audioSink?.muteForSystem(false)
@@ -199,6 +264,7 @@ object SendspinManager {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> audioSink?.muteForSystem(true)
             AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
                 lostAudioFocus = true
                 audioSink?.muteForSystem(true)
                 runCatching {
@@ -220,9 +286,7 @@ object SendspinManager {
      * (`ws://host:port/sendspin`), returning null when blank (triggers mDNS auto-discovery).
      */
     internal fun activeServerHost(): String? {
-        val raw = lastServerWsUrl ?: activeTargetUrl ?: appCtx
-            ?.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
-            ?.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST)
+        val raw = lastServerWsUrl ?: activeTargetUrl ?: appCtx?.let { ConfigReceiver.getSendspinManualHost(it) }
         return extractHostFromEndpoint(raw)
     }
 
@@ -326,8 +390,17 @@ object SendspinManager {
     val isConnected: Boolean
         get() = currentClientState == ClientState.CLOCK_SYNCING || currentClientState == ClientState.STREAMING
 
-    internal fun formatStatusSummary(enabled: Boolean, state: ClientState, serverName: String): String {
-        if (!enabled) return "Disabled"
+    val isActivelyPlaying: Boolean
+        get() = currentClientState == ClientState.STREAMING ||
+            (isConnected && audioSink?.isPlaying == true)
+
+    internal fun formatStatusSummary(
+        enabled: Boolean,
+        state: ClientState,
+        serverName: String,
+        lastStatus: String = "",
+    ): String {
+        if (!enabled) return lastStatus.trim().ifEmpty { "Disabled" }
         return when (state) {
             ClientState.STREAMING -> if (serverName.isNotEmpty()) "Streaming • $serverName" else "Streaming"
             ClientState.CLOCK_SYNCING -> if (serverName.isNotEmpty()) "Connected • $serverName" else "Connected"
@@ -340,7 +413,35 @@ object SendspinManager {
     fun statusSummary(context: Context): String {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
-        return formatStatusSummary(enabled, currentClientState, connectedServerName)
+        val lastStatus = prefs.getString(ConfigReceiver.KEY_SENDSPIN_LAST_STATUS, ConfigReceiver.DEFAULT_SENDSPIN_LAST_STATUS).orEmpty()
+        return formatStatusSummary(enabled, currentClientState, connectedServerName, lastStatus)
+    }
+
+    fun resetRetryAndClearAutoDisableStatus(context: Context) {
+        idleRecoveryAttempts = 0
+        disconnectedRecoveryAttempts = 0
+        lastRecoveryAtMs = 0L
+        context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(ConfigReceiver.KEY_SENDSPIN_LAST_STATUS, ConfigReceiver.DEFAULT_SENDSPIN_LAST_STATUS)
+            .apply()
+    }
+
+    internal fun applyAutoDisableForIdle(ctx: Context, attempts: Int): Boolean {
+        val prefs = ctx.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
+        val manualHost = ConfigReceiver.getSendspinManualHost(ctx)
+        if (!shouldAutoDisableForIdle(enabled, currentClientState, manualHost, attempts)) {
+            return false
+        }
+        Log.w(TAG, "Auto-disabling Sendspin after $attempts failed IDLE discovery attempts")
+        MediaDiagnostics.record("Sendspin", "auto_disabled_idle", "attempts=$attempts")
+        prefs.edit()
+            .putBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, false)
+            .putString(ConfigReceiver.KEY_SENDSPIN_LAST_STATUS, AUTO_DISABLED_STATUS_MESSAGE)
+            .apply()
+        stop(clearAutoResume = true, resetBackoff = false)
+        return true
     }
 
     @Synchronized
@@ -357,10 +458,14 @@ object SendspinManager {
     }
 
     @Synchronized
-    fun restart(context: Context, preserveAutoResume: Boolean = false) {
+    fun restart(
+        context: Context,
+        preserveAutoResume: Boolean = false,
+        preserveBackoff: Boolean = false,
+    ) {
         val ctx = context.applicationContext
         appCtx = ctx
-        stop(clearAutoResume = !preserveAutoResume)
+        stop(clearAutoResume = !preserveAutoResume, resetBackoff = !preserveBackoff)
         startIfEnabled(ctx)
     }
 
@@ -383,12 +488,29 @@ object SendspinManager {
             return
         }
         if (!isDeviceInVoiceCall(ctx)) {
-            if (lostAudioFocus || audioSink?.isSystemMuted == true) {
+            val shouldFocus = shouldHoldAudioFocus(
+                state = currentClientState,
+                isGroupPlaying = activeClient.groupPlaybackState.value == GroupPlaybackState.PLAYING,
+                isSinkPlaying = audioSink?.isPlaying == true,
+                inCall = false,
+            )
+            if (shouldFocus && (lostAudioFocus || audioSink?.isSystemMuted == true || !hasAudioFocus)) {
                 requestAudioFocus(ctx)
                 audioSink?.muteForSystem(false)
+            } else if (!shouldFocus && hasAudioFocus) {
+                abandonAudioFocus(ctx)
             }
             if (!isConnected) {
-                activeScope.launch { recoverConnection(ctx, forceFullRestart = false) }
+                val now = SystemClock.elapsedRealtime()
+                val elapsedSinceRecovery = now - lastRecoveryAtMs
+                val minBackoff = if (currentClientState == ClientState.IDLE) {
+                    computeIdleBackoffMs(idleRecoveryAttempts)
+                } else {
+                    RECOVERY_COOLDOWN_MS
+                }
+                if (currentClientState != ClientState.IDLE || elapsedSinceRecovery >= minBackoff) {
+                    activeScope.launch { recoverConnection(ctx, forceFullRestart = false) }
+                }
             } else if (resumePlaybackAfterCall) {
                 activeScope.launch { maybeAutoResumeAfterCall(ctx, activeClient) }
             }
@@ -396,29 +518,23 @@ object SendspinManager {
     }
 
     @Synchronized
-    fun stop(clearAutoResume: Boolean = true) {
+    fun stop(clearAutoResume: Boolean = true, resetBackoff: Boolean = true) {
         idleClearJob?.cancel()
         idleClearJob = null
         connectJob?.cancel()
         connectJob = null
         MediaMonitor.sendspinActionCallback = null
 
-        appCtx?.let { ctx ->
-            val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { req -> runCatching { audio?.abandonAudioFocusRequest(req) } }
-            } else if (legacyFocusRegistered) {
-                @Suppress("DEPRECATION")
-                runCatching { audio?.abandonAudioFocus(focusListener) }
-            }
-        }
-        focusRequest = null
-        legacyFocusRegistered = false
+        abandonAudioFocus(appCtx)
         lostAudioFocus = false
         wasInCall = false
         if (clearAutoResume) {
             resumePlaybackAfterCall = false
             lastFocusLossWhilePlayingAtMs = 0L
+        }
+        if (resetBackoff) {
+            idleRecoveryAttempts = 0
+            disconnectedRecoveryAttempts = 0
         }
         activeTargetUrl = null
         lightweightReconnectTried = false
@@ -509,7 +625,12 @@ object SendspinManager {
             productName = "Portal Frame",
             softwareVersion = UpdateChecker.currentVersionName(ctx),
             audioPlayerFactory = { buffer, clock ->
-                PcmAudioSink(buffer, clock).also { audioSink = it }
+                PcmAudioSink(
+                    buffer = buffer,
+                    clock = clock,
+                    onPlaybackStarted = { onSinkPlaybackStarted(ctx) },
+                    onPlaybackStopped = { onSinkPlaybackStopped(ctx) },
+                ).also { audioSink = it }
             },
         )
         client = c
@@ -534,11 +655,7 @@ object SendspinManager {
             }
         }
 
-        requestAudioFocus(ctx)
-
-        val configuredWsUrl = resolveSendspinWsUrl(
-            prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST)
-        )
+        val configuredWsUrl = resolveSendspinWsUrl(ConfigReceiver.getSendspinManualHost(ctx))
 
         connectJob = if (configuredWsUrl != null) {
             lastServerWsUrl = configuredWsUrl
@@ -568,12 +685,29 @@ object SendspinManager {
                 connectedServerName = sanitizeServerName(c.serverName.value)
                 if (st == ClientState.CLOCK_SYNCING || st == ClientState.STREAMING) {
                     lightweightReconnectTried = false
+                    idleRecoveryAttempts = 0
+                    disconnectedRecoveryAttempts = 0
+                    if (st == ClientState.STREAMING && !isDeviceInVoiceCall(ctx)) {
+                        requestAudioFocus(ctx)
+                        audioSink?.muteForSystem(false)
+                    } else if (!shouldHoldAudioFocus(
+                            state = st,
+                            isGroupPlaying = c.groupPlaybackState.value == GroupPlaybackState.PLAYING,
+                            isSinkPlaying = audioSink?.isPlaying == true,
+                            inCall = isDeviceInVoiceCall(ctx),
+                        )
+                    ) {
+                        abandonAudioFocus(ctx)
+                    }
                     if (resumePlaybackAfterCall && !isDeviceInVoiceCall(ctx)) {
                         delay(500)
                         maybeAutoResumeAfterCall(ctx, c)
                     }
-                } else if (st == ClientState.DISCONNECTED || st == ClientState.ERROR) {
-                    clearSendspinMediaIfActive()
+                } else {
+                    abandonAudioFocus(ctx)
+                    if (st == ClientState.DISCONNECTED || st == ClientState.ERROR) {
+                        clearSendspinMediaIfActive()
+                    }
                 }
                 notifyStateChanged()
                 MediaDiagnostics.record("Sendspin", "state_${st.name.lowercase()}", "server='$connectedServerName' host='${activeServerHost() ?: ""}'")
@@ -610,10 +744,18 @@ object SendspinManager {
                 }
                 if (!inCall && wasInCall) {
                     wasInCall = false
-                    Log.i(TAG, "Portal exited voice call; restoring Sendspin audio focus & connection")
+                    Log.i(TAG, "Portal exited voice call; restoring Sendspin connection")
                     delay(500)
-                    requestAudioFocus(ctx)
-                    audioSink?.muteForSystem(false)
+                    val shouldFocus = shouldHoldAudioFocus(
+                        state = currentClientState,
+                        isGroupPlaying = c.groupPlaybackState.value == GroupPlaybackState.PLAYING,
+                        isSinkPlaying = audioSink?.isPlaying == true,
+                        inCall = false,
+                    )
+                    if (shouldFocus) {
+                        requestAudioFocus(ctx)
+                        audioSink?.muteForSystem(false)
+                    }
                     if (!isConnected) {
                         recoverConnection(ctx, forceFullRestart = false)
                         stateEnteredAtMs = now
@@ -627,8 +769,15 @@ object SendspinManager {
                 val elapsed = now - stateEnteredAtMs
                 val disconnectedElapsed = if (st == ClientState.DISCONNECTED || st == ClientState.ERROR) elapsed else 0L
                 val connectingElapsed = if (st == ClientState.CONNECTING || st == ClientState.HANDSHAKING || st == ClientState.IDLE) elapsed else 0L
-                if (shouldRecoverClientState(st, disconnectedElapsed, connectingElapsed)) {
-                    Log.w(TAG, "Sendspin connection stalled in $st for ${elapsed}ms; recovering")
+                if (shouldRecoverClientState(
+                        state = st,
+                        disconnectedDurationMs = disconnectedElapsed,
+                        connectingDurationMs = connectingElapsed,
+                        idleBackoffAttempt = idleRecoveryAttempts,
+                        disconnectedBackoffAttempt = disconnectedRecoveryAttempts,
+                    )
+                ) {
+                    Log.w(TAG, "Sendspin connection stalled in $st for ${elapsed}ms (idleAttempt=$idleRecoveryAttempts); recovering")
                     recoverConnection(ctx, forceFullRestart = false)
                     stateEnteredAtMs = now
                 }
@@ -693,14 +842,24 @@ object SendspinManager {
             c.groupPlaybackState.collect { gs ->
                 idleClearJob?.cancel()
                 if (gs == null) {
+                    abandonAudioFocus(ctx)
                     clearSendspinMediaIfActive()
                     return@collect
                 }
-                if (gs == GroupPlaybackState.PLAYING && !isDeviceInVoiceCall(ctx)) {
-                    if (lostAudioFocus || audioSink?.isSystemMuted == true) {
+                val isGroupPlaying = gs == GroupPlaybackState.PLAYING
+                val shouldFocus = shouldHoldAudioFocus(
+                    state = currentClientState,
+                    isGroupPlaying = isGroupPlaying,
+                    isSinkPlaying = audioSink?.isPlaying == true,
+                    inCall = isDeviceInVoiceCall(ctx),
+                )
+                if (shouldFocus) {
+                    if (!hasAudioFocus || lostAudioFocus || audioSink?.isSystemMuted == true) {
                         requestAudioFocus(ctx)
                         audioSink?.muteForSystem(false)
                     }
+                } else {
+                    abandonAudioFocus(ctx)
                 }
                 if (currentTitle.isBlank() && currentArtist.isBlank()) {
                     if (gs == GroupPlaybackState.PLAYING) {
@@ -731,6 +890,18 @@ object SendspinManager {
     }
 
     private fun publishTrackToMediaMonitor(ctx: Context, isPlaying: Boolean) {
+        val currentOrigin = MediaMonitor.classifySource(
+            MediaMonitor.currentState.source,
+            MediaMonitor.currentState.packageName,
+        )
+        if (!shouldPublishToMediaMonitor(
+                sendspinIsPlaying = isPlaying,
+                airPlayIsPlaying = AirPlayManager.isPlaying,
+                currentMediaOrigin = currentOrigin,
+            )
+        ) {
+            return
+        }
         MediaMonitor.update(
             isPlaying = isPlaying,
             title = currentTitle,
@@ -755,6 +926,11 @@ object SendspinManager {
             resumePlaybackAfterCall = false
             return
         }
+        if (AirPlayManager.isPlaying) {
+            resumePlaybackAfterCall = false
+            Log.i(TAG, "Skipping Sendspin post-call auto-resume because AirPlay is actively playing")
+            return
+        }
         if (shouldAutoResumeAfterCall(resumePlaybackAfterCall, groupPlaying, inCall, isConnected)) {
             resumePlaybackAfterCall = false
             requestAudioFocus(ctx)
@@ -776,13 +952,26 @@ object SendspinManager {
             return
         }
 
+        abandonAudioFocus(ctx)
+
+        val st = currentClientState
+        if (st == ClientState.IDLE) {
+            idleRecoveryAttempts = (idleRecoveryAttempts + 1).coerceAtMost(10)
+            if (applyAutoDisableForIdle(ctx, idleRecoveryAttempts)) {
+                return
+            }
+            val nextDelaySec = computeIdleBackoffMs(idleRecoveryAttempts) / 1000L
+            Log.i(TAG, "Sendspin IDLE discovery retry #$idleRecoveryAttempts (next backoff ${nextDelaySec}s)")
+        } else if (st == ClientState.DISCONNECTED || st == ClientState.ERROR) {
+            disconnectedRecoveryAttempts = (disconnectedRecoveryAttempts + 1).coerceAtMost(10)
+        }
+
         val c = client
-        val resumeUrl = resolveSendspinWsUrl(
-            prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST)
-        ) ?: lastServerWsUrl ?: activeTargetUrl
+        val resumeUrl = resolveSendspinWsUrl(ConfigReceiver.getSendspinManualHost(ctx))
+            ?: lastServerWsUrl ?: activeTargetUrl
 
         if (!forceFullRestart && !lightweightReconnectTried && c != null && resumeUrl != null &&
-            (currentClientState == ClientState.DISCONNECTED || currentClientState == ClientState.ERROR)
+            (st == ClientState.DISCONNECTED || st == ClientState.ERROR)
         ) {
             lightweightReconnectTried = true
             activeTargetUrl = resumeUrl
@@ -792,12 +981,29 @@ object SendspinManager {
                 .onFailure { Log.w(TAG, "Lightweight reconnect failed; doing full restart", it) }
         }
 
-        Log.i(TAG, "Restarting SendspinManager to re-establish discovery & WebSocket")
-        restart(ctx, preserveAutoResume = true)
+        Log.i(TAG, "Restarting SendspinManager to re-establish discovery & WebSocket (preserveBackoff=true)")
+        restart(ctx, preserveAutoResume = true, preserveBackoff = true)
+    }
+
+    private fun onSinkPlaybackStarted(ctx: Context) {
+        if (!isDeviceInVoiceCall(ctx) &&
+            (currentClientState == ClientState.STREAMING || currentClientState == ClientState.CLOCK_SYNCING)
+        ) {
+            requestAudioFocus(ctx)
+            audioSink?.muteForSystem(false)
+        }
+    }
+
+    private fun onSinkPlaybackStopped(ctx: Context) {
+        val isGroupPlaying = client?.groupPlaybackState?.value == GroupPlaybackState.PLAYING
+        if (!shouldHoldAudioFocus(currentClientState, isGroupPlaying, isSinkPlaying = false, inCall = isDeviceInVoiceCall(ctx))) {
+            abandonAudioFocus(ctx)
+        }
     }
 
     private fun requestAudioFocus(ctx: Context) {
         if (isDeviceInVoiceCall(ctx)) return
+        if (hasAudioFocus && !lostAudioFocus) return
         val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -820,9 +1026,23 @@ object SendspinManager {
             legacyFocusRegistered = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             res
         }
-        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            lostAudioFocus = false
+        val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        hasAudioFocus = granted
+        lostAudioFocus = !granted
+    }
+
+    private fun abandonAudioFocus(ctx: Context?) {
+        if (!hasAudioFocus && focusRequest == null && !legacyFocusRegistered) return
+        val audio = ctx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { req -> runCatching { audio?.abandonAudioFocusRequest(req) } }
+        } else if (legacyFocusRegistered) {
+            @Suppress("DEPRECATION")
+            runCatching { audio?.abandonAudioFocus(focusListener) }
         }
+        focusRequest = null
+        legacyFocusRegistered = false
+        hasAudioFocus = false
     }
 
     /**
@@ -831,6 +1051,8 @@ object SendspinManager {
     private class PcmAudioSink(
         private val buffer: AudioBuffer,
         private val clock: ClockSync,
+        private val onPlaybackStarted: () -> Unit = {},
+        private val onPlaybackStopped: () -> Unit = {},
     ) : AudioPlayer {
 
         private val trackLock = Any()
@@ -930,6 +1152,7 @@ object SendspinManager {
         }
 
         override fun start() {
+            onPlaybackStarted()
             synchronized(trackLock) {
                 if (track == null) {
                     currentFormat?.let { createTrackLocked(it) }
@@ -997,6 +1220,7 @@ object SendspinManager {
                 releaseTrackLocked()
                 currentFormat = null
             }
+            onPlaybackStopped()
         }
 
         override fun setVolume(gain: Float) {

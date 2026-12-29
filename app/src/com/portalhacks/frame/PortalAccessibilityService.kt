@@ -150,14 +150,21 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val eventType = event?.eventType
+        val eventPkg = event?.packageName?.toString()
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            IdleReclaimCoordinator.onUserInteraction(eventPkg)
+        }
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val audioMode = try {
                 (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
                     ?: AudioManager.MODE_NORMAL
             } catch (_: Exception) {
                 AudioManager.MODE_NORMAL
             }
-            val eventPkg = event.packageName?.toString()
             if (IdleReclaimCoordinator.isSlideshowResumed) {
                 if (IdleReclaimCoordinator.isCallActive(audioMode, eventPkg)) {
                     Log.i(TAG, "Call window state changed (pkg=${eventPkg ?: "unknown"}, audioMode=$audioMode); yielding slideshow")
@@ -170,7 +177,6 @@ class PortalAccessibilityService : AccessibilityService() {
             }
         }
 
-        val eventPkg = event?.packageName?.toString()
         val root = rootInActiveWindow ?: event?.source
 
         // Forward events while CallingServiceRestarter is explicitly running (including

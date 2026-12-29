@@ -37,6 +37,16 @@ class PortalMediaNotificationListener : NotificationListenerService() {
             return !currentSource.contains("Sonos", ignoreCase = true)
         }
 
+        internal fun shouldIgnoreExternalAirPlayNotification(
+            pkgName: String,
+            builtInAirPlayEnabled: Boolean,
+            builtInAirPlayActive: Boolean,
+        ): Boolean {
+            if (!builtInAirPlayEnabled) return false
+            val isExternalAirPlayPkg = classifyPackageSource(pkgName) == "AirPlay"
+            return isExternalAirPlayPkg && builtInAirPlayActive
+        }
+
         internal fun isIgnoredPackageName(pkg: String?): Boolean {
             if (pkg.isNullOrEmpty()) return true
             val lower = pkg.lowercase(java.util.Locale.US)
@@ -204,6 +214,15 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         sbn ?: return
         val pkg = sbn.packageName ?: return
         if (isIgnoredPackage(pkg)) return
+        if (shouldIgnoreExternalAirPlayNotification(
+                pkgName = pkg,
+                builtInAirPlayEnabled = AirPlayManager.isEnabled(this),
+                builtInAirPlayActive = AirPlayManager.isConnected || AirPlayManager.isPlaying,
+            )
+        ) {
+            Log.d(TAG, "Ignoring external AirPlay notification from $pkg while built-in AirPlay is active")
+            return
+        }
 
         val notif = sbn.notification ?: return
         if (isIgnoredNotification(pkg, notif)) return
@@ -294,6 +313,14 @@ class PortalMediaNotificationListener : NotificationListenerService() {
         ctrl ?: return
         val effectivePkg = (ctrl.packageName?.ifEmpty { pkgName } ?: pkgName).lowercase(java.util.Locale.US)
         if (isIgnoredPackage(effectivePkg)) return
+        if (shouldIgnoreExternalAirPlayNotification(
+                pkgName = effectivePkg,
+                builtInAirPlayEnabled = AirPlayManager.isEnabled(this),
+                builtInAirPlayActive = AirPlayManager.isConnected || AirPlayManager.isPlaying,
+            )
+        ) {
+            return
+        }
 
         val pbState = ctrl.playbackState
         val metadata = ctrl.metadata

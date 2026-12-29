@@ -11,6 +11,7 @@ class BootReceiver : BroadcastReceiver() {
         ScreensaverGuardService.startIfEnabled(ctx)
         ScreensaverGuardService.scheduleWatchdog(ctx)
         SendspinManager.startIfEnabled(ctx)
+        AirPlayManager.startIfEnabled(ctx)
 
         if (intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             try {

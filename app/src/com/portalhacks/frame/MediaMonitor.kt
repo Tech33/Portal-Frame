@@ -141,6 +141,9 @@ object MediaMonitor {
     var airPlayActionCallback: ((action: String) -> Unit)? = null
 
     @Volatile
+    var airPlayVolumeCallback: ((volume01: Float) -> Unit)? = null
+
+    @Volatile
     var sonosActionCallback: ((action: String, arg: Any?) -> Unit)? = null
 
     @Volatile
@@ -563,6 +566,8 @@ object MediaMonitor {
         activeController = null
         lastExternalArtUrl = ""
         isListenerConnected = false
+        airPlayActionCallback = null
+        airPlayVolumeCallback = null
         clearHistoryAndThumbs()
         setState(State())
     }
@@ -661,6 +666,9 @@ object MediaMonitor {
             } catch (e: Exception) {
                 Log.w(TAG, "Failed setting audio stream volume", e)
             }
+        }
+        if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.AIRPLAY) {
+            airPlayVolumeCallback?.invoke(safeVol / 100f)
         }
         if (classifySource(currentState.source, currentState.packageName) == PlaybackOrigin.SENDSPIN) {
             sendspinActionCallback?.invoke("volume", safeVol)

@@ -1882,6 +1882,12 @@ class SettingsActivity : ComponentActivity() {
 
             Card("Audio Receivers") {
                 val isSpotifyInstalled = CompanionAppInstaller.isSpotifyInstalled(ctx)
+                var showSendspinHostDialog by remember { mutableStateOf(false) }
+                var sendspinHostSaved by remember {
+                    mutableStateOf(ConfigReceiver.getSendspinManualHost(ctx))
+                }
+                var sendspinStatusLabel by remember { mutableStateOf(SendspinManager.statusSummary(ctx)) }
+                val sendspinEnabledState = rememberPrefBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
                 ToggleRow(
                     label = "Music Assistant Receiver (Sendspin)",
                     key = ConfigReceiver.KEY_SENDSPIN_ENABLED,
@@ -1889,95 +1895,211 @@ class SettingsActivity : ComponentActivity() {
                     subtitle = "Built-in synced PCM receiver with album art.",
                     iconRes = R.drawable.ic_music,
                     iconBg = Color(0xFF007AFF),
-                    onChanged = { SendspinManager.restart(ctx) }
+                    onChanged = {
+                        SendspinManager.resetRetryAndClearAutoDisableStatus(ctx)
+                        SendspinManager.restart(ctx)
+                        sendspinStatusLabel = SendspinManager.statusSummary(ctx)
+                    }
                 )
-                var showSendspinHostDialog by remember { mutableStateOf(false) }
-                var sendspinHostSaved by remember {
-                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_SENDSPIN_HOST, ConfigReceiver.DEFAULT_SENDSPIN_HOST) ?: "")
+                val lastSendspinStatus = prefs.getString(
+                    ConfigReceiver.KEY_SENDSPIN_LAST_STATUS,
+                    ConfigReceiver.DEFAULT_SENDSPIN_LAST_STATUS,
+                ).orEmpty()
+                LaunchedEffect(sendspinEnabledState.value, lastSendspinStatus, SendspinManager.currentClientState) {
+                    sendspinStatusLabel = SendspinManager.statusSummary(ctx)
                 }
-                var sendspinStatusLabel by remember { mutableStateOf(SendspinManager.statusSummary(ctx)) }
-                val sendspinEnabledState = rememberPrefBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED)
-                if (sendspinEnabledState.value) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x12FFFFFF))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                sendspinStatusLabel,
-                                color = if (SendspinManager.isConnected) Color(0xFF34C759) else Color(0xFF64D2FF),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                if (sendspinHostSaved.isBlank()) "Auto-discover (_sendspin-server._tcp)" else "Server: $sendspinHostSaved",
-                                color = PortalColors.TextMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x12FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            sendspinStatusLabel,
+                            color = when {
+                                sendspinEnabledState.value && SendspinManager.isConnected -> Color(0xFF34C759)
+                                sendspinEnabledState.value -> Color(0xFF64D2FF)
+                                lastSendspinStatus.isNotBlank() -> Color(0xFFFFB340)
+                                else -> PortalColors.TextMuted
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (sendspinHostSaved.isBlank()) "Auto-discover (mDNS)" else "Server: $sendspinHostSaved",
+                            color = PortalColors.TextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (sendspinEnabledState.value) {
                             SmallAction("Reconnect", true) {
+                                SendspinManager.resetRetryAndClearAutoDisableStatus(ctx)
                                 SendspinManager.restart(ctx)
                                 sendspinStatusLabel = SendspinManager.statusSummary(ctx)
                                 Toast.makeText(ctx, "Reconnecting Sendspin…", Toast.LENGTH_SHORT).show()
                             }
-                            SmallAction("Server IP", true) {
-                                showSendspinHostDialog = true
-                            }
+                        }
+                        SmallAction("Server Host / IP", true) {
+                            showSendspinHostDialog = true
                         }
                     }
-                    if (showSendspinHostDialog) {
-                        var draftHost by remember(sendspinHostSaved) { mutableStateOf(sendspinHostSaved) }
-                        AlertDialog(
-                            onDismissRequest = { showSendspinHostDialog = false },
-                            title = {
-                                Text("Music Assistant (Sendspin)", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                            },
-                            text = {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(
-                                        "Optional host or IP:port (leave blank for automatic mDNS _sendspin-server._tcp discovery):",
-                                        color = PortalColors.TextMuted,
-                                        fontSize = 13.sp,
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = draftHost,
-                                        onValueChange = { draftHost = it },
-                                        placeholder = { Text("192.168.1.50:8927", color = Color.Gray, fontSize = 14.sp) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    val clean = draftHost.trim()
-                                    prefs.edit().putString(ConfigReceiver.KEY_SENDSPIN_HOST, clean).apply()
-                                    sendspinHostSaved = clean
-                                    showSendspinHostDialog = false
+                }
+                if (showSendspinHostDialog) {
+                    var draftHost by remember(sendspinHostSaved) { mutableStateOf(sendspinHostSaved) }
+                    AlertDialog(
+                        onDismissRequest = { showSendspinHostDialog = false },
+                        title = {
+                            Text("Server Host / IP (Optional)", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        },
+                        text = {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Enter host, IP, or IP:port (leave blank for automatic mDNS _sendspin-server._tcp discovery):",
+                                    color = PortalColors.TextMuted,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = draftHost,
+                                    onValueChange = { draftHost = it },
+                                    placeholder = { Text("192.168.1.50:8095", color = Color.Gray, fontSize = 14.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val clean = draftHost.trim()
+                                prefs.edit()
+                                    .putString(ConfigReceiver.KEY_SENDSPIN_MANUAL_HOST, clean)
+                                    .putString(ConfigReceiver.KEY_SENDSPIN_HOST, clean)
+                                    .putString(ConfigReceiver.KEY_SENDSPIN_LAST_STATUS, ConfigReceiver.DEFAULT_SENDSPIN_LAST_STATUS)
+                                    .apply()
+                                sendspinHostSaved = clean
+                                showSendspinHostDialog = false
+                                SendspinManager.resetRetryAndClearAutoDisableStatus(ctx)
+                                if (sendspinEnabledState.value) {
                                     SendspinManager.restart(ctx)
-                                    sendspinStatusLabel = SendspinManager.statusSummary(ctx)
-                                }) {
-                                    Text("Save & Connect", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
                                 }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showSendspinHostDialog = false }) {
-                                    Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
-                                }
-                            },
-                            containerColor = PortalColors.Surface,
-                            shape = RoundedCornerShape(20.dp),
+                                sendspinStatusLabel = SendspinManager.statusSummary(ctx)
+                            }) {
+                                Text("Save & Connect", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSendspinHostDialog = false }) {
+                                Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
+                            }
+                        },
+                        containerColor = PortalColors.Surface,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Divider()
+                ToggleRow(
+                    label = "Built-in AirPlay Receiver (Audio)",
+                    key = ConfigReceiver.KEY_AIRPLAY_ENABLED,
+                    def = ConfigReceiver.DEFAULT_AIRPLAY_ENABLED,
+                    subtitle = "Audio-only AirPlay speaker with cover art.",
+                    iconRes = R.drawable.ic_music,
+                    iconBg = Color(0xFF0A84FF),
+                    onChanged = { AirPlayManager.restart(ctx) }
+                )
+                var showAirPlayNameDialog by remember { mutableStateOf(false) }
+                var airPlayNameSaved by remember {
+                    mutableStateOf(prefs.getString(ConfigReceiver.KEY_AIRPLAY_NAME, ConfigReceiver.DEFAULT_AIRPLAY_NAME) ?: "")
+                }
+                val airPlayEnabledState = rememberPrefBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, ConfigReceiver.DEFAULT_AIRPLAY_ENABLED)
+                val airPlayStatusLabel = remember(airPlayEnabledState.value, airPlayNameSaved) {
+                    if (airPlayEnabledState.value) {
+                        val effectiveName = airPlayNameSaved.trim().ifEmpty { ConfigReceiver.getDeviceDisplayName(ctx) }
+                        if (AirPlayManager.isConnected) AirPlayManager.statusSummary(ctx) else "Advertising as $effectiveName"
+                    } else {
+                        "Disabled"
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x12FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            airPlayStatusLabel,
+                            color = if (airPlayEnabledState.value) Color(0xFF64D2FF) else PortalColors.TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (airPlayNameSaved.isBlank()) "Default: ${ConfigReceiver.getDeviceDisplayName(ctx)}" else "Custom name: $airPlayNameSaved",
+                            color = PortalColors.TextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    SmallAction("Device Name", true) {
+                        showAirPlayNameDialog = true
+                    }
+                }
+                if (showAirPlayNameDialog) {
+                    var draftName by remember(airPlayNameSaved) { mutableStateOf(airPlayNameSaved) }
+                    AlertDialog(
+                        onDismissRequest = { showAirPlayNameDialog = false },
+                        title = {
+                            Text("AirPlay Device Name", color = PortalColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        },
+                        text = {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Name shown in Apple Control Center (leave blank to use the Portal display name):",
+                                    color = PortalColors.TextMuted,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = draftName,
+                                    onValueChange = { draftName = it },
+                                    placeholder = { Text(ConfigReceiver.getDeviceDisplayName(ctx), color = Color.Gray, fontSize = 14.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val clean = draftName.trim()
+                                prefs.edit().putString(ConfigReceiver.KEY_AIRPLAY_NAME, clean).apply()
+                                airPlayNameSaved = clean
+                                showAirPlayNameDialog = false
+                                if (airPlayEnabledState.value) {
+                                    AirPlayManager.restart(ctx)
+                                }
+                            }) {
+                                Text("Save", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAirPlayNameDialog = false }) {
+                                Text("Cancel", color = PortalColors.Text.copy(alpha = 0.6f))
+                            }
+                        },
+                        containerColor = PortalColors.Surface,
+                        shape = RoundedCornerShape(20.dp),
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Divider()

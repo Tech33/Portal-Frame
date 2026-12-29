@@ -115,6 +115,7 @@ class ScreensaverGuardService : Service() {
                 }
             }
             SendspinManager.ensureConnected(ctx)
+            AirPlayManager.ensureRunning(ctx)
             handler.postDelayed(this, 60000)
         }
     }
@@ -141,6 +142,7 @@ class ScreensaverGuardService : Service() {
         // Always ensure local AlbumServer is listening for Kiosk / Home Assistant / QR requests
         AlbumServer.startServer(this)
         SendspinManager.startIfEnabled(this)
+        AirPlayManager.startIfEnabled(this)
 
         // Keep 24/7 Cloud Relay Poller active so albums & messages are never lost when app is closed
         handler.post(cloudPollRunnable)
@@ -222,6 +224,7 @@ class ScreensaverGuardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         AlbumServer.startServer(this)
         SendspinManager.ensureConnected(this)
+        AirPlayManager.ensureRunning(this)
         ScreenControl.enableAccessibility(this)
         ScreenControl.enableNotificationListener(this)
         val prefs = getSharedPreferences("portalframe", Context.MODE_PRIVATE)
@@ -289,6 +292,10 @@ class ScreensaverGuardService : Service() {
             audioModeOverride: Int? = null,
             foregroundPackageOverride: String? = null,
             isInteractiveOverride: Boolean? = null,
+            isMusicActiveOverride: Boolean? = null,
+            isAirPlayActiveOverride: Boolean? = null,
+            isSendspinActiveOverride: Boolean? = null,
+            lastUserInteractionMsOverride: Long? = null,
         ): Boolean {
             val isInteractive = isInteractiveOverride ?: ScreenControl.isInteractive(ctx)
             if (!isInteractive) {
@@ -329,6 +336,20 @@ class ScreensaverGuardService : Service() {
                 IdleReclaimCoordinator.cancelPendingIdleReset()
                 return false
             }
+            val isMusicActive = isMusicActiveOverride ?: try {
+                (ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)?.isMusicActive == true
+            } catch (_: Exception) {
+                false
+            }
+            val isAirPlayActive = isAirPlayActiveOverride ?: (AirPlayManager.isPlaying || AirPlayManager.isConnected)
+            val isSendspinActive = isSendspinActiveOverride ?: SendspinManager.isActivelyPlaying
+            val isExternalAudioPlaying = IdleReclaimCoordinator.isExternalMediaPlaying(
+                isMusicActive = isMusicActive,
+                isAirPlayActive = isAirPlayActive,
+                isSendspinActive = isSendspinActive,
+            )
+            val foregroundAppIdleTimeoutMs = IdleReclaimCoordinator.readForegroundAppIdleTimeoutMs(ctx)
+            val lastUserInteractionMs = lastUserInteractionMsOverride ?: IdleReclaimCoordinator.lastUserInteractionMs
             val idleMs = IdleReclaimCoordinator.launcherIdleMs(nowMs)
             if (!IdleReclaimCoordinator.shouldAutoReclaim(
                     nowMs = nowMs,
@@ -339,6 +360,9 @@ class ScreensaverGuardService : Service() {
                     isInteractive = isInteractive,
                     isScreenAsleep = ScreenControl.isAsleep,
                     isNightClockActive = nightClockActive,
+                    foregroundAppIdleTimeoutMs = foregroundAppIdleTimeoutMs,
+                    isExternalAudioPlaying = isExternalAudioPlaying,
+                    lastUserInteractionMs = lastUserInteractionMs,
                 )
             ) {
                 return false

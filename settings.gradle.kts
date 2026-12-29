@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "PortalFrame"
 include(":app")
+include(":airplay")

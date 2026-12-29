@@ -1,0 +1,34 @@
+Portal-Frame `:airplay` Module — Third-Party Notices & Licensing
+================================================================
+
+This module embeds native C components for audio-only AirPlay reception
+(`_raop._tcp` / `_airplay._tcp`), derived from:
+
+1. UxPlay (`src/main/cpp/third_party/uxplay/`)
+   - License: GNU General Public License v3.0 (see `LICENSE.GPLv3` and
+     `src/main/cpp/third_party/uxplay/LICENSE.GPLv3`).
+   - Includes bundled `llhttp`, `playfair`, and internal `mdnsd` responder.
+   - Upstream: https://github.com/FDH2/UxPlay (adapted for Android via
+     https://github.com/pgodlews/wormhole-display).
+
+2. Clean-room ALAC decoder (`src/main/cpp/third_party/alac/`)
+   - License: GNU General Public License v3.0 (from
+     https://github.com/pgodlews/wormhole-display).
+
+3. DMAP/DAAP metadata parser (`src/main/cpp/third_party/dmap/`)
+   - License: GNU General Public License v3.0 (from
+     https://github.com/pgodlews/wormhole-display).
+
+4. OpenSSL (`src/main/cpp/third_party/deps/openssl/`)
+   - License: Apache License 2.0 (see
+     `src/main/cpp/third_party/deps/openssl/LICENSE.txt`).
+
+5. libplist (`src/main/cpp/third_party/deps/plist/`)
+   - License: GNU Lesser General Public License v2.1+.
+
+IMPORTANT:
+The root `:app` module currently carries an MIT `LICENSE`. Combining and
+distributing an APK that statically/dynamically links the GPLv3 `:airplay`
+module requires complying with GPLv3 for the combined distributed binary
+(including offering Complete Corresponding Source). Keep this notice and
+all upstream copyright headers intact.

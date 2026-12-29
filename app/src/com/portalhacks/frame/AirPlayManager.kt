@@ -1,0 +1,355 @@
+package com.portalhacks.frame
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import com.portalhacks.frame.airplay.AirPlayController
+import com.portalhacks.frame.airplay.AirPlayListener
+import com.portalhacks.frame.airplay.AirPlayService
+
+/**
+ * Coordinates the built-in audio-only [AirPlayService] receiver and bridges its events
+ * into [MediaMonitor], mirroring [SendspinManager] conventions.
+ */
+object AirPlayManager {
+    private const val TAG = "AirPlayManager"
+
+    @Volatile
+    private var appCtx: Context? = null
+
+    @Volatile
+    private var controller: AirPlayController? = null
+
+    @Volatile
+    private var bound: Boolean = false
+
+    @Volatile
+    var isConnected: Boolean = false
+        private set
+
+    @Volatile
+    var isPlaying: Boolean = false
+        private set
+
+    @Volatile
+    var currentSenderName: String = ""
+        private set
+
+    @Volatile
+    var currentTitle: String = ""
+        private set
+
+    @Volatile
+    var currentArtist: String = ""
+        private set
+
+    @Volatile
+    var currentAlbum: String = ""
+        private set
+
+    @Volatile
+    var currentDurationMs: Long = 0L
+        private set
+
+    @Volatile
+    var currentPositionMs: Long = 0L
+        private set
+
+    @Volatile
+    var currentVolumePercent: Int = -1
+        private set
+
+    @Volatile
+    private var currentArtwork: Bitmap? = null
+
+    private var desiredDeviceName: String = ""
+
+    internal val airPlayListener: AirPlayListener = object : AirPlayListener {
+        override fun onConnectionState(connected: Boolean, senderName: String?) {
+            isConnected = connected
+            currentSenderName = if (connected) senderName?.trim().orEmpty() else ""
+            if (!connected) {
+                isPlaying = false
+                resetCachedTrackMetadata()
+                clearAirPlayMediaIfActive()
+            } else {
+                MediaDiagnostics.record("AirPlay", "connected", "sender='$currentSenderName'")
+            }
+        }
+
+        override fun onPlaybackState(isPlaying: Boolean) {
+            this@AirPlayManager.isPlaying = isPlaying
+            if (!isPlaying && !isConnected) {
+                clearAirPlayMediaIfActive()
+                return
+            }
+            pushStateToMediaMonitor()
+        }
+
+        override fun onMetadata(
+            title: String?,
+            artist: String?,
+            album: String?,
+            durationMs: Long,
+            positionMs: Long,
+        ) {
+            currentTitle = title?.trim().orEmpty()
+            currentArtist = artist?.trim().orEmpty()
+            currentAlbum = album?.trim().orEmpty()
+            currentDurationMs = durationMs.coerceAtLeast(0L)
+            currentPositionMs = positionMs.coerceAtLeast(0L)
+            pushStateToMediaMonitor()
+        }
+
+        override fun onArtwork(bytes: ByteArray?, mimeType: String?) {
+            currentArtwork = if (bytes != null && bytes.isNotEmpty()) {
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            } else {
+                null
+            }
+            if (isConnected || currentTitle.isNotEmpty() || isPlaying) {
+                pushStateToMediaMonitor()
+            }
+        }
+
+        override fun onVolumeChanged(volume01: Float) {
+            val pct = (volume01.coerceIn(0f, 1f) * 100f).toInt().coerceIn(0, 100)
+            currentVolumePercent = pct
+            if (isConnected || isPlaying || MediaMonitor.classifySource(
+                    MediaMonitor.currentState.source,
+                    MediaMonitor.currentState.packageName
+                ) == MediaMonitor.PlaybackOrigin.AIRPLAY
+            ) {
+                pushStateToMediaMonitor()
+            }
+        }
+    }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? AirPlayService.LocalBinder ?: return
+            val svc = binder.service
+            attachController(svc, startIfEnabled = true)
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            controller?.unregisterListener(airPlayListener)
+            controller = null
+            bound = false
+        }
+    }
+
+    fun isEnabled(ctx: Context): Boolean {
+        val prefs = ctx.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, ConfigReceiver.DEFAULT_AIRPLAY_ENABLED)
+    }
+
+    fun statusSummary(ctx: Context): String {
+        if (!isEnabled(ctx)) return "Disabled"
+        if (isConnected) {
+            val sender = currentSenderName.ifEmpty { "Apple device" }
+            return "Streaming from $sender"
+        }
+        val name = ConfigReceiver.getAirPlayDeviceName(ctx)
+        return "Advertising as $name"
+    }
+
+    fun startIfEnabled(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (!isEnabled(app)) {
+            stop(app)
+            return
+        }
+        desiredDeviceName = ConfigReceiver.getAirPlayDeviceName(app)
+        registerMediaCallbacks()
+        val intent = Intent(app, AirPlayService::class.java).apply {
+            action = AirPlayService.ACTION_START
+            putExtra(AirPlayService.EXTRA_DEVICE_NAME, desiredDeviceName)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                app.startForegroundService(intent)
+            } else {
+                app.startService(intent)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed starting AirPlayService: ${e.message}")
+        }
+        if (!bound) {
+            try {
+                bound = app.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed binding AirPlayService: ${e.message}")
+            }
+        } else {
+            controller?.startAdvertising(desiredDeviceName)
+        }
+    }
+
+    fun ensureRunning(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (!isEnabled(app)) {
+            if (controller != null || bound) {
+                stop(app)
+            }
+            return
+        }
+        val targetName = ConfigReceiver.getAirPlayDeviceName(app)
+        val ctrl = controller
+        if (ctrl == null || !bound || !ctrl.isRunning || ctrl.deviceName != targetName) {
+            startIfEnabled(app)
+        }
+    }
+
+    fun restart(ctx: Context) {
+        val app = ctx.applicationContext
+        stop(app)
+        startIfEnabled(app)
+    }
+
+    fun stop(ctx: Context) {
+        val app = ctx.applicationContext
+        unregisterMediaCallbacks()
+        val ctrl = controller
+        controller = null
+        if (ctrl != null) {
+            runCatching { ctrl.unregisterListener(airPlayListener) }
+            runCatching { ctrl.stopAdvertising() }
+        }
+        if (bound) {
+            runCatching { app.unbindService(serviceConnection) }
+            bound = false
+        }
+        try {
+            app.stopService(Intent(app, AirPlayService::class.java))
+        } catch (_: Exception) {}
+        isConnected = false
+        isPlaying = false
+        currentSenderName = ""
+        resetCachedTrackMetadata()
+        clearAirPlayMediaIfActive()
+    }
+
+    internal fun attachController(ctrl: AirPlayController, startIfEnabled: Boolean = false) {
+        val previous = controller
+        if (previous !== ctrl) {
+            previous?.unregisterListener(airPlayListener)
+        }
+        controller = ctrl
+        ctrl.registerListener(airPlayListener)
+        registerMediaCallbacks()
+        if (startIfEnabled && desiredDeviceName.isNotEmpty()) {
+            ctrl.startAdvertising(desiredDeviceName)
+        }
+    }
+
+    internal fun clearAirPlayMediaIfActive() {
+        val origin = MediaMonitor.classifySource(
+            MediaMonitor.currentState.source,
+            MediaMonitor.currentState.packageName
+        )
+        if (origin == MediaMonitor.PlaybackOrigin.AIRPLAY) {
+            MediaMonitor.clear()
+        }
+    }
+
+    internal fun registerMediaCallbacks() {
+        MediaMonitor.airPlayActionCallback = { action ->
+            val cmd = when (action) {
+                "play_pause" -> AirPlayService.CMD_PLAY_PAUSE
+                "next" -> AirPlayService.CMD_NEXT
+                "prev" -> AirPlayService.CMD_PREV
+                else -> action
+            }
+            controller?.sendCommand(cmd)
+        }
+        MediaMonitor.airPlayVolumeCallback = { volume01 ->
+            val clamped = volume01.coerceIn(0f, 1f)
+            currentVolumePercent = (clamped * 100f).toInt().coerceIn(0, 100)
+            controller?.setVolume(clamped)
+        }
+    }
+
+    internal fun unregisterMediaCallbacks() {
+        MediaMonitor.airPlayActionCallback = null
+        MediaMonitor.airPlayVolumeCallback = null
+    }
+
+    internal fun shouldPublishToMediaMonitor(
+        airPlayIsPlaying: Boolean,
+        sendspinIsActivelyPlaying: Boolean,
+        currentMediaOrigin: MediaMonitor.PlaybackOrigin,
+    ): Boolean {
+        if (airPlayIsPlaying) return true
+        if (sendspinIsActivelyPlaying && currentMediaOrigin == MediaMonitor.PlaybackOrigin.SENDSPIN) return false
+        return true
+    }
+
+    private fun pushStateToMediaMonitor() {
+        val currentOrigin = MediaMonitor.classifySource(
+            MediaMonitor.currentState.source,
+            MediaMonitor.currentState.packageName,
+        )
+        if (!shouldPublishToMediaMonitor(
+                airPlayIsPlaying = isPlaying,
+                sendspinIsActivelyPlaying = SendspinManager.isActivelyPlaying,
+                currentMediaOrigin = currentOrigin,
+            )
+        ) {
+            return
+        }
+        val deviceLabel = appCtx?.let { ConfigReceiver.getAirPlayDeviceName(it) }
+            ?: desiredDeviceName.ifEmpty { "Portal Go" }
+        val effectiveTitle = currentTitle.ifEmpty {
+            if (isPlaying || isConnected) "AirPlay Audio" else ""
+        }
+        val effectiveArtist = currentArtist.ifEmpty {
+            if (currentSenderName.isNotEmpty()) currentSenderName else ""
+        }
+        MediaMonitor.update(
+            isPlaying = isPlaying,
+            title = effectiveTitle,
+            artist = effectiveArtist,
+            album = currentAlbum,
+            art = currentArtwork,
+            source = "AirPlay",
+            deviceName = deviceLabel,
+            volume = currentVolumePercent,
+            positionMs = currentPositionMs,
+            durationMs = currentDurationMs,
+            subLabel = if (currentSenderName.isNotEmpty()) "AirPlay • $currentSenderName" else "AirPlay",
+            canSeek = false,
+        )
+    }
+
+    private fun resetCachedTrackMetadata() {
+        currentTitle = ""
+        currentArtist = ""
+        currentAlbum = ""
+        currentDurationMs = 0L
+        currentPositionMs = 0L
+        currentVolumePercent = -1
+        currentArtwork = null
+    }
+
+    internal fun resetForTest() {
+        unregisterMediaCallbacks()
+        controller?.unregisterListener(airPlayListener)
+        controller = null
+        bound = false
+        appCtx = null
+        desiredDeviceName = ""
+        isConnected = false
+        isPlaying = false
+        currentSenderName = ""
+        resetCachedTrackMetadata()
+    }
+}
