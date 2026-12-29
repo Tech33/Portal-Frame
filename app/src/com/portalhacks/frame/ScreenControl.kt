@@ -16,6 +16,9 @@ object ScreenControl {
 
     const val MIN_SYSTEM_BRIGHTNESS = 10
     const val MIN_VISIBLE_BRIGHTNESS = 0.08f
+    const val MIN_NIGHT_CLOCK_BRIGHTNESS = 0.02f
+    const val DEFAULT_NIGHT_CLOCK_BRIGHTNESS = 0.03f
+    const val DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT = 3
     const val SAFE_DEFAULT_BRIGHTNESS = 0.5f
 
     @Volatile
@@ -76,6 +79,38 @@ object ScreenControl {
             (configuredPct / 100f).coerceIn(0.01f, 1f)
         } else {
             android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+    }
+
+    /**
+     * Resolves a safe low window brightness override for Night Clock mode.
+     * Always clamped to at least [MIN_NIGHT_CLOCK_BRIGHTNESS] (`0.02f`) so it stays
+     * safely above the `0f..0.01f` resume-blackout floor on Meta Portal Go.
+     */
+    @JvmStatic
+    fun resolveNightClockBrightness(configuredPct: Int? = DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT): Float {
+        return if (configuredPct != null && configuredPct in 1..100) {
+            (configuredPct / 100f).coerceIn(MIN_NIGHT_CLOCK_BRIGHTNESS, 1f)
+        } else {
+            DEFAULT_NIGHT_CLOCK_BRIGHTNESS
+        }
+    }
+
+    /**
+     * Resolves the scoped window brightness for the current screen mode.
+     * Night Clock applies [resolveNightClockBrightness]; all other modes restore
+     * [resolveWindowBrightness] (`BRIGHTNESS_OVERRIDE_NONE` when unset).
+     */
+    @JvmStatic
+    fun resolveScopedBrightness(
+        isNightClockMode: Boolean,
+        normalConfiguredPct: Int?,
+        nightConfiguredPct: Int? = DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT,
+    ): Float {
+        return if (isNightClockMode) {
+            resolveNightClockBrightness(nightConfiguredPct)
+        } else {
+            resolveWindowBrightness(normalConfiguredPct)
         }
     }
 

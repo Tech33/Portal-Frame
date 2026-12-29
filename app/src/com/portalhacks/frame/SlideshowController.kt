@@ -9614,6 +9614,16 @@ class SlideshowController(
         }
     }
 
+    internal data class FlipClockPalette(
+        val digitColor: Int,
+        val ampmColor: Int,
+        val cardTopColor: Int,
+        val cardBottomColor: Int,
+        val cardStrokeColor: Int,
+        val splitLineColor: Int,
+        val groupStrokeColor: Int,
+    )
+
     internal class FlipClockView(
         c: Context,
         digitTypeface: android.graphics.Typeface,
@@ -9676,6 +9686,18 @@ class SlideshowController(
 
         init {
             setLayerType(LAYER_TYPE_HARDWARE, null)
+        }
+
+        fun setPalette(palette: FlipClockPalette) {
+            digitPaint.color = palette.digitColor
+            ampmPaint.color = palette.ampmColor
+            cardTop.color = palette.cardTopColor
+            cardBottom.color = palette.cardBottomColor
+            cardBg.color = palette.cardBottomColor
+            cardStroke.color = palette.cardStrokeColor
+            splitLine.color = palette.splitLineColor
+            groupStroke.color = palette.groupStrokeColor
+            invalidate()
         }
 
         fun setTime(hour24: Int, minute: Int, use24Hour: Boolean) {

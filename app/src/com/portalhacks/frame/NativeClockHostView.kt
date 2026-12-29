@@ -1,8 +1,12 @@
 package com.portalhacks.frame
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.text.Spannable
@@ -11,6 +15,7 @@ import android.text.TextUtils
 import android.text.style.ImageSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -29,6 +34,109 @@ import java.util.Locale
  * when clock-only mode is active.
  */
 class NativeClockHostView(context: Context) : FrameLayout(context) {
+
+    internal enum class NightPalette(
+        val prefValue: String,
+        val dateColor: Int,
+        val pillTextColor: Int,
+        val pillBgColor: Int,
+        val pillStrokeColor: Int,
+        val flipPalette: SlideshowController.FlipClockPalette,
+    ) {
+        DEFAULT(
+            prefValue = "default",
+            dateColor = 0xFFC7CCD6.toInt(),
+            pillTextColor = 0xFFC7CCD6.toInt(),
+            pillBgColor = 0x33FFFFFF,
+            pillStrokeColor = 0x44FFFFFF,
+            flipPalette = SlideshowController.FlipClockPalette(
+                digitColor = 0xFFFAFBFC.toInt(),
+                ampmColor = 0xFF9AA0AE.toInt(),
+                cardTopColor = 0xFF181D24.toInt(),
+                cardBottomColor = 0xFF11141A.toInt(),
+                cardStrokeColor = 0x2CFFFFFF,
+                splitLineColor = 0x3CFFFFFF,
+                groupStrokeColor = 0x14FFFFFF,
+            ),
+        ),
+        AMBER(
+            prefValue = "amber",
+            dateColor = 0xFFB87028.toInt(),
+            pillTextColor = 0xFFB87028.toInt(),
+            pillBgColor = 0x26FF9F0A,
+            pillStrokeColor = 0x44FF9F0A,
+            flipPalette = SlideshowController.FlipClockPalette(
+                digitColor = 0xFFE08E3A.toInt(),
+                ampmColor = 0xFF9E5D20.toInt(),
+                cardTopColor = 0xFF1C140B.toInt(),
+                cardBottomColor = 0xFF120C06.toInt(),
+                cardStrokeColor = 0x2EFF9F0A,
+                splitLineColor = 0x3DFF9F0A,
+                groupStrokeColor = 0x18FF9F0A,
+            ),
+        ),
+        RED(
+            prefValue = "red",
+            dateColor = 0xFF99302A.toInt(),
+            pillTextColor = 0xFF99302A.toInt(),
+            pillBgColor = 0x22FF3B30,
+            pillStrokeColor = 0x40FF3B30,
+            flipPalette = SlideshowController.FlipClockPalette(
+                digitColor = 0xFFC23B32.toInt(),
+                ampmColor = 0xFF822722.toInt(),
+                cardTopColor = 0xFF1A0B0A.toInt(),
+                cardBottomColor = 0xFF110606.toInt(),
+                cardStrokeColor = 0x2BFF3B30,
+                splitLineColor = 0x38FF3B30,
+                groupStrokeColor = 0x16FF3B30,
+            ),
+        );
+
+        companion object {
+            fun fromPref(raw: String?): NightPalette = when (raw?.trim()?.lowercase(Locale.US)) {
+                "amber" -> AMBER
+                "red" -> RED
+                else -> DEFAULT
+            }
+
+            /**
+             * Resolves the automatic palette for the Portal's local hour:
+             * - Day (07:00–17:59) -> [DEFAULT]
+             * - Evening (18:00–21:59) -> [AMBER]
+             * - Night (22:00–06:59) -> [RED]
+             */
+            fun forLocalHour(hour24: Int): NightPalette {
+                val h = ((hour24 % 24) + 24) % 24
+                return when (h) {
+                    in 7..17 -> DEFAULT
+                    in 18..21 -> AMBER
+                    else -> RED
+                }
+            }
+
+            fun resolveEffective(prefs: SharedPreferences, hour24: Int): NightPalette {
+                val auto = prefs.getBoolean(
+                    ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE_AUTO,
+                    ConfigReceiver.DEFAULT_NIGHT_CLOCK_PALETTE_AUTO,
+                )
+                return if (auto) {
+                    forLocalHour(hour24)
+                } else {
+                    fromPref(
+                        prefs.getString(
+                            ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE,
+                            ConfigReceiver.DEFAULT_NIGHT_CLOCK_PALETTE,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    internal companion object {
+        const val CONTROLS_AUTO_FADE_MS = 6_000L
+        const val CONTROLS_FADE_DURATION_MS = 400L
+    }
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
@@ -55,11 +163,29 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
     private var lastMediaState: MediaMonitor.State? = null
     private var batteryLevel: Int = -1
     private var batteryIsCharging: Boolean = false
+    private var batteryReceiverRegistered: Boolean = false
     private var burnInShiftX: Float = 0f
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent == null) return
+            updateBatteryFromIntent(intent)
+        }
+    }
     private var burnInShiftY: Float = 0f
+    internal var currentNightPalette: NightPalette = NightPalette.DEFAULT
+        private set
+    internal var currentDimAlpha: Float = ConfigReceiver.DEFAULT_NIGHT_CLOCK_DIM_ALPHA
+        private set
+    internal var controlsFaded: Boolean = false
+        private set
 
     var onExitClicked: ((fromNightSchedule: Boolean) -> Unit)? = null
     var onDisableNightClicked: (() -> Unit)? = null
+
+    private val controlsFadeRunnable = Runnable {
+        fadeOutControls()
+    }
 
     private val espAutoReturnRunnable = Runnable {
         if (active && espSplitActive) {
@@ -264,14 +390,16 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
             this.lastMediaState = mediaState
         }
         updateDisableNightState()
-        clockExitRow.visibility = View.VISIBLE
+        registerBatteryReceiver()
+        refreshNightAppearance()
         clockExitRow.bringToFront()
 
         if (!active) {
             active = true
             visibility = View.VISIBLE
             clockOnlyBox.visibility = View.VISIBLE
-            clockOnlyBox.alpha = 1f
+            clockOnlyBox.alpha = currentDimAlpha
+            revealControls(scheduleFade = true)
             applyClockOnlyTransform()
             updateClockNow()
             updateClockOnlyNowPlayingPill(this.lastMediaState ?: MediaMonitor.currentState)
@@ -288,12 +416,105 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
     fun hide() {
         active = false
         fromNightSchedule = false
+        unregisterBatteryReceiver()
         handler.removeCallbacks(clockTickRunnable)
         handler.removeCallbacks(burnInShiftRunnable)
+        handler.removeCallbacks(controlsFadeRunnable)
+        clockExitRow.animate().cancel()
+        clockExitRow.alpha = 1f
+        controlsFaded = false
         hideEspSplitView(immediate = true)
         clockOnlyNowPlayingPill.visibility = View.GONE
         clockDisableNight.visibility = View.GONE
         visibility = View.GONE
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (active && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            revealControls(scheduleFade = true)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    internal fun revealControls(scheduleFade: Boolean = true) {
+        handler.removeCallbacks(controlsFadeRunnable)
+        clockExitRow.animate().cancel()
+        clockExitRow.visibility = View.VISIBLE
+        clockExitRow.alpha = 1f
+        controlsFaded = false
+        if (scheduleFade) {
+            handler.postDelayed(controlsFadeRunnable, CONTROLS_AUTO_FADE_MS)
+        }
+    }
+
+    internal fun fadeOutControls(immediate: Boolean = false) {
+        handler.removeCallbacks(controlsFadeRunnable)
+        if (!active) return
+        controlsFaded = true
+        clockExitRow.animate().cancel()
+        if (immediate) {
+            clockExitRow.alpha = 0f
+        } else {
+            clockExitRow.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION_MS).start()
+        }
+    }
+
+    internal fun refreshNightAppearance(hour24: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        val effective = NightPalette.resolveEffective(prefs, hour24)
+        applyNightPalette(effective.prefValue)
+        applyDimAlpha(prefs.getFloat(ConfigReceiver.KEY_NIGHT_CLOCK_DIM_ALPHA, ConfigReceiver.DEFAULT_NIGHT_CLOCK_DIM_ALPHA))
+    }
+
+    private fun updateBatteryFromIntent(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            plugged > 0
+        updateBattery(pct, charging)
+    }
+
+    private fun registerBatteryReceiver() {
+        if (batteryReceiverRegistered) return
+        try {
+            val sticky = context.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (sticky != null) {
+                updateBatteryFromIntent(sticky)
+            }
+            batteryReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterBatteryReceiver() {
+        if (!batteryReceiverRegistered) return
+        try {
+            context.unregisterReceiver(batteryReceiver)
+        } catch (_: Exception) {
+        }
+        batteryReceiverRegistered = false
+    }
+
+    internal fun applyNightPalette(paletteName: String?) {
+        val palette = NightPalette.fromPref(paletteName)
+        currentNightPalette = palette
+        bigClock.setPalette(palette.flipPalette)
+        bigDate.setTextColor(palette.dateColor)
+        clockOnlyNowPlayingPill.setTextColor(palette.pillTextColor)
+        clockOnlyNowPlayingPill.background = Ui.roundRect(palette.pillBgColor, Ui.dp(context, 20f)).apply {
+            setStroke(Ui.dp(context, 1f), palette.pillStrokeColor)
+        }
+    }
+
+    internal fun applyDimAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0.2f, 1.0f)
+        currentDimAlpha = clamped
+        if (active && !espSplitActive) {
+            clockOnlyBox.alpha = clamped
+        }
     }
 
     fun isActive(): Boolean = active
@@ -376,6 +597,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
 
     private fun updateClockNow() {
         val c = Calendar.getInstance()
+        refreshNightAppearance(c.get(Calendar.HOUR_OF_DAY))
         bigClock.setTime(
             c.get(Calendar.HOUR_OF_DAY),
             c.get(Calendar.MINUTE),
@@ -439,7 +661,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
             espSplitView.visibility = View.GONE
             if (active) {
                 clockOnlyBox.visibility = View.VISIBLE
-                clockOnlyBox.alpha = 1f
+                clockOnlyBox.alpha = currentDimAlpha
             }
         } else {
             espSplitView.animate().alpha(0f).setDuration(350L).withEndAction {
@@ -448,7 +670,7 @@ class NativeClockHostView(context: Context) : FrameLayout(context) {
             if (active) {
                 clockOnlyBox.visibility = View.VISIBLE
                 clockOnlyBox.alpha = 0f
-                clockOnlyBox.animate().alpha(1f).setDuration(350L).start()
+                clockOnlyBox.animate().alpha(currentDimAlpha).setDuration(350L).start()
             }
         }
     }

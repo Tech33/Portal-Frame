@@ -148,4 +148,34 @@ class ControlCommandLeakRobolectricTest {
 
         assertEquals("Happy Birthday!", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, null))
     }
+
+    @Test
+    fun `cloudRelayPoller executes wake sleep volume and brightness without leaking banner`() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+        ScreenControl.markAwake()
+
+        CloudRelayPoller.dispatchCommand(app, "#sleep")
+        assertTrue(ScreenControl.isAsleep)
+        assertTrue(
+            org.robolectric.Shadows.shadowOf(app).broadcastIntents
+                .any { it.action == ConfigReceiver.ACTION_SLEEP }
+        )
+
+        CloudRelayPoller.dispatchCommand(app, "#wake")
+        assertFalse(ScreenControl.isAsleep)
+        assertTrue(
+            org.robolectric.Shadows.shadowOf(app).broadcastIntents
+                .any { it.action == ConfigReceiver.ACTION_WAKE }
+        )
+
+        CloudRelayPoller.dispatchCommand(app, "#volume:55")
+        CloudRelayPoller.dispatchCommand(app, "#brightness:65")
+        assertTrue(
+            org.robolectric.Shadows.shadowOf(app).broadcastIntents
+                .any { it.action == ConfigReceiver.ACTION_SET_BRIGHTNESS && it.getIntExtra("value", -1) == 65 }
+        )
+        assertNull(prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, null))
+    }
 }

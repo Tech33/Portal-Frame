@@ -2749,21 +2749,160 @@ class AlbumServer(
                             .setPackage(context.packageName)
                             .putExtra("value", pct),
                     )
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
                     return true to "brightness=$pct"
                 }
                 "volume" -> {
                     val v = parseIntValue(bodyStr) ?: return false to "value 0..100 required"
                     val pct = v.coerceIn(0, 100)
-                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    if (am != null) {
-                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                        val target = Math.round((pct / 100f) * max).coerceIn(0, max)
-                        try {
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                        } catch (_: Exception) {}
-                    }
-                    MediaMonitor.setVolume(pct)
+                    MediaMonitor.setVolume(pct, context)
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
                     return true to "volume=$pct"
+                }
+                "screen_on", "wake" -> {
+                    ScreenControl.wake(context)
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_WAKE).setPackage(context.packageName))
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "screen_on"
+                }
+                "screen_off", "sleep" -> {
+                    ScreenControl.sleep(context)
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_SLEEP).setPackage(context.packageName))
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "screen_off"
+                }
+                "doorbell" -> {
+                    runCatching { TonePlayer.play("doorbell") }
+                    return true to "doorbell"
+                }
+                "alert" -> {
+                    runCatching { TonePlayer.play("alert") }
+                    return true to "alert"
+                }
+                "display_mode" -> {
+                    val mode = (parseStringValue(bodyStr, "value") ?: parseStringValue(bodyStr, "mode"))
+                        ?.trim()?.lowercase(java.util.Locale.US)
+                    if (mode == null || mode !in listOf("photos", "wallpaper", "clock_only", "sleep")) {
+                        return false to "valid mode required (photos, wallpaper, clock_only, sleep)"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_DISPLAY_MODE, mode).apply()
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "display_mode=$mode"
+                }
+                "transition" -> {
+                    val t = (parseStringValue(bodyStr, "value") ?: parseStringValue(bodyStr, "transition"))
+                        ?.trim()?.lowercase(java.util.Locale.US)
+                    if (t == null || t !in listOf("crossfade", "slide", "instant", "push")) {
+                        return false to "valid transition required (crossfade, slide, instant, push)"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_TRANSITION, t).apply()
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_TRANSITION)
+                            .setPackage(context.packageName)
+                            .putExtra(ConfigReceiver.KEY_TRANSITION, t),
+                    )
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "transition=$t"
+                }
+                "showcase" -> {
+                    val mode = (parseStringValue(bodyStr, "value") ?: parseStringValue(bodyStr, "mode"))
+                        ?.trim()?.lowercase(java.util.Locale.US)
+                    val allowed = listOf("fresh_mix", "all", "recently_added", "recent_trip", "last_7_days", "last_30_days")
+                    if (mode == null || mode !in allowed) {
+                        return false to "valid showcase mode required"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_SHOWCASE_MODE, mode).apply()
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_SHOWCASE)
+                            .setPackage(context.packageName)
+                            .putExtra("mode", mode),
+                    )
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "showcase=$mode"
+                }
+                "media_opacity" -> {
+                    val v = parseIntValue(bodyStr) ?: return false to "value 2..100 required"
+                    val op = v.coerceIn(2, 100)
+                    prefs.edit().putInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, op).apply()
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "media_opacity=$op"
+                }
+                "dashboard" -> {
+                    val show = parseBooleanValue(bodyStr) ?: return false to "boolean value required"
+                    context.sendBroadcast(
+                        Intent(if (show) ConfigReceiver.ACTION_SHOW_DASHBOARD else ConfigReceiver.ACTION_SHOW_SLIDESHOW)
+                            .setPackage(context.packageName),
+                    )
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "dashboard=${if (show) "on" else "off"}"
+                }
+                "message" -> {
+                    val raw = parseStringValue(bodyStr, "message") ?: parseStringValue(bodyStr, "value") ?: ""
+                    val msg = raw.trim().take(200)
+                    if (msg.isEmpty() || msg == "__CLEAR__") {
+                        prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+                        context.sendBroadcast(Intent(ConfigReceiver.ACTION_CLEAR_MESSAGE).setPackage(context.packageName))
+                        runCatching { MqttManager.getInstance(context).publishAllStates() }
+                        return true to "message_cleared"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, msg).apply()
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_MESSAGE)
+                            .setPackage(context.packageName)
+                            .putExtra("message", msg),
+                    )
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "message_set"
+                }
+                "clear_message" -> {
+                    prefs.edit().remove(ConfigReceiver.KEY_CUSTOM_MESSAGE).apply()
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_CLEAR_MESSAGE).setPackage(context.packageName))
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "message_cleared"
+                }
+                "sendspin_enabled" -> {
+                    val enable = parseBooleanValue(bodyStr) ?: return false to "boolean value required"
+                    prefs.edit().putBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, enable).apply()
+                    runCatching { SendspinManager.restart(context) }
+                    runCatching { MqttManager.getInstance(context).publishAllStates() }
+                    return true to "sendspin_enabled=$enable"
+                }
+                "sendspin_restart" -> {
+                    runCatching { SendspinManager.restart(context) }
+                    return true to "sendspin_restart"
+                }
+                "check_update" -> {
+                    runCatching { AutoUpdateWorker.triggerNow(context) }
+                    return true to "check_update"
+                }
+                "channel" -> {
+                    val raw = (parseStringValue(bodyStr, "value") ?: parseStringValue(bodyStr, "channel"))?.trim() ?: ""
+                    val clean = raw.lowercase(java.util.Locale.US).replace(" ", "_")
+                    if (clean.isEmpty() || !clean.matches(Regex("^[a-z0-9_.-]+$"))) {
+                        return false to "valid channel name required"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, clean).apply()
+                    context.sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName))
+                    return true to "channel=$clean"
+                }
+                "rename" -> {
+                    val newName = (parseStringValue(bodyStr, "value") ?: parseStringValue(bodyStr, "name"))?.trim() ?: ""
+                    if (newName.isEmpty()) {
+                        return false to "name required"
+                    }
+                    prefs.edit().putString(ConfigReceiver.KEY_CUSTOM_NICKNAME, newName).apply()
+                    context.sendBroadcast(
+                        Intent(ConfigReceiver.ACTION_SET_NICKNAME)
+                            .setPackage(context.packageName)
+                            .putExtra("nickname", newName),
+                    )
+                    return true to "rename=$newName"
+                }
+                "reclaim" -> {
+                    val reclaimed = runCatching { ScreensaverGuardService.reclaimNow(context) }.getOrDefault(false)
+                    return true to "reclaim=$reclaimed"
                 }
                 else -> return false to "unknown command: $act"
             }
@@ -2777,6 +2916,43 @@ class AlbumServer(
             } catch (_: Exception) {
                 Regex("""(?:^|&)value=(-?\d+)""").find(bodyStr.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
             }
+        }
+
+        private fun parseStringValue(bodyStr: String, key: String = "value"): String? {
+            if (bodyStr.isBlank()) return null
+            return try {
+                val obj = JSONObject(bodyStr)
+                if (obj.has(key) && !obj.isNull(key)) obj.getString(key) else null
+            } catch (_: Exception) {
+                Regex("""(?:^|&)${Regex.escape(key)}=([^&]*)""").find(bodyStr.trim())
+                    ?.groupValues?.getOrNull(1)
+                    ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            }
+        }
+
+        private fun parseBooleanValue(bodyStr: String, key: String = "value"): Boolean? {
+            val raw = bodyStr.trim()
+            if (raw.isEmpty()) return null
+            try {
+                val obj = JSONObject(raw)
+                if (!obj.has(key)) return null
+                return when (val v = obj.get(key)) {
+                    is Boolean -> v
+                    is Number -> v.toInt() != 0
+                    is String -> parseBooleanToken(v)
+                    else -> null
+                }
+            } catch (_: Exception) {
+                val token = Regex("""(?:^|&)${Regex.escape(key)}=([^&]*)""").find(raw)?.groupValues?.getOrNull(1)
+                    ?: return null
+                return parseBooleanToken(token)
+            }
+        }
+
+        private fun parseBooleanToken(token: String): Boolean? = when (token.trim().lowercase(java.util.Locale.US)) {
+            "true", "1", "on", "yes" -> true
+            "false", "0", "off", "no" -> false
+            else -> null
         }
 
         @JvmStatic
@@ -2798,7 +2974,9 @@ class AlbumServer(
                 batStatus == BatteryManager.BATTERY_STATUS_FULL
 
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val screenOn = pm?.isInteractive ?: true
+            val isInteractive = pm?.isInteractive ?: true
+            val isAsleep = ScreenControl.isAsleep || !isInteractive
+            val screenOn = !isAsleep
             val rawBright = try {
                 Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 200)
             } catch (_: Exception) { 200 }
@@ -2832,6 +3010,7 @@ class AlbumServer(
                 .put("charging", charging)
                 .put("wifiIp", wifiIp)
                 .put("screenOn", screenOn)
+                .put("isAsleep", isAsleep)
                 .put("brightness", brightnessPct)
                 .put("volume", if (mediaState.volume >= 0) mediaState.volume else volumePct)
                 .put("version", version)
@@ -2854,6 +3033,29 @@ class AlbumServer(
                 .put("artist", mediaState.artist)
                 .put("album", mediaState.album)
                 .put("speaker", mediaState.deviceName)
+                .put("hasArt", mediaState.art != null)
+
+            val sendspinObj = JSONObject()
+                .put("enabled", prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, ConfigReceiver.DEFAULT_SENDSPIN_ENABLED))
+                .put("connected", SendspinManager.isConnected)
+                .put("server", SendspinManager.connectedServerName)
+
+            val familyChannel = prefs.getString(
+                ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL,
+                ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL,
+            )?.trim()?.ifEmpty { ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL }
+                ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
+            val aesKey = CryptoUtils.deriveAesKey(familyChannel)
+            val shortId = ConfigReceiver.getDeviceShortId(context)
+            val displayName = ConfigReceiver.getDeviceDisplayName(context)
+            val encodedName = runCatching { java.net.URLEncoder.encode(displayName, "UTF-8") }.getOrDefault(displayName)
+            val inviteUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$familyChannel&key=$aesKey&id=$shortId&name=$encodedName"
+            val familyObj = JSONObject()
+                .put("channel", familyChannel)
+                .put("inviteUrl", inviteUrl)
+                .put("deviceId", shortId)
+                .put("deviceName", displayName)
+                .put("nickname", prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, "") ?: "")
 
             return JSONObject()
                 .put("status", "ok")
@@ -2861,12 +3063,19 @@ class AlbumServer(
                 .put("port", port)
                 .put("haBridgeMode", prefs.getBoolean(ConfigReceiver.KEY_HA_BRIDGE_MODE, ConfigReceiver.DEFAULT_HA_BRIDGE_MODE))
                 .put("mqttEnabled", prefs.getBoolean(ConfigReceiver.KEY_MQTT_ENABLED, ConfigReceiver.DEFAULT_MQTT_ENABLED))
+                .put("displayMode", prefs.getString(ConfigReceiver.KEY_DISPLAY_MODE, "photos") ?: "photos")
+                .put("transition", prefs.getString(ConfigReceiver.KEY_TRANSITION, ConfigReceiver.DEFAULT_TRANSITION) ?: ConfigReceiver.DEFAULT_TRANSITION)
+                .put("showcase", prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ConfigReceiver.DEFAULT_SHOWCASE_MODE) ?: ConfigReceiver.DEFAULT_SHOWCASE_MODE)
+                .put("mediaOpacity", prefs.getInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, ConfigReceiver.DEFAULT_NOW_PLAYING_OPACITY))
+                .put("customMessage", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "") ?: "")
                 .put("defaultMediaStageMode", prefs.getString(ConfigReceiver.KEY_DEFAULT_MEDIA_STAGE_MODE, ConfigReceiver.DEFAULT_MEDIA_STAGE_MODE) ?: ConfigReceiver.DEFAULT_MEDIA_STAGE_MODE)
                 .put("albumsCount", enabledAlbums.size)
                 .put("slideshowUrl", "http://127.0.0.1:$port/slideshow")
                 .put("device", deviceObj)
                 .put("slideshow", slideshowObj)
                 .put("media", mediaObj)
+                .put("sendspin", sendspinObj)
+                .put("family", familyObj)
         }
 
         private fun getLocalIpAddress(): String? {

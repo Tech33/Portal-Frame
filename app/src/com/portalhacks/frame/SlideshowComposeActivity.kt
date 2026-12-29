@@ -76,6 +76,8 @@ class SlideshowComposeActivity : ComponentActivity() {
     internal var currentScreenMode: PortalScreenMode = PortalScreenMode.Slideshow
     internal var showSpeakerPicker by mutableStateOf(false)
     internal var showMusicLibrary by mutableStateOf(false)
+    internal var pendingUpdateDialog by mutableStateOf<UpdatePromptState?>(null)
+    internal val isCheckingForUpdate = java.util.concurrent.atomic.AtomicBoolean(false)
     internal var pendingGroupMemberIds by mutableStateOf<Set<String>>(emptySet())
     private var speakerOptions by mutableStateOf<List<SpeakerOption>>(emptyList())
     private var speakerPickerIncludeSendspin by mutableStateOf(true)
@@ -126,7 +128,7 @@ class SlideshowComposeActivity : ComponentActivity() {
     private var chromecastFallbackActive = false
     private var chromecastFallbackFailed = false
     private var sourceGeneration = 0L
-    private var manualClockOnly = false
+    internal var manualClockOnly = false
     private var lowLightClockOnly = false
     private var scheduledClockOnly = false
     private var noPresenceClockOnly = false
@@ -246,9 +248,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     val pct = intent?.getIntExtra("value", -1) ?: -1
                     if (pct in 0..100) {
                         lastConfiguredBrightnessPct = if (pct > 0) pct else null
-                        val lp = window.attributes
-                        lp.screenBrightness = ScreenControl.resolveWindowBrightness(lastConfiguredBrightnessPct)
-                        window.attributes = lp
+                        applyScopedWindowBrightness(isNightClockMode = isClockModeActive())
                         PortalLogBuffer.append("Brightness set via Remote Overview: $pct%")
                     }
                 }
@@ -280,6 +280,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     controller.reloadSettings()
                     syncActivePhotoSource(forceReapply = false)
                     nativeClockHost?.updateDisableNightState()
+                    nativeClockHost?.refreshNightAppearance()
                     updateScheduledClockOnly()
                     applyClockOnlyMode()
                 }
@@ -591,13 +592,62 @@ class SlideshowComposeActivity : ComponentActivity() {
         sleepCover?.hide()
     }
 
-    private fun surfacePendingUpdateIfAny() {
+    internal fun surfacePendingUpdateIfAny(nowMs: Long = System.currentTimeMillis()) {
         val pending = AutoUpdateWorker.loadPendingUpdate(this) ?: return
         val curName = UpdateChecker.currentVersionName(this)
-        if (pending.version.isNotBlank() && pending.version != curName) {
-            controller.showTemporaryBanner("🆕 Update v${pending.version} available — open Settings to install")
+        if (pending.version.isBlank() || pending.version == curName) {
+            AutoUpdateWorker.clearPendingUpdate(this)
+            pendingUpdateDialog = null
+            return
         }
-        AutoUpdateWorker.clearPendingUpdate(this)
+        val shouldShow = AutoUpdateWorker.shouldShowUpdatePopup(
+            isInteractive = ScreenControl.isInteractive(this),
+            isNightClockActive = isClockModeActive(),
+            isSnoozed = AutoUpdateWorker.isUpdateSnoozed(this, pending.version, nowMs),
+            isNewerVersion = true,
+        )
+        if (shouldShow) {
+            pendingUpdateDialog = UpdatePromptState(
+                versionName = pending.version,
+                currentVersionName = curName,
+                releaseNotes = pending.notes,
+            )
+        }
+    }
+
+    internal fun maybeAutoCheckForUpdates(nowMs: Long = System.currentTimeMillis()) {
+        val p = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        if (!p.getBoolean(ConfigReceiver.KEY_UPDATE_AUTO_CHECK, ConfigReceiver.DEFAULT_UPDATE_AUTO_CHECK)) {
+            return
+        }
+        val last = p.getLong(ConfigReceiver.KEY_LAST_UPDATE_CHECK_MS, 0L)
+        if (nowMs - last < AutoUpdateWorker.UPDATE_CHECK_INTERVAL_MS) {
+            return
+        }
+        if (!isCheckingForUpdate.compareAndSet(false, true)) {
+            return
+        }
+        loader.executor().execute {
+            try {
+                val manifest = UpdateChecker.fetchManifest()
+                p.edit().putLong(ConfigReceiver.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
+                if (manifest != null && UpdateChecker.isUpdateAvailable(this, manifest)) {
+                    AutoUpdateWorker.persistPendingUpdate(
+                        context = this,
+                        version = manifest.versionName,
+                        url = manifest.apkUrl,
+                        notes = manifest.releaseNotes.orEmpty(),
+                    )
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            surfacePendingUpdateIfAny()
+                        }
+                    }
+                }
+            } finally {
+                isCheckingForUpdate.set(false)
+            }
+        }
     }
 
     private fun applyShowcase(mode: String?, location: String?) {
@@ -943,6 +993,26 @@ class SlideshowComposeActivity : ComponentActivity() {
                         onDismiss = { showSpeakerPicker = false },
                     )
                 }
+                pendingUpdateDialog?.let { updateState ->
+                    if (!isClockModeActive()) {
+                        UpdateAvailableDialog(
+                            state = updateState,
+                            onUpdateNow = {
+                                pendingUpdateDialog = null
+                                AutoUpdateWorker.clearSnooze(this@SlideshowComposeActivity)
+                                AutoUpdateWorker.clearPendingUpdate(this@SlideshowComposeActivity)
+                                controller.showTemporaryBanner("⬇️ Downloading update v${updateState.versionName}…")
+                                AutoUpdateWorker.triggerNow(this@SlideshowComposeActivity) { status ->
+                                    controller.showTemporaryBanner(status)
+                                }
+                            },
+                            onLater = {
+                                AutoUpdateWorker.snoozeUpdate(this@SlideshowComposeActivity, updateState.versionName)
+                                pendingUpdateDialog = null
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -954,6 +1024,7 @@ class SlideshowComposeActivity : ComponentActivity() {
         handler.removeCallbacks(musicLibraryIdleRunnable)
         showSpeakerPicker = false
         showMusicLibrary = false
+        pendingUpdateDialog = null
         pendingGroupMemberIds = emptySet()
     }
 
@@ -1435,8 +1506,27 @@ class SlideshowComposeActivity : ComponentActivity() {
         null
     }
 
+    internal fun applyScopedWindowBrightness(isNightClockMode: Boolean) {
+        val prefs = getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val nightPct = prefs.getInt(
+            ConfigReceiver.KEY_NIGHT_CLOCK_BRIGHTNESS,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT,
+        )
+        val target = ScreenControl.resolveScopedBrightness(
+            isNightClockMode = isNightClockMode,
+            normalConfiguredPct = lastConfiguredBrightnessPct,
+            nightConfiguredPct = nightPct,
+        )
+        val lp = window.attributes
+        if (lp.screenBrightness != target) {
+            lp.screenBrightness = target
+            window.attributes = lp
+        }
+    }
+
     internal fun yieldForActiveCall() {
         Log.i(TAG, "yieldForActiveCall: yielding immediately to active call/Self View")
+        applyScopedWindowBrightness(isNightClockMode = false)
         if (IdleReclaimCoordinator.onCallYieldRequested === callYieldCallback) {
             IdleReclaimCoordinator.onCallYieldRequested = null
         }
@@ -1555,6 +1645,10 @@ class SlideshowComposeActivity : ComponentActivity() {
 
         // Apply clock only mode at the end to override slideshow if needed
         applyClockOnlyMode()
+        if (!isClockModeActive()) {
+            surfacePendingUpdateIfAny()
+            maybeAutoCheckForUpdates()
+        }
         if (pendingOpenFullNowPlaying && ::controller.isInitialized) {
             pendingOpenFullNowPlaying = false
             controller.openNowPlayingStage(SlideshowController.MediaStageMode.FULL, animate = true)
@@ -1572,6 +1666,7 @@ class SlideshowComposeActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        applyScopedWindowBrightness(isNightClockMode = false)
         if (IdleReclaimCoordinator.onCallYieldRequested === callYieldCallback) {
             IdleReclaimCoordinator.onCallYieldRequested = null
         }
@@ -1809,6 +1904,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 flipWebView?.onPause()
                 haContainer?.visibility = View.GONE
                 slideshowContainer?.visibility = View.VISIBLE
+                applyScopedWindowBrightness(isNightClockMode = false)
                 if (::controller.isInitialized && !controller.running) {
                     controller.start()
                 }
@@ -1824,6 +1920,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                     weather = weather,
                     mediaState = MediaMonitor.currentState,
                 )
+                applyScopedWindowBrightness(isNightClockMode = true)
             }
             PortalScreenMode.WebViewFlipClock -> {
                 slideshowContainer?.visibility = View.GONE
@@ -1831,6 +1928,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 haContainer?.visibility = View.GONE
                 flipWebView?.visibility = View.VISIBLE
                 flipWebView?.onResume()
+                applyScopedWindowBrightness(isNightClockMode = true)
             }
             PortalScreenMode.HaDashboard -> {
                 slideshowContainer?.visibility = View.GONE
@@ -1838,6 +1936,7 @@ class SlideshowComposeActivity : ComponentActivity() {
                 flipWebView?.visibility = View.GONE
                 flipWebView?.onPause()
                 haContainer?.visibility = View.VISIBLE
+                applyScopedWindowBrightness(isNightClockMode = false)
             }
         }
     }

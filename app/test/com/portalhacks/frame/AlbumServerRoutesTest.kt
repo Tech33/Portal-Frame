@@ -193,4 +193,161 @@ class AlbumServerRoutesTest {
         assertEquals(503, code)
         conn.disconnect()
     }
+
+    @Test
+    fun `postCommand_screenOffAndScreenOn_toggleAsleepAndBroadcastWakeSleep`() {
+        val app = RuntimeEnvironment.getApplication()
+        ScreenControl.markAwake()
+
+        val (codeOff, connOff) = request("POST", "/api/command/screen_off")
+        assertEquals(200, codeOff)
+        connOff.disconnect()
+        assertTrue(ScreenControl.isAsleep)
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_SLEEP })
+
+        val (codeOn, connOn) = request("POST", "/api/command/screen_on")
+        assertEquals(200, codeOn)
+        connOn.disconnect()
+        assertFalse(ScreenControl.isAsleep)
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_WAKE })
+    }
+
+    @Test
+    fun `postCommand_mqttParityActions_updatePrefsAndBroadcast`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+
+        val (codeMode, connMode) = request("POST", "/api/command/display_mode", """{"value":"clock_only"}""")
+        assertEquals(200, codeMode)
+        connMode.disconnect()
+        assertEquals("clock_only", prefs.getString(ConfigReceiver.KEY_DISPLAY_MODE, ""))
+
+        val (codeTrans, connTrans) = request("POST", "/api/command/transition", """{"value":"slide"}""")
+        assertEquals(200, codeTrans)
+        connTrans.disconnect()
+        assertEquals("slide", prefs.getString(ConfigReceiver.KEY_TRANSITION, ""))
+
+        val (codeShow, connShow) = request("POST", "/api/command/showcase", """{"value":"last_7_days"}""")
+        assertEquals(200, codeShow)
+        connShow.disconnect()
+        assertEquals("last_7_days", prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ""))
+
+        val (codeOp, connOp) = request("POST", "/api/command/media_opacity", """{"value":42}""")
+        assertEquals(200, codeOp)
+        connOp.disconnect()
+        assertEquals(42, prefs.getInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, -1))
+
+        val (codeMsg, connMsg) = request("POST", "/api/command/message", """{"value":"Dinner at 7"}""")
+        assertEquals(200, codeMsg)
+        connMsg.disconnect()
+        assertEquals("Dinner at 7", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, ""))
+
+        val (codeClr, connClr) = request("POST", "/api/command/clear_message")
+        assertEquals(200, codeClr)
+        connClr.disconnect()
+        assertEquals("", prefs.getString(ConfigReceiver.KEY_CUSTOM_MESSAGE, ""))
+
+        val (codeDashOn, connDashOn) = request("POST", "/api/command/dashboard", """{"value":true}""")
+        assertEquals(200, codeDashOn)
+        connDashOn.disconnect()
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_SHOW_DASHBOARD })
+
+        val (codeDashOff, connDashOff) = request("POST", "/api/command/dashboard", """{"value":false}""")
+        assertEquals(200, codeDashOff)
+        connDashOff.disconnect()
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_SHOW_SLIDESHOW })
+
+        val (codeSp, connSp) = request("POST", "/api/command/sendspin_enabled", """{"value":false}""")
+        assertEquals(200, codeSp)
+        connSp.disconnect()
+        assertFalse(prefs.getBoolean(ConfigReceiver.KEY_SENDSPIN_ENABLED, true))
+    }
+
+    @Test
+    fun `postCommand_invalidMqttParityInputs_return400WithoutMutatingState`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(ConfigReceiver.KEY_TRANSITION, "crossfade")
+            .putString(ConfigReceiver.KEY_SHOWCASE_MODE, "fresh_mix")
+            .apply()
+
+        val (codeBadTrans, connBadTrans) = request("POST", "/api/command/transition", """{"value":"spin"}""")
+        assertEquals(400, codeBadTrans)
+        connBadTrans.disconnect()
+        assertEquals("crossfade", prefs.getString(ConfigReceiver.KEY_TRANSITION, ""))
+
+        val (codeBadShow, connBadShow) = request("POST", "/api/command/showcase", """{"value":"invalid"}""")
+        assertEquals(400, codeBadShow)
+        connBadShow.disconnect()
+        assertEquals("fresh_mix", prefs.getString(ConfigReceiver.KEY_SHOWCASE_MODE, ""))
+
+        val (codeBadDash, connBadDash) = request("POST", "/api/command/dashboard", """{"value":"maybe"}""")
+        assertEquals(400, codeBadDash)
+        connBadDash.disconnect()
+    }
+
+    @Test
+    fun `getStatus_includesMqttParityFields`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(ConfigReceiver.KEY_DISPLAY_MODE, "wallpaper")
+            .putString(ConfigReceiver.KEY_TRANSITION, "push")
+            .putString(ConfigReceiver.KEY_SHOWCASE_MODE, "recent_trip")
+            .putInt(ConfigReceiver.KEY_NOW_PLAYING_OPACITY, 55)
+            .putString(ConfigReceiver.KEY_CUSTOM_MESSAGE, "Hello")
+            .apply()
+        ScreenControl.markAsleep()
+
+        val (code, conn) = request("GET", "/api/status")
+        assertEquals(200, code)
+        val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+        assertEquals("wallpaper", json.getString("displayMode"))
+        assertEquals("push", json.getString("transition"))
+        assertEquals("recent_trip", json.getString("showcase"))
+        assertEquals(55, json.getInt("mediaOpacity"))
+        assertEquals("Hello", json.getString("customMessage"))
+        assertTrue(json.has("sendspin"))
+        assertTrue(json.getJSONObject("device").getBoolean("isAsleep"))
+        assertFalse(json.getJSONObject("device").getBoolean("screenOn"))
+        assertTrue(json.getJSONObject("media").has("hasArt"))
+        val family = json.getJSONObject("family")
+        assertTrue(family.has("channel") && family.has("inviteUrl") && family.has("deviceId"))
+        assertTrue(family.getString("inviteUrl").contains("channel=") && family.getString("inviteUrl").contains("key="))
+        ScreenControl.markAwake()
+        conn.disconnect()
+    }
+
+    @Test
+    fun `postCommand_channelAndRename_updatePrefsAndRejectInvalid`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+
+        val (codeCh, connCh) = request("POST", "/api/command/channel", """{"value":"My Family_1"}""")
+        assertEquals(200, codeCh)
+        connCh.disconnect()
+        assertEquals("my_family_1", prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ""))
+        assertTrue(Shadows.shadowOf(app).broadcastIntents.any { it.action == ConfigReceiver.ACTION_RELOAD_SETTINGS })
+
+        val (codeBadCh, connBadCh) = request("POST", "/api/command/channel", """{"value":"bad/channel!"}""")
+        assertEquals(400, codeBadCh)
+        connBadCh.disconnect()
+        assertEquals("my_family_1", prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ""))
+
+        val (codeRename, connRename) = request("POST", "/api/command/rename", """{"value":"Kitchen Portal"}""")
+        assertEquals(200, codeRename)
+        connRename.disconnect()
+        assertEquals("Kitchen Portal", prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, ""))
+        assertTrue(
+            Shadows.shadowOf(app).broadcastIntents.any {
+                it.action == ConfigReceiver.ACTION_SET_NICKNAME && it.getStringExtra("nickname") == "Kitchen Portal"
+            }
+        )
+
+        val (codeBadRename, connBadRename) = request("POST", "/api/command/rename", """{"value":"   "}""")
+        assertEquals(400, codeBadRename)
+        connBadRename.disconnect()
+        assertEquals("Kitchen Portal", prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, ""))
+    }
 }

@@ -158,6 +158,80 @@ object CloudRelayPoller {
             return
         }
 
+        // 2.56. Remote Display Power: #wake[:targetId] / #sleep[:targetId]
+        if (trimmed.equals("#wake", ignoreCase = true) ||
+            trimmed.startsWith("#wake:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2 && parts[1].isNotBlank()) parts[1].trim() else "all"
+            if (matchesDevice(context, targetId)) {
+                Log.i(TAG, "CloudRelayPoller: executing #wake for target: $targetId")
+                ScreenControl.wake(context)
+                context.sendBroadcast(
+                    Intent(ConfigReceiver.ACTION_WAKE).setPackage(context.packageName)
+                )
+                runCatching { MqttManager.getInstance(context).publishAllStates() }
+            }
+            return
+        }
+        if (trimmed.equals("#sleep", ignoreCase = true) ||
+            trimmed.startsWith("#sleep:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 2 && parts[1].isNotBlank()) parts[1].trim() else "all"
+            if (matchesDevice(context, targetId)) {
+                Log.i(TAG, "CloudRelayPoller: executing #sleep for target: $targetId")
+                ScreenControl.sleep(context)
+                context.sendBroadcast(
+                    Intent(ConfigReceiver.ACTION_SLEEP).setPackage(context.packageName)
+                )
+                runCatching { MqttManager.getInstance(context).publishAllStates() }
+            }
+            return
+        }
+
+        // 2.57. Remote Volume: #volume:<0-100>, #volume:<targetId>:<0-100>, #vol:<0-100>
+        if (trimmed.startsWith("#volume:", ignoreCase = true) ||
+            trimmed.startsWith("#vol:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 3) parts[1].trim().ifEmpty { "all" } else "all"
+            val volRaw = if (parts.size >= 3) parts[2].trim() else parts.getOrNull(1)?.trim()
+            val vol = volRaw?.toIntOrNull()
+            if (vol != null && matchesDevice(context, targetId)) {
+                val safeVol = vol.coerceIn(0, 100)
+                Log.i(TAG, "CloudRelayPoller: setting volume=$safeVol for target: $targetId")
+                MediaMonitor.setVolume(safeVol, context)
+                runCatching { MqttManager.getInstance(context).publishAllStates() }
+            }
+            return
+        }
+
+        // 2.58. Remote Brightness: #brightness:<0-100>, #brightness:<targetId>:<0-100>
+        if (trimmed.startsWith("#brightness:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            val targetId = if (parts.size >= 3) parts[1].trim().ifEmpty { "all" } else "all"
+            val bRaw = if (parts.size >= 3) parts[2].trim() else parts.getOrNull(1)?.trim()
+            val pct = bRaw?.toIntOrNull()
+            if (pct != null && matchesDevice(context, targetId)) {
+                val safePct = pct.coerceIn(0, 100)
+                Log.i(TAG, "CloudRelayPoller: setting brightness=$safePct for target: $targetId")
+                try {
+                    if (android.provider.Settings.System.canWrite(context)) {
+                        android.provider.Settings.System.putInt(
+                            context.contentResolver,
+                            android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                            ((safePct / 100f) * 255f).toInt().coerceIn(1, 255),
+                        )
+                    }
+                } catch (_: Exception) {}
+                context.sendBroadcast(
+                    Intent(ConfigReceiver.ACTION_SET_BRIGHTNESS)
+                        .setPackage(context.packageName)
+                        .putExtra("value", safePct)
+                )
+                runCatching { MqttManager.getInstance(context).publishAllStates() }
+            }
+            return
+        }
+
         // 2.6. Remote Album Sync / Photo Refresh: #refresh or #sync
         if (trimmed.equals("#refresh", ignoreCase = true) || trimmed.equals("#sync", ignoreCase = true) ||
             trimmed.startsWith("#refresh:", ignoreCase = true) || trimmed.startsWith("#sync:", ignoreCase = true)) {
@@ -451,7 +525,9 @@ object CloudRelayPoller {
             lower == "#spotify" || lower.startsWith("#spotify:") ||
             lower == "#sonos" || lower.startsWith("#sonos:") ||
             lower == "#wake" || lower.startsWith("#wake:") ||
-            lower == "#sleep" || lower.startsWith("#sleep:")
+            lower == "#sleep" || lower.startsWith("#sleep:") ||
+            lower.startsWith("#volume:") || lower.startsWith("#vol:") ||
+            lower.startsWith("#brightness:")
     }
 
     data class CompanionInstallRequest(

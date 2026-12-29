@@ -250,6 +250,50 @@ class ConfigReceiver : BroadcastReceiver() {
             any = true
             ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
         }
+        if (intent.hasExtra(KEY_NIGHT_CLOCK_BRIGHTNESS)) {
+            val pct = when {
+                intent.extras?.get(KEY_NIGHT_CLOCK_BRIGHTNESS) is Int ->
+                    intent.getIntExtra(KEY_NIGHT_CLOCK_BRIGHTNESS, DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT)
+                intent.extras?.get(KEY_NIGHT_CLOCK_BRIGHTNESS) is String ->
+                    intent.getStringExtra(KEY_NIGHT_CLOCK_BRIGHTNESS)?.trim()?.toIntOrNull()
+                        ?: DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT
+                else -> DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT
+            }.coerceIn(2, 100)
+            ed.putInt(KEY_NIGHT_CLOCK_BRIGHTNESS, pct)
+            Log.i("PortalFrame", "$KEY_NIGHT_CLOCK_BRIGHTNESS set to: $pct")
+            any = true
+            ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+        }
+        if (intent.hasExtra(KEY_NIGHT_CLOCK_PALETTE)) {
+            val raw = intent.getStringExtra(KEY_NIGHT_CLOCK_PALETTE)?.trim()?.lowercase(java.util.Locale.US)
+            if (raw == "auto") {
+                ed.putBoolean(KEY_NIGHT_CLOCK_PALETTE_AUTO, true)
+                ed.putString(KEY_NIGHT_CLOCK_PALETTE, DEFAULT_NIGHT_CLOCK_PALETTE)
+                Log.i("PortalFrame", "$KEY_NIGHT_CLOCK_PALETTE set to auto cycle")
+                any = true
+                ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+            } else if (raw == "default" || raw == "amber" || raw == "red") {
+                ed.putBoolean(KEY_NIGHT_CLOCK_PALETTE_AUTO, false)
+                ed.putString(KEY_NIGHT_CLOCK_PALETTE, raw)
+                Log.i("PortalFrame", "$KEY_NIGHT_CLOCK_PALETTE set to: $raw (manual)")
+                any = true
+                ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+            }
+        }
+        if (intent.hasExtra(KEY_NIGHT_CLOCK_DIM_ALPHA)) {
+            val alpha = when {
+                intent.extras?.get(KEY_NIGHT_CLOCK_DIM_ALPHA) is Float ->
+                    intent.getFloatExtra(KEY_NIGHT_CLOCK_DIM_ALPHA, DEFAULT_NIGHT_CLOCK_DIM_ALPHA)
+                intent.extras?.get(KEY_NIGHT_CLOCK_DIM_ALPHA) is String ->
+                    intent.getStringExtra(KEY_NIGHT_CLOCK_DIM_ALPHA)?.trim()?.toFloatOrNull()
+                        ?: DEFAULT_NIGHT_CLOCK_DIM_ALPHA
+                else -> DEFAULT_NIGHT_CLOCK_DIM_ALPHA
+            }.coerceIn(0.2f, 1.0f)
+            ed.putFloat(KEY_NIGHT_CLOCK_DIM_ALPHA, alpha)
+            Log.i("PortalFrame", "$KEY_NIGHT_CLOCK_DIM_ALPHA set to: $alpha")
+            any = true
+            ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
+        }
         if (any) {
             ed.apply()
         }
@@ -288,6 +332,14 @@ class ConfigReceiver : BroadcastReceiver() {
         const val KEY_CHIME_END_MIN = "chime_end_min"     // end minutes after midnight
         const val KEY_NIGHT_CLOCK_START_MIN = "night_clock_start_min" // minutes after midnight
         const val KEY_NIGHT_CLOCK_END_MIN = "night_clock_end_min" // minutes after midnight
+        const val KEY_NIGHT_CLOCK_BRIGHTNESS = "night_clock_brightness" // int 2..100 (% override in Night Clock mode)
+        const val KEY_NIGHT_CLOCK_PALETTE = "night_clock_palette" // "default" | "amber" | "red"
+        const val KEY_NIGHT_CLOCK_PALETTE_AUTO = "night_clock_palette_auto" // boolean: Day=default, Evening=amber, Night=red
+        const val KEY_NIGHT_CLOCK_DIM_ALPHA = "night_clock_dim_alpha" // float 0.2..1.0 content alpha in Night Clock mode
+        const val DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT = 3
+        const val DEFAULT_NIGHT_CLOCK_PALETTE = "default"
+        const val DEFAULT_NIGHT_CLOCK_PALETTE_AUTO = true
+        const val DEFAULT_NIGHT_CLOCK_DIM_ALPHA = 1.0f
         const val KEY_NIGHT = "night"           // boolean: warm night dimming
         const val KEY_ON_THIS_DAY = "on_this_day" // boolean: surface memories
         const val KEY_CAPTIONS = "captions"     // boolean: photo date captions

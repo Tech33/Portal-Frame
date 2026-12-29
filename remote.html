@@ -830,6 +830,22 @@
       </div>
     </div>
 
+    <!-- Quick Display & Volume Controls -->
+    <div class="section-card" style="padding: 12px 14px; margin-bottom: 12px; display: grid; gap: 10px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <span class="field-label" style="margin: 0;">Display Power</span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="tap-scale" onclick="sendDisplayPower(true)" style="padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(48,209,88,0.45); background: rgba(48,209,88,0.16); color: #86efac; font-size: 13px; font-weight: 600; cursor: pointer;">☀️ Wake</button>
+          <button type="button" class="tap-scale" onclick="sendDisplayPower(false)" style="padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07); color: #e2e8f0; font-size: 13px; font-weight: 600; cursor: pointer;">🌙 Sleep</button>
+        </div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="field-label" style="margin: 0; min-width: 52px;">Volume</span>
+        <input id="quick-vol-slider" type="range" min="0" max="100" value="50" style="flex: 1; accent-color: #0A84FF;" oninput="document.getElementById('quick-vol-val').innerText = this.value + '%'" onchange="sendPortalVolume(this.value)" />
+        <span id="quick-vol-val" style="min-width: 38px; text-align: right; font-size: 13px; font-weight: 600; color: #93c5fd;">50%</span>
+      </div>
+    </div>
+
     <!-- Segmented Navigation Control -->
     <div class="tabs-nav">
       <button id="tab-btn-message" class="tab-btn active tap-scale" onclick="switchTab('message')">
@@ -2891,6 +2907,47 @@
       toastTimer = setTimeout(() => {
         toast.style.display = 'none';
       }, 5000);
+    }
+
+    async function sendDisplayPower(turnOn) {
+      const action = turnOn ? 'screen_on' : 'screen_off';
+      const relayCmd = turnOn ? '#wake' : '#sleep';
+      let sentLan = false;
+      for (const d of (fleetDevices || [])) {
+        if (d.host) {
+          try {
+            const r = await fetch(`http://${d.host}/api/command/${action}`, { method: 'POST' });
+            if (r.ok) sentLan = true;
+          } catch (_) {}
+        }
+      }
+      if (sentLan) {
+        showToast(turnOn ? '✓ Display waking up' : '✓ Display sleeping', 'success');
+      } else {
+        await sendPayload(relayCmd, turnOn ? '✓ Wake command sent' : '✓ Sleep command sent');
+      }
+    }
+
+    async function sendPortalVolume(val) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+      let sentLan = false;
+      for (const d of (fleetDevices || [])) {
+        if (d.host) {
+          try {
+            const r = await fetch(`http://${d.host}/api/command/volume`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ value: pct })
+            });
+            if (r.ok) sentLan = true;
+          } catch (_) {}
+        }
+      }
+      if (sentLan) {
+        showToast(`✓ Volume set to ${pct}%`, 'success');
+      } else {
+        await sendPayload(`#volume:${pct}`, `✓ Volume ${pct}% sent`);
+      }
     }
 
     // Fetch available release version & initial Portal telemetry on load

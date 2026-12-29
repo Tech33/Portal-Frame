@@ -846,6 +846,7 @@ class SettingsActivity : ComponentActivity() {
         var downloadProgressPct by remember { mutableStateOf(0) }
         var updateStatus by remember { mutableStateOf("") }
         var pendingUpdate by remember { mutableStateOf(loadCachedPendingUpdate(ctx)) }
+        var updateDialogState by remember { mutableStateOf<UpdatePromptState?>(null) }
         val installedVersion = remember(resumeTick.intValue) {
             UpdateChecker.currentVersionName(ctx) +
                 " (${UpdateChecker.currentVersionCode(ctx)})"
@@ -894,6 +895,20 @@ class SettingsActivity : ComponentActivity() {
                 pendingUpdate = manifest
                 if (manifest != null) {
                     updateStatus = status
+                    val shouldShow = AutoUpdateWorker.shouldShowUpdatePopup(
+                        isInteractive = ScreenControl.isInteractive(this@SettingsActivity),
+                        isNightClockActive = false,
+                        isSnoozed = AutoUpdateWorker.isUpdateSnoozed(this@SettingsActivity, manifest.versionName),
+                        isNewerVersion = true,
+                    )
+                    if (shouldShow) {
+                        updateDialogState = UpdatePromptState(
+                            versionName = manifest.versionName,
+                            currentVersionName = UpdateChecker.currentVersionName(this@SettingsActivity),
+                            releaseNotes = manifest.releaseNotes.orEmpty(),
+                            manifest = manifest,
+                        )
+                    }
                 }
             }
         }
@@ -1733,6 +1748,14 @@ class SettingsActivity : ComponentActivity() {
                         prefs.edit()
                             .putLong(ConfigReceiver.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
                             .apply()
+                        if (manifest != null) {
+                            updateDialogState = UpdatePromptState(
+                                versionName = manifest.versionName,
+                                currentVersionName = UpdateChecker.currentVersionName(this@SettingsActivity),
+                                releaseNotes = manifest.releaseNotes.orEmpty(),
+                                manifest = manifest,
+                            )
+                        }
                     }
                 }
                 pendingUpdate?.let { manifest ->
@@ -1905,6 +1928,12 @@ class SettingsActivity : ComponentActivity() {
                         iconBg = Color(0xFF8E8E93),
                         dialogTitle = "Night Clock Schedule",
                     )
+                    Divider()
+                    NightClockBrightnessRow()
+                    Divider()
+                    NightClockPaletteSelectorRow()
+                    Divider()
+                    NightClockDimAlphaRow()
                 }
                 Divider()
                 ToggleRow("Night warmth", ConfigReceiver.KEY_NIGHT, true, iconRes = R.drawable.ic_night_warmth, iconBg = Color(0xFFFF9500))
@@ -3278,6 +3307,41 @@ class SettingsActivity : ComponentActivity() {
                 onDismiss = {
                     showFamilyChannelDialog = false
                 }
+            )
+        }
+
+        updateDialogState?.let { dialogState ->
+            UpdateAvailableDialog(
+                state = dialogState,
+                onUpdateNow = {
+                    val manifest = dialogState.manifest ?: pendingUpdate
+                    updateDialogState = null
+                    AutoUpdateWorker.clearSnooze(this@SettingsActivity)
+                    AutoUpdateWorker.clearPendingUpdate(this@SettingsActivity)
+                    if (manifest != null) {
+                        val isApkReady = UpdateInstaller.isCachedAndValid(this@SettingsActivity, manifest) != null
+                        if (isApkReady) {
+                            installingUpdate = true
+                        } else {
+                            downloadingUpdate = true
+                        }
+                        downloadAndInstallUpdate(
+                            manifest = manifest,
+                            onProgress = { pct, _, _ -> downloadProgressPct = pct },
+                            onStatus = { updateStatus = it },
+                            onFinished = { success ->
+                                downloadingUpdate = false
+                                if (!success) {
+                                    installingUpdate = false
+                                }
+                            },
+                        )
+                    }
+                },
+                onLater = {
+                    AutoUpdateWorker.snoozeUpdate(this@SettingsActivity, dialogState.versionName)
+                    updateDialogState = null
+                },
             )
         }
 
@@ -4720,6 +4784,176 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun NightClockBrightnessRow() {
+        val savedPct = rememberPrefInt(
+            ConfigReceiver.KEY_NIGHT_CLOCK_BRIGHTNESS,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_BRIGHTNESS_PCT,
+        )
+        var sliderVal by remember(savedPct.value) {
+            mutableStateOf(savedPct.value.coerceIn(2, 100).toFloat())
+        }
+        val displayPct = sliderVal.toInt().coerceIn(2, 100)
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RowIcon(R.drawable.ic_low_light, Color(0xFFFF9F0A))
+                    Text("Night clock brightness", color = PortalColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                Text(
+                    "$displayPct%",
+                    color = PortalColors.Blue,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Minimum 2% keeps the Portal Go LCD safely above the blackout floor.",
+                color = PortalColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            Slider(
+                value = sliderVal,
+                onValueChange = { sliderVal = it },
+                onValueChangeFinished = {
+                    val pct = sliderVal.toInt().coerceIn(2, 100)
+                    saveNightClockBrightness(this@SettingsActivity, pct)
+                },
+                valueRange = 2f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = PortalColors.Blue,
+                    activeTrackColor = PortalColors.Blue,
+                    inactiveTrackColor = PortalColors.Field,
+                ),
+            )
+        }
+    }
+
+    @Composable
+    private fun NightClockPaletteSelectorRow() {
+        val paletteState = rememberPrefString(
+            ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_PALETTE,
+        )
+        val autoState = rememberPrefBoolean(
+            ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE_AUTO,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_PALETTE_AUTO,
+        )
+        val normalized = paletteState.value?.trim()?.lowercase(java.util.Locale.US).let {
+            if (it == "amber" || it == "red") it else "default"
+        }
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RowIcon(R.drawable.ic_night_clock, Color(0xFFFF453A))
+                    Text("Night clock palette", color = PortalColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                if (!autoState.value) {
+                    Text(
+                        "Reset to Auto",
+                        color = PortalColors.Blue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                resetNightClockPaletteToAuto(this@SettingsActivity)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                } else {
+                    Text(
+                        "Auto",
+                        color = PortalColors.Green,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (autoState.value) {
+                    "Follows local time: Day → Default · Evening → Amber · Night → Red."
+                } else {
+                    "Manual override active. Tap Reset to Auto to restore the daily cycle."
+                },
+                color = PortalColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            SegmentedBar(
+                options = listOf(
+                    "default" to "Default",
+                    "amber" to "Amber",
+                    "red" to "Red",
+                ),
+                selected = normalized,
+                onSelect = { chosen ->
+                    saveNightClockPalette(this@SettingsActivity, chosen)
+                },
+            )
+        }
+    }
+
+    @Composable
+    private fun NightClockDimAlphaRow() {
+        val savedAlpha = rememberPrefFloat(
+            ConfigReceiver.KEY_NIGHT_CLOCK_DIM_ALPHA,
+            ConfigReceiver.DEFAULT_NIGHT_CLOCK_DIM_ALPHA,
+        )
+        var sliderVal by remember(savedAlpha.value) {
+            mutableStateOf(savedAlpha.value.coerceIn(0.2f, 1.0f))
+        }
+        val pct = (sliderVal * 100f).toInt().coerceIn(20, 100)
+        val dec = String.format(java.util.Locale.US, "%.2f", sliderVal.coerceIn(0.2f, 1.0f))
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RowIcon(R.drawable.ic_duration, Color(0xFF8E8E93))
+                    Text("Night clock dim alpha", color = PortalColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                Text(
+                    "$pct% ($dec)",
+                    color = PortalColors.Blue,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Dims the clock digits and date text opacity on top of LCD backlight dimming.",
+                color = PortalColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            Slider(
+                value = sliderVal,
+                onValueChange = { sliderVal = it },
+                onValueChangeFinished = {
+                    saveNightClockDimAlpha(this@SettingsActivity, sliderVal)
+                },
+                valueRange = 0.2f..1.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = PortalColors.Blue,
+                    activeTrackColor = PortalColors.Blue,
+                    inactiveTrackColor = PortalColors.Field,
+                ),
+            )
+        }
+    }
+
     private fun loadCachedPendingUpdate(ctx: Context): UpdateChecker.UpdateManifest? {
         val code = prefs.getLong("cached_update_code", 0L)
         val name = prefs.getString("cached_update_name", null) ?: return null
@@ -5610,6 +5844,56 @@ class SettingsActivity : ComponentActivity() {
 
     companion object {
         private const val PREVIEW_W = 720 // 16:9 thumbnail decode size for the album preview
+
+        internal fun saveNightClockBrightness(context: Context, rawPct: Int): Int {
+            val clamped = rawPct.coerceIn(2, 100)
+            context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(ConfigReceiver.KEY_NIGHT_CLOCK_BRIGHTNESS, clamped)
+                .commit()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName),
+            )
+            return clamped
+        }
+
+        internal fun saveNightClockPalette(context: Context, rawPalette: String): String {
+            val normalized = rawPalette.trim().lowercase(java.util.Locale.US).let {
+                if (it == "amber" || it == "red") it else "default"
+            }
+            context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE, normalized)
+                .putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE_AUTO, false)
+                .commit()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName),
+            )
+            return normalized
+        }
+
+        internal fun resetNightClockPaletteToAuto(context: Context) {
+            context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE, ConfigReceiver.DEFAULT_NIGHT_CLOCK_PALETTE)
+                .putBoolean(ConfigReceiver.KEY_NIGHT_CLOCK_PALETTE_AUTO, true)
+                .commit()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName),
+            )
+        }
+
+        internal fun saveNightClockDimAlpha(context: Context, rawAlpha: Float): Float {
+            val clamped = rawAlpha.coerceIn(0.2f, 1.0f)
+            context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat(ConfigReceiver.KEY_NIGHT_CLOCK_DIM_ALPHA, clamped)
+                .commit()
+            context.sendBroadcast(
+                Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).setPackage(context.packageName),
+            )
+            return clamped
+        }
         private const val PREVIEW_H = 405
         private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60 * 60 * 1000
         private const val TIME_STEP_MINUTES = 15

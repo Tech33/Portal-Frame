@@ -139,3 +139,38 @@ Before reporting a task as complete, you MUST switch hats from **author** to **s
    - Confirm your new unit/Robolectric tests actually assert the failure modes above—not just the happy path.
 
 **Rule:** If this audit uncovers *any* gap, fix it, add a regression test for it, and re-run `./gradlew testDebugUnitTest` + live device verification before reporting completion. Include a brief **Adversarial Review Findings** line in your final summary stating what you checked and caught (or confirmed clean).
+
+## Release & "Push to Git" Workflow
+
+Whenever the user asks to **"push to git"**, **"push builds"**, or **"release"** changes that should reach Portal devices, do NOT stop at `git push origin main`. Releases in this repo are only built, signed, and published to GitHub Releases when a `v*` tag is pushed (via `.github/workflows/release.yml`).
+
+Follow these steps in order:
+
+1. **Pre-flight & hygiene:**
+   - Run `git status` and review modified/untracked files.
+   - Leave intentionally untracked scratch files (e.g., `docs/aura-mock.html`) unstaged unless explicitly told to commit them.
+   - Confirm tests and lint pass (`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`).
+
+2. **Bump version (for app/feature/bugfix releases):**
+   - Check the latest tag (`git tag --sort=-v:refname | head -n 5`) and `app/build.gradle.kts`.
+   - Bump `versionName` and `versionCode` in `app/build.gradle.kts` following the existing convention (e.g., `1.8.2 (104)` -> `1.8.3 (105)`).
+
+3. **Commit, tag, and push:**
+   - Stage only the intended source/test/resource files and `app/build.gradle.kts`.
+   - Commit the release/version bump, create the matching `v<versionName>` tag, and push both `main` and the tag:
+     ```bash
+     git push origin main
+     git tag v<versionName>
+     git push origin v<versionName>
+     ```
+
+4. **Verify GitHub Actions & published artifacts:**
+   - Watch the `Release APK` workflow (`.github/workflows/release.yml`) until it completes successfully.
+   - Verify the latest `version.json` matches the new `versionName` and `versionCode`:
+     ```bash
+     curl -sL https://github.com/Tech33/Portal-Frame/releases/latest/download/version.json
+     ```
+   - Report back the commit SHA, tag, workflow status, and download URLs (`Frame.apk`, `Frame-v<versionName>.apk`, `version.json`).
+
+5. **Exception:**
+   - If the user explicitly asks for a docs-only or WIP code push (e.g., "push code only, no release"), skip steps 2 and 4.

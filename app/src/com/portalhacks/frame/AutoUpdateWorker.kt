@@ -23,6 +23,10 @@ object AutoUpdateWorker {
     const val KEY_PENDING_UPDATE_URL = "pending_update_url"
     const val KEY_PENDING_UPDATE_NOTES = "pending_update_notes"
     const val KEY_PENDING_UPDATE_TS = "pending_update_ts"
+    const val KEY_SNOOZED_UPDATE_VERSION = "snoozed_update_version"
+    const val KEY_SNOOZED_UPDATE_UNTIL_MS = "snoozed_update_until_ms"
+    const val DEFAULT_UPDATE_SNOOZE_MS = 24L * 60L * 60L * 1000L
+    const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
     data class PendingUpdate(
         val version: String,
@@ -34,6 +38,55 @@ object AutoUpdateWorker {
     @JvmStatic
     fun shouldDeferUpdatePrompt(isInteractive: Boolean, isNightClockActive: Boolean): Boolean =
         !isInteractive || isNightClockActive
+
+    @JvmStatic
+    fun shouldShowUpdatePopup(
+        isInteractive: Boolean,
+        isNightClockActive: Boolean,
+        isSnoozed: Boolean,
+        isNewerVersion: Boolean,
+    ): Boolean = isNewerVersion && isInteractive && !isNightClockActive && !isSnoozed
+
+    @JvmStatic
+    @JvmOverloads
+    fun snoozeUpdate(
+        context: Context,
+        version: String,
+        nowMs: Long = System.currentTimeMillis(),
+        durationMs: Long = DEFAULT_UPDATE_SNOOZE_MS,
+    ) {
+        val cleanVersion = version.trim()
+        if (cleanVersion.isEmpty()) return
+        context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SNOOZED_UPDATE_VERSION, cleanVersion)
+            .putLong(KEY_SNOOZED_UPDATE_UNTIL_MS, nowMs + durationMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun isUpdateSnoozed(
+        context: Context,
+        version: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val cleanVersion = version.trim()
+        if (cleanVersion.isEmpty()) return false
+        val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        val snoozedVersion = prefs.getString(KEY_SNOOZED_UPDATE_VERSION, null)?.trim().orEmpty()
+        val snoozedUntilMs = prefs.getLong(KEY_SNOOZED_UPDATE_UNTIL_MS, 0L)
+        return snoozedVersion == cleanVersion && nowMs < snoozedUntilMs
+    }
+
+    @JvmStatic
+    fun clearSnooze(context: Context) {
+        context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SNOOZED_UPDATE_VERSION)
+            .remove(KEY_SNOOZED_UPDATE_UNTIL_MS)
+            .apply()
+    }
 
     @JvmStatic
     @JvmOverloads

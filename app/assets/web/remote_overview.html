@@ -2,91 +2,280 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090b10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Portal-Frame · Remote Overview</title>
   <style>
     :root {
-      --bg: #0b0e14;
-      --card: #141923;
-      --card-border: rgba(255,255,255,0.09);
-      --text: #eef2f7;
-      --muted: #8b95a7;
+      --bg: #090b10;
+      --surface: rgba(20, 24, 34, 0.88);
+      --surface-solid: #141822;
+      --surface-2: #1c2230;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f3f6fc;
+      --muted: #8f9ab0;
       --accent: #3b82f6;
-      --accent-soft: rgba(59,130,246,0.18);
+      --accent-soft: rgba(59, 130, 246, 0.18);
       --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.16);
       --amber: #f59e0b;
       --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.15);
+      --radius: 18px;
+      --radius-sm: 12px;
     }
-    * { box-sizing: border-box; }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
     body {
       margin: 0;
-      padding: 18px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      padding: 14px 14px calc(88px + env(safe-area-inset-bottom));
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(600px 400px at 15% -10%, rgba(59, 130, 246, 0.16), transparent 65%),
+        radial-gradient(500px 360px at 90% 0%, rgba(34, 197, 94, 0.09), transparent 60%),
+        var(--bg);
       color: var(--text);
-      line-height: 1.45;
+      line-height: 1.4;
+      min-height: 100vh;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; }
+
+    .app { max-width: 560px; margin: 0 auto; }
+
     header {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 18px;
+      padding: 4px 2px 14px;
     }
-    header h1 { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
-    .pill {
+    .brand h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand .sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .conn-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 10px;
+      padding: 6px 11px;
       border-radius: 999px;
-      font-size: 0.78rem;
-      background: var(--card);
-      border: 1px solid var(--card-border);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.75rem;
+      font-weight: 600;
       color: var(--muted);
+      backdrop-filter: blur(14px);
+      white-space: nowrap;
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
-    .grid {
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 16px;
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
     }
-    @media (max-width: 860px) {
-      .grid { grid-template-columns: 1fr; }
-    }
+
+    .pane { display: none; }
+    .pane.active { display: grid; gap: 12px; animation: fadeIn 0.18s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
     .card {
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-radius: 14px;
-      padding: 16px;
-      margin-bottom: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px;
+      backdrop-filter: blur(18px);
     }
-    .card h2 {
-      margin: 0 0 12px 0;
-      font-size: 0.92rem;
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 0.74rem;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       color: var(--muted);
     }
+    .card-meta {
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Power Hero */
+    .power-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .power-info h2 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .power-info p {
+      margin: 3px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .power-btn {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: transform 0.12s, background 0.2s, border-color 0.2s, box-shadow 0.2s;
+      flex-shrink: 0;
+    }
+    .power-btn.on {
+      background: var(--green-soft);
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+      box-shadow: 0 0 22px rgba(34, 197, 94, 0.28);
+    }
+    .power-btn:active { transform: scale(0.94); }
+
+    /* Buttons */
+    button, .btn {
+      appearance: none;
+      font: inherit;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.1s, background 0.15s, border-color 0.15s;
+    }
+    button:active, .btn:active { transform: scale(0.97); }
+    button.primary {
+      background: var(--accent-soft);
+      border-color: rgba(59, 130, 246, 0.5);
+      color: #bfdbfe;
+    }
+    button.solid-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.active {
+      background: var(--green-soft);
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+    button.warn {
+      background: var(--red-soft);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+    button.sm, .btn.sm { padding: 7px 10px; font-size: 0.78rem; border-radius: 10px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .nowrap { flex-wrap: nowrap; }
+
+    /* Sliders */
+    .slider-block { display: grid; gap: 8px; }
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .slider-label .pct {
+      font-variant-numeric: tabular-nums;
+      color: #93c5fd;
+      font-size: 0.84rem;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      outline: none;
+      margin: 2px 0;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid var(--accent);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+      cursor: pointer;
+    }
+    .presets { display: flex; gap: 6px; margin-top: 2px; }
+    .presets button {
+      flex: 1;
+      padding: 6px 4px;
+      font-size: 0.74rem;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+    }
+
+    /* Inputs */
+    input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      font: inherit;
+      font-size: 0.9rem;
+      color: var(--text);
+      background: #0d1018;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+
+    /* Live Preview */
     .preview-box {
       position: relative;
-      background: #05070a;
-      border-radius: 10px;
+      background: #05070b;
+      border-radius: 13px;
       overflow: hidden;
       aspect-ratio: 16 / 10;
+      border: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: center;
-      border: 1px solid var(--card-border);
     }
-    .preview-box img {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      display: block;
-    }
+    .preview-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .preview-err {
       position: absolute;
       inset: 0;
@@ -96,190 +285,532 @@
       text-align: center;
       padding: 16px;
       color: var(--muted);
-      font-size: 0.9rem;
-    }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .mt { margin-top: 12px; }
-    button, .btn {
-      appearance: none;
-      border: 1px solid var(--card-border);
-      background: #1c2331;
-      color: var(--text);
-      padding: 8px 13px;
-      border-radius: 9px;
       font-size: 0.85rem;
-      font-weight: 600;
-      cursor: pointer;
-      text-decoration: none;
+    }
+
+    /* Now Playing */
+    .np-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .np-art {
+      width: 68px;
+      height: 68px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: linear-gradient(135deg, #1d4ed8, #7c3aed);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      font-size: 1.6rem;
+    }
+    .np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .np-info { min-width: 0; flex: 1; }
+    .np-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .np-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .badge {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+      margin-top: 6px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      font-size: 0.7rem;
+      color: #cbd5e1;
+      font-weight: 600;
     }
-    button:hover, .btn:hover { background: #263044; }
-    button.primary { background: var(--accent-soft); border-color: rgba(59,130,246,0.45); color: #93c5fd; }
-    button.warn { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
-    button.active { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.5); color: #86efac; }
-    .tiles {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
+
+    /* Tiles */
+    .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .tile {
-      background: rgba(255,255,255,0.03);
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
       padding: 10px 12px;
     }
-    .tile .label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .tile .val { font-size: 0.96rem; font-weight: 600; margin-top: 3px; word-break: break-word; }
-    .slider-row {
-      display: grid;
-      grid-template-columns: 95px 1fr 44px;
-      gap: 10px;
-      align-items: center;
-      margin-top: 10px;
-      font-size: 0.86rem;
-    }
-    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .tile .k { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .tile .v { font-size: 0.92rem; font-weight: 600; margin-top: 3px; word-break: break-word; }
+
+    /* Chips */
+    .chip-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+    .chip-grid button { padding: 7px 11px; font-size: 0.78rem; border-radius: 999px; }
+
+    /* Logs */
     details summary {
       cursor: pointer;
       font-weight: 600;
-      font-size: 0.92rem;
+      font-size: 0.88rem;
       color: var(--muted);
       user-select: none;
     }
     pre#logsBox {
-      margin: 12px 0 0 0;
+      margin: 10px 0 0;
       background: #06080c;
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
-      padding: 12px;
-      max-height: 280px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      max-height: 240px;
       overflow: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.78rem;
+      font-size: 0.72rem;
       color: #cbd5e1;
       white-space: pre-wrap;
     }
+
+    /* Bottom Navigation */
+    nav.tabbar {
+      position: fixed;
+      left: 50%;
+      bottom: calc(10px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(calc(100% - 24px), 532px);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 6px;
+      border-radius: 22px;
+      background: rgba(16, 20, 30, 0.88);
+      border: 1px solid var(--border-strong);
+      backdrop-filter: blur(24px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      z-index: 50;
+    }
+    nav.tabbar button {
+      flex-direction: column;
+      gap: 3px;
+      padding: 8px 4px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.68rem;
+      font-weight: 600;
+      border-radius: 16px;
+    }
+    nav.tabbar button.active {
+      background: var(--accent-soft);
+      color: #bfdbfe;
+    }
+    nav.tabbar svg { width: 20px; height: 20px; }
+
+    /* Toast */
     .toast {
       position: fixed;
-      bottom: 18px;
-      right: 18px;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
       background: #1e293b;
       color: #f8fafc;
-      border: 1px solid rgba(255,255,255,0.16);
-      padding: 9px 14px;
-      border-radius: 10px;
-      font-size: 0.84rem;
+      border: 1px solid var(--border-strong);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
       opacity: 0;
-      transition: opacity 0.2s;
       pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 100;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      white-space: nowrap;
     }
-    .toast.show { opacity: 1; }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    svg.icon { width: 18px; height: 18px; flex-shrink: 0; }
+    .power-btn svg { width: 28px; height: 28px; }
   </style>
 </head>
 <body>
-<div class="wrap">
+<div class="app">
   <header>
-    <div>
-      <h1>Portal-Frame · Remote Overview</h1>
-      <div id="subline" style="font-size:0.84rem;color:var(--muted);margin-top:2px;">Connecting…</div>
+    <div class="brand">
+      <h1>Portal-Frame</h1>
+      <div class="sub" id="subline">Remote Overview · Connecting…</div>
     </div>
-    <div class="row">
-      <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Online</span></span>
-      <a class="btn" href="/slideshow">Slideshow Stream</a>
+    <div class="conn-pill">
+      <span class="dot" id="connDot"></span>
+      <span id="connText">Online</span>
     </div>
   </header>
 
-  <div class="grid">
-    <div>
-      <div class="card">
-        <h2>Live Screen Preview</h2>
-        <div class="preview-box">
-          <img id="shotImg" alt="Portal-Frame live screenshot" />
-          <div class="preview-err" id="shotErr">Screen is off or backgrounded</div>
+  <!-- TAB 1: REMOTE -->
+  <section id="pane-remote" class="pane active">
+    <div class="card">
+      <div class="power-hero">
+        <div class="power-info">
+          <h2 id="powerTitle">Display is On</h2>
+          <p id="powerSub">Tap to put Portal screen to sleep</p>
         </div>
-        <div class="row mt">
-          <button class="primary" onclick="refreshShot()">↻ Refresh</button>
-          <button id="autoBtn" onclick="toggleAuto()">Auto-refresh (5s): Off</button>
-          <a class="btn" href="/api/screenshot?download=1">⬇ Download Screenshot</a>
-        </div>
+        <button id="powerBtn" class="power-btn on" aria-label="Toggle Portal display" onclick="toggleScreen()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v10"/>
+            <path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>
+          </svg>
+        </button>
       </div>
+    </div>
 
-      <div class="card">
-        <h2>Quick Controls</h2>
-        <div class="row">
-          <button onclick="cmd('prev')">⏮ Prev Photo</button>
-          <button class="primary" id="pauseBtn" onclick="cmd('pause_toggle')">⏸ Pause</button>
-          <button onclick="cmd('next')">Next Photo ⏭</button>
-          <button class="warn" onclick="cmd('snooze_current')">🙈 Snooze Photo</button>
-          <button onclick="cmd('refresh_album')">🔄 Refresh Album</button>
-        </div>
-        <div class="row mt">
-          <button onclick="cmd('media_prev')">⏪ Track Prev</button>
-          <button class="primary" onclick="cmd('media_play_pause')">⏯ Play / Pause Music</button>
-          <button onclick="cmd('media_next')">Track Next ⏩</button>
-        </div>
-        <div class="slider-row">
-          <span>Brightness</span>
-          <input id="brightSlider" type="range" min="0" max="100" value="80" onchange="setSlider('brightness', this.value)" oninput="document.getElementById('brightVal').textContent=this.value+'%'" />
-          <span id="brightVal">80%</span>
-        </div>
-        <div class="slider-row">
+    <div class="card" style="display:grid;gap:16px;">
+      <div class="slider-block">
+        <div class="slider-label">
           <span>Volume</span>
-          <input id="volSlider" type="range" min="0" max="100" value="50" onchange="setSlider('volume', this.value)" oninput="document.getElementById('volVal').textContent=this.value+'%'" />
-          <span id="volVal">50%</span>
+          <span class="pct" id="volVal">50%</span>
         </div>
-        <div class="row mt" style="justify-content:space-between;">
-          <span style="font-size:0.86rem;color:var(--muted);">Default Media Stage</span>
-          <div class="row" style="gap:6px;">
-            <button id="stageModePill" onclick="setMediaStageMode('PILL')">Pill</button>
-            <button id="stageModeHalf" onclick="setMediaStageMode('HALF_SPLIT')">Half Split</button>
-            <button id="stageModeFull" onclick="setMediaStageMode('FULL')">Full</button>
-          </div>
+        <input id="volSlider" type="range" min="0" max="100" value="50"
+               oninput="syncVolUi(this.value)"
+               onchange="sendSlider('volume', this.value)" />
+        <div class="presets">
+          <button onclick="setPreset('volume', 0)">Mute</button>
+          <button onclick="setPreset('volume', 25)">25%</button>
+          <button onclick="setPreset('volume', 50)">50%</button>
+          <button onclick="setPreset('volume', 75)">75%</button>
+          <button onclick="setPreset('volume', 100)">100%</button>
+        </div>
+      </div>
+
+      <div class="slider-block">
+        <div class="slider-label">
+          <span>Brightness</span>
+          <span class="pct" id="brightVal">80%</span>
+        </div>
+        <input id="brightSlider" type="range" min="0" max="100" value="80"
+               oninput="document.getElementById('brightVal').textContent=this.value+'%'"
+               onchange="sendSlider('brightness', this.value)" />
+        <div class="presets">
+          <button onclick="setPreset('brightness', 10)">Night</button>
+          <button onclick="setPreset('brightness', 35)">Low</button>
+          <button onclick="setPreset('brightness', 65)">Mid</button>
+          <button onclick="setPreset('brightness', 100)">Max</button>
         </div>
       </div>
     </div>
 
-    <div>
-      <div class="card">
-        <h2>Device &amp; Slideshow</h2>
-        <div class="tiles">
-          <div class="tile"><div class="label">Battery</div><div class="val" id="tBattery">—</div></div>
-          <div class="tile"><div class="label">Wi-Fi IP</div><div class="val" id="tIp">—</div></div>
-          <div class="tile"><div class="label">App Version</div><div class="val" id="tVer">—</div></div>
-          <div class="tile"><div class="label">Uptime</div><div class="val" id="tUptime">—</div></div>
-          <div class="tile"><div class="label">Current Slide</div><div class="val" id="tSlide">—</div></div>
-          <div class="tile"><div class="label">Date &amp; Bucket</div><div class="val" id="tBucket">—</div></div>
-          <div class="tile" style="grid-column:span 2;"><div class="label">Album</div><div class="val" id="tAlbum">—</div></div>
-        </div>
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Display Mode</span>
+        <span class="card-meta" id="modeMeta">photos</span>
       </div>
-
-      <div class="card">
-        <h2>Now Playing</h2>
-        <div class="tiles">
-          <div class="tile"><div class="label">State</div><div class="val" id="mState">—</div></div>
-          <div class="tile"><div class="label">Source / Speaker</div><div class="val" id="mSource">—</div></div>
-          <div class="tile" style="grid-column:span 2;"><div class="label">Track</div><div class="val" id="mTrack">—</div></div>
-        </div>
+      <div class="grid-2" id="displayModeBtns">
+        <button data-mode="photos" onclick="setDisplayMode('photos')">Photos</button>
+        <button data-mode="wallpaper" onclick="setDisplayMode('wallpaper')">Wallpaper</button>
+        <button data-mode="clock_only" onclick="setDisplayMode('clock_only')">Clock Only</button>
+        <button data-mode="sleep" onclick="setDisplayMode('sleep')">Sleep Mode</button>
       </div>
     </div>
-  </div>
 
-  <div class="card">
-    <details id="logsPanel" ontoggle="if(this.open) refreshLogs()">
-      <summary>Live Logs (last 150 lines)</summary>
-      <div class="row mt">
-        <button onclick="refreshLogs()">↻ Refresh Logs</button>
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Quick Actions</span>
       </div>
-      <pre id="logsBox">Open panel to load logs…</pre>
-    </details>
-  </div>
+      <div class="grid-2">
+        <button onclick="cmd('doorbell')">Doorbell Chime</button>
+        <button onclick="cmd('alert')">Alert Tone</button>
+        <button id="dashBtn" onclick="toggleDashboard()">HA Dashboard</button>
+        <button onclick="cmd('reclaim')">Reclaim Frame</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Banner Message</span>
+        <button class="sm warn" onclick="clearBanner()">Clear</button>
+      </div>
+      <div class="chip-grid" style="margin-bottom:10px;">
+        <button onclick="setQuickGreeting('🎂 Happy Birthday! 🎉')">🎂 Birthday</button>
+        <button onclick="setQuickGreeting('❤️ Love you so much! ✨')">❤️ Love you</button>
+        <button onclick="setQuickGreeting('☀️ Good Morning! Have a great day ☕')">☀️ Morning</button>
+        <button onclick="setQuickGreeting('🏡 Welcome Home! ✨')">🏡 Home</button>
+      </div>
+      <div class="row nowrap">
+        <input id="msgInput" type="text" maxlength="200" placeholder="Type a note to show on Portal…" />
+        <button class="solid-primary" onclick="sendBanner()">Send</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: PHOTOS -->
+  <section id="pane-photos" class="pane">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Live Screen</span>
+        <span class="card-meta" id="slideMeta">—</span>
+      </div>
+      <div class="preview-box">
+        <img id="shotImg" alt="Portal-Frame live screenshot" />
+        <div class="preview-err" id="shotErr">Screen is off or backgrounded</div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button class="primary sm" style="flex:1;" onclick="refreshShot()">↻ Refresh</button>
+        <button class="sm" id="autoBtn" style="flex:1;" onclick="toggleAuto()">Auto 5s: Off</button>
+        <a class="btn sm" href="/api/screenshot?download=1">Save</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Slideshow</span>
+      </div>
+      <div class="grid-3">
+        <button onclick="cmd('prev')">⏮ Prev</button>
+        <button class="primary" id="pauseBtn" onclick="cmd('pause_toggle')">⏸ Pause</button>
+        <button onclick="cmd('next')">Next ⏭</button>
+      </div>
+      <div class="grid-2" style="margin-top:8px;">
+        <button class="warn" onclick="cmd('snooze_current')">Snooze Photo</button>
+        <button onclick="cmd('refresh_album')">Sync Albums</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Showcase Mode</span>
+        <span class="card-meta" id="showcaseMeta">fresh_mix</span>
+      </div>
+      <div class="chip-grid" id="showcaseBtns">
+        <button data-val="fresh_mix" onclick="setShowcase('fresh_mix')">Fresh Mix</button>
+        <button data-val="all" onclick="setShowcase('all')">All Photos</button>
+        <button data-val="recently_added" onclick="setShowcase('recently_added')">Recently Added</button>
+        <button data-val="recent_trip" onclick="setShowcase('recent_trip')">Recent Trip</button>
+        <button data-val="last_7_days" onclick="setShowcase('last_7_days')">Last 7 Days</button>
+        <button data-val="last_30_days" onclick="setShowcase('last_30_days')">Last 30 Days</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Transition</span>
+      </div>
+      <div class="grid-4" id="transitionBtns">
+        <button class="sm" data-val="crossfade" onclick="setTransition('crossfade')">Fade</button>
+        <button class="sm" data-val="slide" onclick="setTransition('slide')">Slide</button>
+        <button class="sm" data-val="push" onclick="setTransition('push')">Push</button>
+        <button class="sm" data-val="instant" onclick="setTransition('instant')">Instant</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Add Family Album</span>
+        <button class="sm" onclick="enableAllAlbums()">Enable All</button>
+      </div>
+      <div class="row nowrap" style="margin-bottom:8px;">
+        <input id="albumUrlInput" type="text" placeholder="Google Photos or iCloud shared link…" />
+      </div>
+      <div class="grid-2">
+        <button class="primary sm" onclick="addAlbumUrl('append')">+ Add Album</button>
+        <button class="sm" onclick="addAlbumUrl('overwrite')">Replace All</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: MUSIC -->
+  <section id="pane-music" class="pane">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Now Playing</span>
+        <span class="card-meta" id="mState">idle</span>
+      </div>
+      <div class="np-card">
+        <div class="np-art">
+          <img id="npArt" alt="" style="display:none;" />
+          <span id="npFallback">♪</span>
+        </div>
+        <div class="np-info">
+          <div class="np-title" id="mTitle">Nothing playing</div>
+          <div class="np-sub" id="mArtist">Ready for Sonos, AirPlay or Sendspin</div>
+          <span class="badge" id="mSource">Portal Audio</span>
+        </div>
+      </div>
+      <div class="grid-3" style="margin-top:14px;">
+        <button onclick="cmd('media_prev')">⏮ Prev</button>
+        <button class="primary" onclick="cmd('media_play_pause')">⏯ Play / Pause</button>
+        <button onclick="cmd('media_next')">Next ⏭</button>
+      </div>
+      <div class="slider-block" style="margin-top:14px;">
+        <div class="slider-label">
+          <span>Volume</span>
+          <span class="pct" id="volValMusic">50%</span>
+        </div>
+        <input id="volSliderMusic" type="range" min="0" max="100" value="50"
+               oninput="syncVolUi(this.value)"
+               onchange="sendSlider('volume', this.value)" />
+      </div>
+    </div>
+
+    <div class="card" style="display:grid;gap:14px;">
+      <div>
+        <div class="card-head" style="margin-bottom:8px;">
+          <span class="card-title">Default Media Stage</span>
+        </div>
+        <div class="grid-3">
+          <button id="stageModePill" onclick="setMediaStageMode('PILL')">Pill</button>
+          <button id="stageModeHalf" onclick="setMediaStageMode('HALF_SPLIT')">Half Split</button>
+          <button id="stageModeFull" onclick="setMediaStageMode('FULL')">Full</button>
+        </div>
+      </div>
+      <div class="slider-block">
+        <div class="slider-label">
+          <span>Media Capsule Opacity</span>
+          <span class="pct" id="opacityVal">80%</span>
+        </div>
+        <input id="opacitySlider" type="range" min="2" max="100" value="80"
+               oninput="document.getElementById('opacityVal').textContent=this.value+'%'"
+               onchange="sendSlider('media_opacity', this.value)" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Sendspin (Music Assistant)</span>
+        <span class="card-meta" id="sendspinMeta">Offline</span>
+      </div>
+      <div class="grid-2">
+        <button id="sendspinToggleBtn" onclick="toggleSendspin()">Receiver: Off</button>
+        <button onclick="cmd('sendspin_restart')">Reconnect</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: SYSTEM / FAMILY / TOOLS -->
+  <section id="pane-system" class="pane">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Family Invite</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.84rem;color:var(--muted);">
+        Share a 1-tap link so relatives can send notes and memories without pairing codes.
+      </p>
+      <div class="grid-2">
+        <button class="active" onclick="shareWhatsApp()">💬 Share via WhatsApp</button>
+        <button onclick="copyInviteLink()">Copy Invite Link</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Family Network</span>
+        <span class="badge" id="familyChannelBadge" style="margin:0;">portal_broadcast</span>
+      </div>
+      <p style="margin:0 0 10px;font-size:0.82rem;color:var(--muted);">
+        All frames in your family listen to this encrypted channel name.
+      </p>
+      <div class="row nowrap">
+        <input id="channelInput" type="text" placeholder="portal_broadcast" />
+        <button class="primary" onclick="switchFamilyChannel()">Switch</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Software Update</span>
+        <span class="card-meta" id="updateVerBadge">v—</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.82rem;color:var(--muted);">
+        Check GitHub for the latest Portal Frame build and install silently in the background.
+      </p>
+      <button class="solid-primary" style="width:100%;" onclick="cmd('check_update')">Check &amp; Install Update</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Device &amp; Slideshow</span>
+      </div>
+      <div class="row nowrap" style="margin-bottom:10px;">
+        <input id="renameInput" type="text" placeholder="Portal nickname (e.g. Living Room)" />
+        <button class="sm" onclick="renamePortal()">Rename</button>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="k">Battery</div><div class="v" id="tBattery">—</div></div>
+        <div class="tile"><div class="k">Wi-Fi IP</div><div class="v" id="tIp">—</div></div>
+        <div class="tile"><div class="k">App Version</div><div class="v" id="tVer">—</div></div>
+        <div class="tile"><div class="k">Uptime</div><div class="v" id="tUptime">—</div></div>
+        <div class="tile"><div class="k">Current Slide</div><div class="v" id="tSlide">—</div></div>
+        <div class="tile"><div class="k">Date &amp; Bucket</div><div class="v" id="tBucket">—</div></div>
+        <div class="tile" style="grid-column:span 2;"><div class="k">Album</div><div class="v" id="tAlbum">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Companion Apps</span>
+        <span class="card-meta" id="appsStatusMeta">Ready</span>
+      </div>
+      <div class="grid-2">
+        <button class="sm" id="appSpotifyBtn" onclick="installCompanion('spotify')">Spotify</button>
+        <button class="sm" id="appSonosBtn" onclick="installCompanion('sonos')">Sonos</button>
+        <button class="sm" onclick="cmd('sendspin_restart')">Reconnect Sendspin</button>
+        <a class="btn sm" href="/upload">Upload APK</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Tools &amp; Fleet</span>
+      </div>
+      <div class="grid-2">
+        <a class="btn primary" href="/remote">Fleet Remote</a>
+        <a class="btn" href="/slideshow">Slideshow View</a>
+        <a class="btn" href="/diagnostics">Diagnostics</a>
+        <a class="btn" href="/add">Add Album Form</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <details id="logsPanel" ontoggle="if(this.open) refreshLogs()">
+        <summary>Live Logs (last 150 lines)</summary>
+        <div class="row" style="margin-top:10px;">
+          <button class="sm" onclick="refreshLogs()">↻ Refresh Logs</button>
+        </div>
+        <pre id="logsBox">Open panel to load logs…</pre>
+      </details>
+    </div>
+  </section>
 </div>
+
+<nav class="tabbar" aria-label="Primary">
+  <button class="active" data-tab="remote" onclick="switchTab('remote')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+    <span>Remote</span>
+  </button>
+  <button data-tab="photos" onclick="switchTab('photos')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+    <span>Photos</span>
+  </button>
+  <button data-tab="music" onclick="switchTab('music')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    <span>Music</span>
+  </button>
+  <button data-tab="system" onclick="switchTab('system')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span>Family</span>
+  </button>
+</nav>
+
 <div class="toast" id="toast"></div>
 
 <script>
-  let autoTimer = null;
+  const state = {
+    screenOn: true,
+    dashboardOn: false,
+    sendspinEnabled: false,
+    autoTimer: null,
+    inviteUrl: '',
+    familyChannel: 'portal_broadcast',
+  };
 
   function toast(msg) {
     const el = document.getElementById('toast');
@@ -289,6 +820,17 @@
     el._t = setTimeout(() => el.classList.remove('show'), 2200);
   }
 
+  function switchTab(tab) {
+    document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.getElementById('pane-' + tab).classList.add('active');
+    if (tab === 'photos') refreshShot();
+    if (tab === 'system') {
+      refreshAppsStatus();
+      if (document.getElementById('logsPanel').open) refreshLogs();
+    }
+  }
+
   function fmtUptime(ms) {
     const s = Math.floor((ms || 0) / 1000);
     const h = Math.floor(s / 3600);
@@ -296,96 +838,179 @@
     return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
   }
 
-  function refreshShot() {
-    const img = document.getElementById('shotImg');
-    const err = document.getElementById('shotErr');
-    img.onload = () => { img.style.display = 'block'; err.style.display = 'none'; };
-    img.onerror = () => { img.style.display = 'none'; err.style.display = 'flex'; };
-    img.src = '/api/screenshot?t=' + Date.now();
+  function syncVolUi(val) {
+    document.getElementById('volSlider').value = val;
+    document.getElementById('volSliderMusic').value = val;
+    document.getElementById('volVal').textContent = val + '%';
+    document.getElementById('volValMusic').textContent = val + '%';
   }
 
-  function toggleAuto() {
-    const btn = document.getElementById('autoBtn');
-    if (autoTimer) {
-      clearInterval(autoTimer);
-      autoTimer = null;
-      btn.textContent = 'Auto-refresh (5s): Off';
-      btn.classList.remove('active');
-    } else {
-      refreshShot();
-      autoTimer = setInterval(() => { refreshShot(); refreshStatus(); }, 5000);
-      btn.textContent = 'Auto-refresh (5s): On';
-      btn.classList.add('active');
+  function updatePowerUi(on) {
+    state.screenOn = !!on;
+    const btn = document.getElementById('powerBtn');
+    btn.classList.toggle('on', state.screenOn);
+    document.getElementById('powerTitle').textContent = state.screenOn ? 'Display is On' : 'Display is Asleep';
+    document.getElementById('powerSub').textContent = state.screenOn
+      ? 'Tap to turn off Portal screen'
+      : 'Tap to wake Portal screen';
+  }
+
+  async function toggleScreen() {
+    const nextOn = !state.screenOn;
+    updatePowerUi(nextOn);
+    await cmd(nextOn ? 'screen_on' : 'screen_off');
+  }
+
+  async function toggleDashboard() {
+    const next = !state.dashboardOn;
+    state.dashboardOn = next;
+    await cmdJson('dashboard', { value: next }, next ? 'Dashboard shown' : 'Slideshow shown');
+    document.getElementById('dashBtn').classList.toggle('active', next);
+  }
+
+  async function toggleSendspin() {
+    const next = !state.sendspinEnabled;
+    state.sendspinEnabled = next;
+    await cmdJson('sendspin_enabled', { value: next }, next ? 'Sendspin enabled' : 'Sendspin disabled');
+    document.getElementById('sendspinToggleBtn').textContent = 'Receiver: ' + (next ? 'On' : 'Off');
+    document.getElementById('sendspinToggleBtn').classList.toggle('active', next);
+  }
+
+  async function setPreset(action, val) {
+    if (action === 'volume') syncVolUi(val);
+    if (action === 'brightness') {
+      document.getElementById('brightSlider').value = val;
+      document.getElementById('brightVal').textContent = val + '%';
     }
+    await sendSlider(action, val);
   }
 
-  async function refreshStatus() {
-    try {
-      const r = await fetch('/api/status', { cache: 'no-store' });
-      const d = await r.json();
-      document.getElementById('connDot').style.background = 'var(--green)';
-      document.getElementById('connText').textContent = 'Online';
-
-      const dev = d.device || {};
-      const ss = d.slideshow || {};
-      const med = d.media || {};
-
-      document.getElementById('subline').textContent =
-        `Port ${d.port || 8080} · Screen ${dev.screenOn ? 'On' : 'Off'} · ${ss.cachedCount || 0} cached photos`;
-      document.getElementById('tBattery').textContent =
-        (dev.batteryPct ?? '—') + '%' + (dev.charging ? ' ⚡' : '');
-      document.getElementById('tIp').textContent = dev.wifiIp || '—';
-      document.getElementById('tVer').textContent = dev.version || d.version || '—';
-      document.getElementById('tUptime').textContent = fmtUptime(dev.uptimeMs);
-
-      const idx = ss.index || 0;
-      const tot = ss.total || 0;
-      document.getElementById('tSlide').textContent = tot > 0 ? `${idx} / ${tot}${ss.paused ? ' (Paused)' : ''}` : '—';
-      document.getElementById('tBucket').textContent = `${ss.date || '—'} · ${ss.bucket || '—'}`;
-      document.getElementById('tAlbum').textContent = ss.albumTitle || '—';
-      document.getElementById('pauseBtn').textContent = ss.paused ? '▶ Resume' : '⏸ Pause';
-
-      if (typeof dev.brightness === 'number' && dev.brightness >= 0) {
-        document.getElementById('brightSlider').value = dev.brightness;
-        document.getElementById('brightVal').textContent = dev.brightness + '%';
-      }
-      if (typeof dev.volume === 'number' && dev.volume >= 0) {
-        document.getElementById('volSlider').value = dev.volume;
-        document.getElementById('volVal').textContent = dev.volume + '%';
-      }
-
-      document.getElementById('mState').textContent = med.state || 'idle';
-      document.getElementById('mSource').textContent = [med.source, med.speaker].filter(Boolean).join(' · ') || '—';
-      document.getElementById('mTrack').textContent = [med.title, med.artist].filter(Boolean).join(' — ') || 'Nothing playing';
-      highlightMediaStageMode(d.defaultMediaStageMode || 'HALF_SPLIT');
-    } catch (e) {
-      document.getElementById('connDot').style.background = 'var(--red)';
-      document.getElementById('connText').textContent = 'Offline';
-    }
+  async function setDisplayMode(mode) {
+    highlightGroup('#displayModeBtns button', 'mode', mode);
+    document.getElementById('modeMeta').textContent = mode;
+    await cmdJson('display_mode', { value: mode }, 'Mode: ' + mode.replace('_', ' '));
   }
 
-  async function cmd(action) {
-    try {
-      const r = await fetch('/api/command/' + action, { method: 'POST' });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      toast('Executed: ' + action);
-      setTimeout(() => { refreshStatus(); refreshShot(); }, 450);
-    } catch (e) {
-      toast('Command failed: ' + action);
-    }
+  async function setShowcase(val) {
+    highlightGroup('#showcaseBtns button', 'val', val);
+    document.getElementById('showcaseMeta').textContent = val;
+    await cmdJson('showcase', { value: val }, 'Showcase: ' + val.replace(/_/g, ' '));
   }
 
-  async function setSlider(action, val) {
+  async function setTransition(val) {
+    highlightGroup('#transitionBtns button', 'val', val);
+    await cmdJson('transition', { value: val }, 'Transition: ' + val);
+  }
+
+  async function sendBanner() {
+    const input = document.getElementById('msgInput');
+    const text = input.value.trim();
+    if (!text) return toast('Enter a message first');
+    await cmdJson('message', { value: text }, 'Banner sent');
+  }
+
+  function setQuickGreeting(text) {
+    document.getElementById('msgInput').value = text;
+  }
+
+  async function addAlbumUrl(mode) {
+    const input = document.getElementById('albumUrlInput');
+    const url = input.value.trim();
+    if (!url) return toast('Paste a shared album URL');
     try {
-      await fetch('/api/command/' + action, {
+      const r = await fetch('/add', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: Number(val) })
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'url=' + encodeURIComponent(url) + '&mode=' + encodeURIComponent(mode || 'append')
       });
-      toast(`${action}: ${val}%`);
-    } catch (e) {
-      toast(`Failed ${action}`);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      input.value = '';
+      toast(mode === 'overwrite' ? 'Album set as exclusive' : 'Album added');
+      setTimeout(refreshStatus, 600);
+    } catch (_) {
+      toast('Invalid or unreachable album URL');
     }
+  }
+
+  async function enableAllAlbums() {
+    try {
+      const r = await fetch('/api/albums/enable_all', { method: 'POST' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast('All albums enabled');
+      setTimeout(refreshStatus, 500);
+    } catch (_) {
+      toast('Failed to enable albums');
+    }
+  }
+
+  async function refreshAppsStatus() {
+    try {
+      const r = await fetch('/api/apps/status', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = await r.json();
+      const spBtn = document.getElementById('appSpotifyBtn');
+      const snBtn = document.getElementById('appSonosBtn');
+      spBtn.textContent = d.spotifyInstalled ? 'Spotify ✓' : 'Install Spotify';
+      spBtn.classList.toggle('active', !!d.spotifyInstalled);
+      snBtn.textContent = d.sonosInstalled ? 'Sonos ✓' : 'Install Sonos';
+      snBtn.classList.toggle('active', !!d.sonosInstalled);
+      document.getElementById('appsStatusMeta').textContent =
+        d.sendspinConnected ? 'Sendspin Live' : 'Ready';
+    } catch (_) {}
+  }
+
+  async function installCompanion(slug) {
+    try {
+      const r = await fetch('/api/apps/' + slug + '/install', { method: 'POST' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast('Installing ' + slug + '…');
+      setTimeout(refreshAppsStatus, 4000);
+    } catch (_) {
+      toast('Failed to start ' + slug + ' install');
+    }
+  }
+
+  async function switchFamilyChannel() {
+    const val = document.getElementById('channelInput').value.trim().toLowerCase().replace(/\s+/g, '_');
+    if (!val) return toast('Enter a channel name');
+    await cmdJson('channel', { value: val }, 'Channel: ' + val);
+  }
+
+  async function renamePortal() {
+    const val = document.getElementById('renameInput').value.trim();
+    if (!val) return toast('Enter a nickname');
+    await cmdJson('rename', { value: val }, 'Renamed to ' + val);
+  }
+
+  function getInviteUrl() {
+    return state.inviteUrl || (window.location.origin + '/remote');
+  }
+
+  function shareWhatsApp() {
+    const url = getInviteUrl();
+    const text = `Send photos & notes directly to our Portal Frame with 1 tap (no pairing code needed):\n${url}`;
+    window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(text), '_blank');
+  }
+
+  async function copyInviteLink() {
+    const url = getInviteUrl();
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Invite link copied');
+    } catch (_) {
+      prompt('Copy invite link:', url);
+    }
+  }
+
+  async function clearBanner() {
+    document.getElementById('msgInput').value = '';
+    await cmd('clear_message');
+  }
+
+  function highlightGroup(selector, dataKey, value) {
+    document.querySelectorAll(selector).forEach(btn => {
+      btn.classList.toggle('active', btn.dataset[dataKey] === value);
+    });
   }
 
   function highlightMediaStageMode(mode) {
@@ -404,9 +1029,157 @@
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       highlightMediaStageMode(mode);
-      toast('Default stage: ' + mode);
-    } catch (e) {
+      toast('Stage: ' + mode);
+    } catch (_) {
       toast('Failed to set stage mode');
+    }
+  }
+
+  function refreshShot() {
+    const img = document.getElementById('shotImg');
+    const err = document.getElementById('shotErr');
+    img.onload = () => { img.style.display = 'block'; err.style.display = 'none'; };
+    img.onerror = () => { img.style.display = 'none'; err.style.display = 'flex'; };
+    img.src = '/api/screenshot?t=' + Date.now();
+  }
+
+  function toggleAuto() {
+    const btn = document.getElementById('autoBtn');
+    if (state.autoTimer) {
+      clearInterval(state.autoTimer);
+      state.autoTimer = null;
+      btn.textContent = 'Auto 5s: Off';
+      btn.classList.remove('active');
+    } else {
+      refreshShot();
+      state.autoTimer = setInterval(() => { refreshShot(); refreshStatus(); }, 5000);
+      btn.textContent = 'Auto 5s: On';
+      btn.classList.add('active');
+    }
+  }
+
+  async function cmd(action) {
+    try {
+      const r = await fetch('/api/command/' + action, { method: 'POST' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast('Done: ' + action.replace(/_/g, ' '));
+      setTimeout(refreshStatus, 450);
+    } catch (_) {
+      toast('Failed: ' + action);
+    }
+  }
+
+  async function cmdJson(action, payload, label) {
+    try {
+      const r = await fetch('/api/command/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast(label || action);
+      setTimeout(refreshStatus, 450);
+    } catch (_) {
+      toast('Failed: ' + action);
+    }
+  }
+
+  async function sendSlider(action, val) {
+    await cmdJson(action, { value: Number(val) }, `${action.replace(/_/g, ' ')}: ${val}%`);
+  }
+
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store' });
+      const d = await r.json();
+      document.getElementById('connDot').style.background = 'var(--green)';
+      document.getElementById('connText').textContent = 'Online';
+
+      const dev = d.device || {};
+      const ss = d.slideshow || {};
+      const med = d.media || {};
+      const sp = d.sendspin || {};
+
+      updatePowerUi(!!dev.screenOn);
+      document.getElementById('subline').textContent =
+        `Remote Overview · ${dev.screenOn ? 'On' : 'Asleep'} · v${d.version || '—'}`;
+
+      if (typeof dev.volume === 'number' && dev.volume >= 0) syncVolUi(dev.volume);
+      if (typeof dev.brightness === 'number' && dev.brightness >= 0) {
+        document.getElementById('brightSlider').value = dev.brightness;
+        document.getElementById('brightVal').textContent = dev.brightness + '%';
+      }
+      if (typeof d.mediaOpacity === 'number') {
+        document.getElementById('opacitySlider').value = d.mediaOpacity;
+        document.getElementById('opacityVal').textContent = d.mediaOpacity + '%';
+      }
+
+      const mode = d.displayMode || 'photos';
+      highlightGroup('#displayModeBtns button', 'mode', mode);
+      document.getElementById('modeMeta').textContent = mode;
+
+      const showcase = d.showcase || 'fresh_mix';
+      highlightGroup('#showcaseBtns button', 'val', showcase);
+      document.getElementById('showcaseMeta').textContent = showcase;
+
+      highlightGroup('#transitionBtns button', 'val', d.transition || 'crossfade');
+      highlightMediaStageMode(d.defaultMediaStageMode || 'HALF_SPLIT');
+
+      const msgInput = document.getElementById('msgInput');
+      if (document.activeElement !== msgInput && typeof d.customMessage === 'string') {
+        msgInput.value = d.customMessage;
+      }
+
+      const idx = ss.index || 0;
+      const tot = ss.total || 0;
+      document.getElementById('slideMeta').textContent = tot > 0 ? `${idx} / ${tot}` : `${ss.cachedCount || 0} cached`;
+      document.getElementById('tSlide').textContent = tot > 0 ? `${idx} / ${tot}${ss.paused ? ' (Paused)' : ''}` : '—';
+      document.getElementById('tBucket').textContent = `${ss.date || '—'} · ${ss.bucket || '—'}`;
+      document.getElementById('tAlbum').textContent = ss.albumTitle || '—';
+      document.getElementById('pauseBtn').textContent = ss.paused ? '▶ Resume' : '⏸ Pause';
+
+      document.getElementById('tBattery').textContent = (dev.batteryPct ?? '—') + '%' + (dev.charging ? ' ⚡' : '');
+      document.getElementById('tIp').textContent = dev.wifiIp || '—';
+      document.getElementById('tVer').textContent = dev.version || d.version || '—';
+      document.getElementById('updateVerBadge').textContent = 'v' + (dev.version || d.version || '—');
+      document.getElementById('tUptime').textContent = fmtUptime(dev.uptimeMs);
+
+      const fam = d.family || {};
+      if (fam.channel) {
+        state.familyChannel = fam.channel;
+        document.getElementById('familyChannelBadge').textContent = fam.channel;
+        const chInput = document.getElementById('channelInput');
+        if (document.activeElement !== chInput) chInput.value = fam.channel;
+      }
+      if (fam.inviteUrl) state.inviteUrl = fam.inviteUrl;
+      const renameInput = document.getElementById('renameInput');
+      if (document.activeElement !== renameInput && fam.nickname) {
+        renameInput.value = fam.nickname;
+      }
+
+      document.getElementById('mState').textContent = med.state || 'idle';
+      document.getElementById('mTitle').textContent = med.title || 'Nothing playing';
+      document.getElementById('mArtist').textContent = med.artist || (med.speaker || 'Ready for Sonos, AirPlay or Sendspin');
+      document.getElementById('mSource').textContent = [med.source, med.speaker].filter(Boolean).join(' · ') || 'Portal Audio';
+
+      const artImg = document.getElementById('npArt');
+      const artFb = document.getElementById('npFallback');
+      if (med.hasArt) {
+        artImg.src = '/api/media/art?t=' + Math.floor(Date.now() / 5000);
+        artImg.style.display = 'block';
+        artFb.style.display = 'none';
+      } else {
+        artImg.style.display = 'none';
+        artFb.style.display = 'block';
+      }
+
+      state.sendspinEnabled = !!sp.enabled;
+      document.getElementById('sendspinMeta').textContent = sp.connected ? `Connected · ${sp.server || 'MA'}` : (sp.enabled ? 'Enabled · Idle' : 'Disabled');
+      document.getElementById('sendspinToggleBtn').textContent = 'Receiver: ' + (sp.enabled ? 'On' : 'Off');
+      document.getElementById('sendspinToggleBtn').classList.toggle('active', !!sp.enabled);
+    } catch (_) {
+      document.getElementById('connDot').style.background = 'var(--red)';
+      document.getElementById('connText').textContent = 'Offline';
     }
   }
 
@@ -417,13 +1190,13 @@
       const d = await r.json();
       box.textContent = (d.logs && d.logs.length) ? d.logs.join('\n') : '(No logs recorded yet)';
       box.scrollTop = box.scrollHeight;
-    } catch (e) {
+    } catch (_) {
       box.textContent = 'Failed to fetch logs.';
     }
   }
 
   refreshStatus();
-  refreshShot();
+  setInterval(refreshStatus, 8000);
 </script>
 </body>
 </html>

@@ -199,6 +199,11 @@ class CloudRelayPollerTest {
         assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig|delay=10000"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("#syncconfig:pairs=true"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#wake"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#sleep:3A7F"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#volume:50"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#vol:25"))
+        assertTrue(CloudRelayPoller.isControlCommandMessage("#brightness:80"))
         assertTrue(CloudRelayPoller.isControlCommandMessage("__CLEAR__"))
 
         assertFalse(CloudRelayPoller.isControlCommandMessage("Happy Birthday Mom!"))
