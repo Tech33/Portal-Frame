@@ -385,6 +385,23 @@ class ImageLoader(context: Context) {
         }
 
         private val tmpCounter = java.util.concurrent.atomic.AtomicLong(0L)
+        private const val MAX_TRACKED_PERM_ERRORS = 500
+        private val permanentHttpErrors = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+        /** Returns and clears a recorded permanent HTTP error code (403/404/410) for [url], or null. */
+        @JvmStatic
+        fun consumePermanentHttpError(url: String): Int? = permanentHttpErrors.remove(url)
+
+        /** Records a permanent HTTP failure (used by [downloadToFile] and unit tests). */
+        @JvmStatic
+        internal fun recordPermanentHttpError(url: String, code: Int) {
+            if (code == 403 || code == 404 || code == 410) {
+                if (permanentHttpErrors.size >= MAX_TRACKED_PERM_ERRORS) {
+                    permanentHttpErrors.clear()
+                }
+                permanentHttpErrors[url] = code
+            }
+        }
 
         private fun downloadToFile(urlStr: String?, dest: File): Boolean {
             if (urlStr == null || !urlStr.startsWith("https://")) {
@@ -402,6 +419,7 @@ class ImageLoader(context: Context) {
                 val code = c.responseCode
                 if (code != 200) {
                     Log.w(TAG, "image http $code for $urlStr")
+                    recordPermanentHttpError(urlStr, code)
                     return false
                 }
                 val `in` = BufferedInputStream(c.inputStream)

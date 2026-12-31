@@ -626,6 +626,10 @@ class SlideshowController(
     private var chromecastFallback = false
     private var index = 0
     private var curIsPair = false // current frame shows a paired (two-photo) composite
+    private var consecutiveLoadFailures = 0
+    private var pendingSkipRetry: Runnable? = null
+    private val MAX_CONSECUTIVE_LOAD_FAILURES = 8
+    private val FAST_SKIP_DELAY_MS = 150L
 
     internal var running = false
     private var slideshowPaused = false
@@ -1883,6 +1887,7 @@ class SlideshowController(
         front.animate().cancel()
         back.animate().cancel()
         front.alpha = 0f
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         if (kbAnim?.isRunning == true) {
             kbAnim?.pause()
@@ -6677,6 +6682,7 @@ class SlideshowController(
         slideshowPaused = true
         liveSnapshot = liveSnapshot.copy(paused = true)
         PortalLogBuffer.append("Slideshow paused")
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         handler.removeCallbacks(autoResumeRunnable)
         handler.postDelayed(autoResumeRunnable, PAUSE_AUTO_RESUME_TIMEOUT_MS)
@@ -7799,6 +7805,7 @@ class SlideshowController(
     fun stop() {
         running = false
         clockOnly = false
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         handler.removeCallbacks(clockTick)
         handler.removeCallbacks(weatherTick)
@@ -8340,6 +8347,8 @@ class SlideshowController(
         transitionDirection = 0
         remote = isRemote
         chromecastFallback = isRemote && isChromecastFallback
+        consecutiveLoadFailures = 0
+        cancelPendingSkipRetry()
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         intervalMs = ConfigReceiver.resolveDelayMs(prefs)
         val initialIndex = if (syncPortals) {
@@ -8354,6 +8363,7 @@ class SlideshowController(
         if (clockOnly) {
             return // keep showing the clock; the new photos display when light returns
         }
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         registerBatteryReceiver()
         startClock()
@@ -8417,7 +8427,81 @@ class SlideshowController(
         transitionTo(targetIndex, transitionDurationMs)
     }
 
+    private fun cancelPendingSkipRetry() {
+        pendingSkipRetry?.let { handler.removeCallbacks(it) }
+        pendingSkipRetry = null
+    }
+
+    internal fun handleSlideLoadFailure(
+        failedIndex: Int,
+        isPair: Boolean,
+        gen: Long,
+        isInitialShow: Boolean,
+    ) {
+        if (gen != animGen) return
+        val failedId = items.getOrNull(failedIndex)?.id
+        if (failedId != null) {
+            val httpErr = ImageLoader.consumePermanentHttpError(failedId)
+            if (httpErr != null && chromecastFallback) {
+                ChromecastBackdropSource.markDeadUrl(context, failedId)
+                DiagLogger.log(
+                    "Photos",
+                    "chromecast_dead_url_pruned",
+                    "code=$httpErr index=$failedIndex url=${failedId.take(80)}",
+                )
+            }
+        }
+        if (remote && running && !slideshowPaused && !isOverlayPauseActive() && items.size > 1) {
+            consecutiveLoadFailures++
+            if (consecutiveLoadFailures < MAX_CONSECUTIVE_LOAD_FAILURES) {
+                val skipNext = nextStart(failedIndex, isPair)
+                DiagLogger.log(
+                    "Photos",
+                    "slide_load_skip",
+                    "failed=$consecutiveLoadFailures/$MAX_CONSECUTIVE_LOAD_FAILURES index=$failedIndex next=$skipNext",
+                )
+                cancelPendingSkipRetry()
+                val retryRunnable = Runnable {
+                    pendingSkipRetry = null
+                    if (gen != animGen || !running || slideshowPaused || isOverlayPauseActive() || items.isEmpty()) {
+                        return@Runnable
+                    }
+                    if (isInitialShow) {
+                        index = skipNext
+                        showImmediate(skipNext)
+                    } else {
+                        transitionTo(skipNext, transitionDurationMs)
+                    }
+                }
+                pendingSkipRetry = retryRunnable
+                handler.postDelayed(retryRunnable, FAST_SKIP_DELAY_MS)
+                return
+            }
+            if (chromecastFallback) {
+                Log.w(TAG, "Too many consecutive Chromecast load failures ($consecutiveLoadFailures) — switching to bundled fallback slides")
+                DiagLogger.log(
+                    "Photos",
+                    "chromecast_consecutive_failures_fallback",
+                    "failures=$consecutiveLoadFailures",
+                )
+                consecutiveLoadFailures = 0
+                setItems(
+                    ChromecastBackdropSource.offlineFallbackSlides(),
+                    isRemote = false,
+                    isChromecastFallback = false,
+                )
+                return
+            }
+        }
+        if (!isInitialShow) {
+            index = failedIndex
+            curIsPair = isPair
+        }
+        scheduleAuto()
+    }
+
     private fun scheduleAuto() {
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         if (running && !slideshowPaused && !isOverlayPauseActive() && items.size > 1) {
             val delay = if (syncPortals) {
@@ -8523,6 +8607,7 @@ class SlideshowController(
                 return@Callback
             }
             if (b != null) {
+                consecutiveLoadFailures = 0
                 back.setImageBitmap(b)
                 front.setImageDrawable(null)
                 front.alpha = 0f
@@ -8542,9 +8627,11 @@ class SlideshowController(
                 enhanceFilter = if (enhance) makeEnhance(b) else null
                 back.colorFilter = enhanceFilter
                 checkCustomMessage()
+                prefetchNext(nextStart(i, isPair))
+                scheduleAuto()
+            } else {
+                handleSlideLoadFailure(i, isPair, gen, isInitialShow = true)
             }
-            prefetchNext(nextStart(i, isPair))
-            scheduleAuto()
         }
         if (isPair) {
             loader.loadPair(items[i].id, items[j].id, reqW, reqH, screenPortrait, cb)
@@ -8558,6 +8645,7 @@ class SlideshowController(
         if (items.isEmpty()) {
             return
         }
+        cancelPendingSkipRetry()
         handler.removeCallbacks(autoTick)
         val gen = ++animGen
         val j = pairWith(next)
@@ -8567,11 +8655,10 @@ class SlideshowController(
                 return@Callback // superseded by a newer request
             }
             if (bmp == null) {
-                index = next
-                curIsPair = isPair
-                scheduleAuto()
+                handleSlideLoadFailure(next, isPair, gen, isInitialShow = false)
                 return@Callback
             }
+            consecutiveLoadFailures = 0
             front.animate().cancel()
             back.animate().cancel()
             front.setImageBitmap(bmp)

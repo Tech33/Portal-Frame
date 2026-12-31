@@ -196,22 +196,26 @@ class CoverageGapTargetsTest {
         assertEquals("stale_cache", staleFromEx.source)
         assertEquals("offline", staleFromEx.error)
 
-        // 4. HTTP 200 empty archive with no cache -> falls back to bundled slides
+        // 4. HTTP 200 empty archive with no cache -> falls back to bundled slides when Bing is also unavailable
         cacheFile.delete()
+        File(ctx.cacheDir, "bing_backdrop_cache.json").delete()
         ChromecastBackdropSource.httpGetOverride = { 200 to "[]" }
+        ChromecastBackdropSource.bingHttpGetOverride = { 503 to "" }
         val bundledEmpty = ChromecastBackdropSource.fetchWithStatus(ctx, nowMs = futureMs)
         assertFalse(bundledEmpty.isChromecast)
         assertEquals("bundled", bundledEmpty.source)
         assertEquals("empty_archive", bundledEmpty.error)
         assertEquals(5, bundledEmpty.slides.size)
 
-        // 5. HTTP 503 with no cache -> bundled fallback
+        // 5. HTTP 503 with no cache -> bundled fallback when Bing is also unavailable
         ChromecastBackdropSource.httpGetOverride = { 503 to "" }
         val bundled503 = ChromecastBackdropSource.fetchWithStatus(ctx, nowMs = futureMs)
         assertFalse(bundled503.isChromecast)
         assertEquals("bundled", bundled503.source)
         assertEquals("http_503", bundled503.error)
 
+        ChromecastBackdropSource.bingHttpGetOverride = null
+        File(ctx.cacheDir, "bing_backdrop_cache.json").delete()
         cacheFile.delete()
     }
 

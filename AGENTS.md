@@ -123,6 +123,19 @@ Whenever modifying media playback, progress bars, seekbars, animations, or modal
 - **Overlay handoff:** Test triggering playback from a modal (e.g., Music Library / Queue) and verifying the underlying stage updates cleanly once dismissed.
 - **Immediate poll triggers:** Any Sonos playback/seek/library command must have a test confirming it triggers an immediate coordinator poll.
 
+## Reliability Invariants & Edge-Case Checklist
+
+Check these invariants whenever touching audio/AirPlay/Sendspin, brightness/display modes, networking/QR URLs, timers/overlays, or diagnostics:
+
+- **Call precedence:** Incoming/active calls (`MODE_RINGTONE`, `MODE_IN_CALL`, `MODE_IN_COMMUNICATION`, or foreground call apps such as WhatsApp/Messenger/Portal Calling) always win. Never seize audio focus, auto-open cover art, or restart overlays on top of an active call.
+- **Scoped brightness restoration:** Any temporary window or system brightness override (e.g., Night Clock dimming) must restore cleanly on exit, resume, or mode change, leaving `mScreenBrightnessOverrideFromWindowManager=-1` when inactive.
+- **Half-open socket & restart coalescing:** Long-lived receivers (AirPlay/UxPlay `nohold=1`, Sendspin, sockets) must allow stale/half-open connections to be evicted without locking out reconnects (`409 Conflict`), suppress delayed teardown callbacks for evicted sockets, and serialize restarts through a single helper with an in-flight guard, cooldown, and generation cancellation on explicit `stop()`.
+- **`null`/loopback URL fallbacks:** URL builders for LAN remotes, QR codes, and redirects must reject `null`, blank, or loopback (`127.0.0.1` / `localhost`) addresses and fall back safely (e.g., cloud remote URL with the current app version—never a hardcoded stale version).
+- **Timer idempotency across repeated `show()` calls:** Repeated `show()`, resume, or refresh calls must cancel/replace any pending runnable or animator instead of stacking duplicate timers, leaks, or premature auto-hide/re-init triggers.
+- **`DiagLogger` & status telemetry:** Record key state transitions, coalesced/skipped actions, errors, and teardown reasons via `DiagLogger` and expose live status in `/api/status` (with `Cache-Control: no-store` where data is mutable) so device issues can be diagnosed without guessing.
+- **Regression tests for failure paths:** Every fix must include unit/Robolectric tests asserting the failure mode itself (concurrent double-tap, cooldown, cancelled pending re-init, invalid/loopback input, call-mode block, stale eviction)—not just the happy path.
+- **Final "break-this-diff" review gate:** Before finishing, run the **Mandatory Adversarial Diff Review** below on `git diff` and actively try to break your own change (duplicate toasts, stranded overlays, stale state, race conditions, or source leakage).
+
 ## Mandatory Adversarial Diff Review (Before Finishing Any Task)
 
 Before reporting a task as complete, you MUST switch hats from **author** to **skeptical reviewer**, run `git diff`, and actively try to break your own changes against this checklist:
