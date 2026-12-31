@@ -452,7 +452,7 @@ class PhotosActivity : Activity() {
         val code = (100000..999999).random().toString()
         val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         val aesKey = (1..16).map { chars.random() }.joinToString("")
-        val cloudUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/add.html?code=$code&key=$aesKey&v=1.6.3"
+        val cloudUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/add.html?code=$code&key=$aesKey&v=${UpdateChecker.currentVersionName(this)}"
         val formattedCode = "${code.substring(0, 3)} ${code.substring(3, 6)}"
 
         val ip = getLocalIpAddress()
@@ -552,6 +552,15 @@ class PhotosActivity : Activity() {
 
     private var initialAnnouncementPayload: String? = null
 
+    @androidx.annotation.VisibleForTesting
+    internal var localIpOverrideForTesting: (() -> String?)? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal var lastRemoteQrPayloadForTesting: String? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal fun startAnnouncementScanForTesting() = startAnnouncementScan()
+
     private fun startAnnouncementScan() {
         stopArmed = false
         showingStatus = false
@@ -561,15 +570,23 @@ class PhotosActivity : Activity() {
         val channel = p.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL)?.trim()
             ?.ifEmpty { ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL } ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
         val aesKey = CryptoUtils.deriveAesKey(channel)
-        val localIp = getLocalIpAddress()
-        if (localIp != null) {
+        val localIp = if (localIpOverrideForTesting != null) {
+            localIpOverrideForTesting!!.invoke()
+        } else {
+            getLocalIpAddress()
+        }
+        val lanUrl = AlbumServer.buildLanRemoteUrl(localIp, 8080)
+        if (lanUrl != null) {
             try { AlbumServer.startServer(this, 8080) } catch (_: Exception) {}
         }
-        val shortId = ConfigReceiver.getDeviceShortId(this)
-        val displayName = ConfigReceiver.getDeviceDisplayName(this)
-        val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
-        val hostParam = if (localIp != null) "&host=${localIp}:8080" else ""
-        val cloudUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$channel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.25"
+        val (qrTargetUrl, _) = AlbumServer.resolvePrimaryRemoteQrUrl(
+            this,
+            p,
+            localIp = localIp,
+            preferInternet = false,
+            port = 8080,
+        )
+        lastRemoteQrPayloadForTesting = qrTargetUrl
 
         overrideBrightness()
 
@@ -599,7 +616,7 @@ class PhotosActivity : Activity() {
         val pad = Ui.dp(this, 16f)
         qrImage.setPadding(pad, pad, pad, pad)
 
-        val qrBitmap = generateQrCode(cloudUrl, 280)
+        val qrBitmap = generateQrCode(qrTargetUrl, 280)
         if (qrBitmap != null) {
             qrImage.setImageBitmap(qrBitmap)
         }

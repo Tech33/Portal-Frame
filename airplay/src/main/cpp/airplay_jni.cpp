@@ -183,6 +183,10 @@ struct AirPlayContext {
     std::string dacpId;
     std::string activeRemote;
 
+    // Tracks stale connections being evicted by UxPlay's nohold handoff so their
+    // delayed conn_destroy does not wipe the incoming client's state.
+    std::atomic<int> suppressNextConnDestroy{0};
+
     std::atomic<float> volume01{1.0f};
     std::atomic<float> volumeDb{0.0f};
 
@@ -339,10 +343,16 @@ void cb_report_client_request(void* cls, char* /* deviceid */, char* model, char
 void cb_conn_destroy(void* cls) {
     auto* ctx = static_cast<AirPlayContext*>(cls);
     LOGI("control connection closed");
-    if (ctx) {
-        ctx->clearMetadataCache();
-        ctx->emitConnectionState(false, nullptr);
+    if (!ctx) return;
+    int prev = ctx->suppressNextConnDestroy.load();
+    while (prev > 0) {
+        if (ctx->suppressNextConnDestroy.compare_exchange_weak(prev, prev - 1)) {
+            LOGI("control connection closed (suppressed stale nohold eviction)");
+            return;
+        }
     }
+    ctx->clearMetadataCache();
+    ctx->emitConnectionState(false, nullptr);
 }
 
 void cb_conn_reset(void* /* cls */, int reason) {
@@ -359,7 +369,14 @@ void cb_video_process(void* /* cls */, raop_ntp_t* /* ntp */, video_decode_struc
     // Intentionally discarded (audio-only).
 }
 
-void cb_video_reset(void* /* cls */, reset_type_t /* type */) {}
+void cb_video_reset(void* cls, reset_type_t type) {
+    auto* ctx = static_cast<AirPlayContext*>(cls);
+    if (ctx && type == RESET_TYPE_NOHOLD) {
+        LOGI("nohold reset: evicting stale connection for incoming AirPlay client");
+        ctx->clearMetadataCache();
+        ctx->suppressNextConnDestroy.fetch_add(1);
+    }
+}
 void cb_video_report_size(void* /* cls */, float*, float*, float*, float*) {}
 void cb_mirror_video_running(void* /* cls */, bool /* running */) {}
 void cb_video_stub_void(void* /* cls */) {}
@@ -568,6 +585,7 @@ void stopContextLocked(AirPlayContext* ctx) {
         std::lock_guard<std::mutex> audioLock(ctx->audioMutex);
         ctx->releaseAudioDecoderLocked();
     }
+    ctx->suppressNextConnDestroy.store(0);
     ctx->running.store(false);
 }
 
@@ -694,9 +712,11 @@ Java_com_portalhacks_frame_airplay_AirPlayNative_nativeStart(
     raop_set_log_callback(raop, cb_log, ctx);
     raop_set_log_level(raop, LOGGER_INFO);
 
+    // Enable nohold (1) so a reconnecting or new AirPlay client can evict a stale/half-open
+    // RAOP connection instead of being permanently rejected with HTTP 409 Conflict.
     // Passing "" for keyfile tells UxPlay's ed25519_key_generate (which calls strlen)
     // to generate an ephemeral in-memory Ed25519 key without dereferencing nullptr.
-    int rc = raop_init2(raop, 0, ctx->deviceIdHex.c_str(), "");
+    int rc = raop_init2(raop, 1, ctx->deviceIdHex.c_str(), "");
     if (rc < 0) {
         LOGE("raop_init2 failed (rc=%d)", rc);
         raop_destroy(raop);

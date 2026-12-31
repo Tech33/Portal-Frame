@@ -228,13 +228,8 @@ class AlbumServer(
 
                 // 1-Tap redirect to Web Remote Dashboard (remote.html) with auto-credentials
                 method == "GET" && (rawPath == "/remote" || rawPath == "/dashboard" || rawPath == "/remote.html" || rawPath == "/message.html" || rawPath == "/control") -> {
-                    val channel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
-                    val aesKey = CryptoUtils.deriveAesKey(channel)
-                    val shortId = ConfigReceiver.getDeviceShortId(context)
-                    val displayName = java.net.URLEncoder.encode(ConfigReceiver.getDeviceDisplayName(context), "UTF-8")
-                    val host = socket.localAddress?.hostAddress ?: ""
-                    val hostParam = if (host.isNotEmpty() && !host.startsWith("127.")) "&host=${host}:8080" else ""
-                    val dest = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$channel&key=$aesKey&id=$shortId&name=$displayName$hostParam&v=1.6.28"
+                    val host = socket.localAddress?.hostAddress?.takeIf { !isLoopbackHost(it) }
+                    val dest = buildCloudRemoteUrl(context, prefs, localIp = host, port = port)
                     val resp = "HTTP/1.1 302 Found\r\nLocation: $dest\r\nConnection: close\r\n\r\n"
                     socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
                     socket.getOutputStream().flush()
@@ -2685,6 +2680,57 @@ class AlbumServer(
         private const val TAG = "PortalFrameServer"
 
         @JvmStatic
+        fun isLoopbackHost(host: String): Boolean {
+            val lower = host.trim().lowercase(java.util.Locale.US)
+            return lower.isEmpty() || lower.startsWith("127.") || lower == "localhost" || lower == "::1" || lower == "[::1]"
+        }
+
+        @JvmStatic
+        fun buildLanRemoteUrl(localIp: String?, port: Int = DEFAULT_PORT): String? {
+            val cleanIp = localIp?.trim()?.takeIf { !isLoopbackHost(it) } ?: return null
+            return "http://$cleanIp:$port/"
+        }
+
+        @JvmStatic
+        fun buildCloudRemoteUrl(
+            context: Context,
+            prefs: SharedPreferences,
+            localIp: String? = null,
+            port: Int = DEFAULT_PORT,
+        ): String {
+            val channel = prefs.getString(
+                ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL,
+                ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL,
+            )?.trim()?.ifEmpty { ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL }
+                ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
+            val aesKey = CryptoUtils.deriveAesKey(channel)
+            val shortId = ConfigReceiver.getDeviceShortId(context)
+            val displayName = ConfigReceiver.getDeviceDisplayName(context)
+            val encodedName = runCatching { java.net.URLEncoder.encode(displayName, "UTF-8") }.getOrDefault(displayName)
+            val hostParam = localIp?.trim()?.takeIf { !isLoopbackHost(it) }
+                ?.let { "&host=$it:$port" } ?: ""
+            val version = UpdateChecker.currentVersionName(context)
+            return "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$channel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=$version"
+        }
+
+        @JvmStatic
+        fun resolvePrimaryRemoteQrUrl(
+            context: Context,
+            prefs: SharedPreferences,
+            localIp: String?,
+            preferInternet: Boolean = false,
+            port: Int = DEFAULT_PORT,
+        ): Pair<String, Boolean> {
+            val lanUrl = buildLanRemoteUrl(localIp, port)
+            val cloudUrl = buildCloudRemoteUrl(context, prefs, localIp = localIp, port = port)
+            return if (!preferInternet && lanUrl != null) {
+                lanUrl to false
+            } else {
+                cloudUrl to true
+            }
+        }
+
+        @JvmStatic
         fun parseCommandAction(rawPath: String): String? {
             if (!rawPath.startsWith("/api/command/")) return null
             val action = rawPath.removePrefix("/api/command/").trim('/').lowercase(java.util.Locale.US)
@@ -2873,6 +2919,17 @@ class AlbumServer(
                     runCatching { SendspinManager.restart(context) }
                     return true to "sendspin_restart"
                 }
+                "restart_airplay", "airplay_restart" -> {
+                    val result = AirPlayManager.restartAirPlay(context, reason = "remote_http")
+                    return when (result) {
+                        AirPlayManager.RestartResult.STARTED,
+                        AirPlayManager.RestartResult.COALESCED_IN_FLIGHT ->
+                            true to "restart_airplay:${result.name.lowercase(java.util.Locale.US)}"
+                        AirPlayManager.RestartResult.COOLDOWN -> false to "cooldown"
+                        AirPlayManager.RestartResult.DISABLED -> false to "airplay disabled"
+                        AirPlayManager.RestartResult.SKIPPED_NO_CONTEXT -> false to "no context"
+                    }
+                }
                 "check_update" -> {
                     runCatching { AutoUpdateWorker.triggerNow(context) }
                     return true to "check_update"
@@ -3045,11 +3102,9 @@ class AlbumServer(
                 ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL,
             )?.trim()?.ifEmpty { ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL }
                 ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
-            val aesKey = CryptoUtils.deriveAesKey(familyChannel)
             val shortId = ConfigReceiver.getDeviceShortId(context)
             val displayName = ConfigReceiver.getDeviceDisplayName(context)
-            val encodedName = runCatching { java.net.URLEncoder.encode(displayName, "UTF-8") }.getOrDefault(displayName)
-            val inviteUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$familyChannel&key=$aesKey&id=$shortId&name=$encodedName"
+            val inviteUrl = buildCloudRemoteUrl(context, prefs, localIp = null, port = port)
             val familyObj = JSONObject()
                 .put("channel", familyChannel)
                 .put("inviteUrl", inviteUrl)

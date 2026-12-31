@@ -350,4 +350,95 @@ class AlbumServerRoutesTest {
         connBadRename.disconnect()
         assertEquals("Kitchen Portal", prefs.getString(ConfigReceiver.KEY_CUSTOM_NICKNAME, ""))
     }
+
+    @Test
+    fun `buildLanAndCloudRemoteUrls_handleLocalIpAndVersionCleanly`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, "family_test").apply()
+
+        assertEquals("http://192.168.1.33:8080/", AlbumServer.buildLanRemoteUrl("192.168.1.33", 8080))
+        assertEquals(null, AlbumServer.buildLanRemoteUrl(null, 8080))
+        assertEquals(null, AlbumServer.buildLanRemoteUrl("127.0.0.1", 8080))
+
+        val cloudWithHost = AlbumServer.buildCloudRemoteUrl(app, prefs, localIp = "192.168.1.33", port = 8080)
+        assertTrue(cloudWithHost.startsWith("https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?"))
+        assertTrue(cloudWithHost.contains("channel=family_test"))
+        assertTrue(cloudWithHost.contains("host=192.168.1.33:8080"))
+        assertTrue(cloudWithHost.contains("v=${UpdateChecker.currentVersionName(app)}"))
+        assertFalse(cloudWithHost.contains("v=1.6."))
+
+        val cloudInvite = AlbumServer.buildCloudRemoteUrl(app, prefs, localIp = null, port = 8080)
+        assertFalse(cloudInvite.contains("host="))
+    }
+
+    @Test
+    fun `getRemote_returns302WithCurrentVersionCloudUrlLocation`() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, "family_redirect").apply()
+
+        val conn = (URL("http://127.0.0.1:$port/remote").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 3000
+            readTimeout = 3000
+        }
+        assertEquals(302, conn.responseCode)
+        val location = conn.getHeaderField("Location") ?: ""
+        val expected = AlbumServer.buildCloudRemoteUrl(app, prefs, localIp = null, port = AlbumServer.DEFAULT_PORT)
+        assertEquals(expected, location)
+        assertFalse("Redirect Location must not contain stale v=1.6.*: $location", location.contains("v=1.6."))
+        conn.disconnect()
+    }
+
+    @Test
+    fun `postCommandRestartAirPlay_triggersSharedBounceAndReturns200`() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, true).commit()
+        AirPlayManager.resetForTest()
+        var teardownCount = 0
+        var startCount = 0
+        val pending = mutableListOf<Runnable>()
+        AirPlayManager.restartSchedulerForTest = { task, delayMs ->
+            if (delayMs == 0L) task.run() else pending.add(task)
+        }
+        AirPlayManager.restartTeardownHookForTest = { teardownCount++ }
+        AirPlayManager.restartStartHookForTest = { startCount++ }
+
+        try {
+            val (code1, conn1) = request("POST", "/api/command/restart_airplay")
+            assertEquals(200, code1)
+            assertEquals(1, teardownCount)
+            assertEquals(0, startCount)
+            conn1.disconnect()
+
+            // Concurrent request while in-flight coalesces and returns 200 without double teardown.
+            val (code2, conn2) = request("POST", "/api/command/restart_airplay")
+            assertEquals(200, code2)
+            assertEquals(1, teardownCount)
+            conn2.disconnect()
+
+            pending.removeAt(0).run()
+            assertEquals(1, startCount)
+        } finally {
+            AirPlayManager.resetForTest()
+        }
+    }
+
+    @Test
+    fun `postCommandRestartAirPlay_disabledReturns400`() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, false).commit()
+        AirPlayManager.resetForTest()
+        try {
+            val (code, conn) = request("POST", "/api/command/restart_airplay")
+            assertEquals(400, code)
+            conn.disconnect()
+        } finally {
+            AirPlayManager.resetForTest()
+        }
+    }
 }

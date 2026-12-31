@@ -2115,7 +2115,7 @@ class SlideshowComposeActivity : ComponentActivity() {
             DiagLogger.log(
                 "Photos",
                 "chromecast_fallback_loaded",
-                "count=${slides.size} source=${result.source} reason=$reason",
+                "count=${slides.size} source=${result.source} reason=$reason intervalMs=${controller.currentIntervalMs()}",
             )
         } else {
             chromecastFallbackActive = true

@@ -7279,20 +7279,38 @@ class SlideshowController(
         playButtonOverlay.addView(pauseRemoteQrOverlay)
     }
 
+    @androidx.annotation.VisibleForTesting
+    internal var localIpOverrideForTesting: (() -> String?)? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal var lastRemoteQrPayloadForTesting: String? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal fun showRemoteQrDialogForTesting() = showRemoteQrDialog()
+
     private fun showRemoteQrDialog() {
         try {
-            val localIp = getLocalIpAddress()
-            if (localIp != null) {
+            val localIp = if (localIpOverrideForTesting != null) {
+                localIpOverrideForTesting!!.invoke()
+            } else {
+                getLocalIpAddress()
+            }
+            val lanUrl = AlbumServer.buildLanRemoteUrl(localIp, 8080)
+            if (lanUrl != null) {
                 try { AlbumServer.startServer(context, 8080) } catch (_: Exception) {}
             }
             val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
             val currentChannel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
-            val aesKey = CryptoUtils.deriveAesKey(currentChannel)
             val shortId = ConfigReceiver.getDeviceShortId(context)
             val displayName = ConfigReceiver.getDeviceDisplayName(context)
-            val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
-            val hostParam = if (localIp != null) "&host=${localIp}:8080" else ""
-            val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
+            val (pairUrl, isInternet) = AlbumServer.resolvePrimaryRemoteQrUrl(
+                context,
+                prefs,
+                localIp = localIp,
+                preferInternet = false,
+                port = 8080,
+            )
+            lastRemoteQrPayloadForTesting = pairUrl
 
             val qrBmp = FullscreenQrScreen.generateQrBitmap(pairUrl, 280)
             if (qrBmp != null) {
@@ -7300,13 +7318,17 @@ class SlideshowController(
             }
 
             val helperLines = buildString {
-                append("Scan the QR code to control slideshow, send notes & install apps.\n")
-                append("$displayName (ID: $shortId) • Network: $currentChannel")
-                if (localIp != null) {
-                    append("\n\nWi-Fi LAN: http://$localIp:8080/remote")
-                    append("\nDirect APK Sideload: /upload • Slideshow: /")
+                if (!isInternet) {
+                    append("Scan to control slideshow over fast Local Wi-Fi ($pairUrl)\n")
+                    append("Internet / Cloud fallback: http://$localIp:8080/remote\n")
                 } else {
-                    append("\n\nWi-Fi not connected")
+                    append("Scan to control slideshow over Internet (Cloud Relay)\n")
+                }
+                append("$displayName (ID: $shortId) • Network: $currentChannel")
+                if (lanUrl != null) {
+                    append("\nAPK Sideload: /upload • Slideshow: /slideshow")
+                } else {
+                    append("\nWi-Fi not connected")
                 }
             }
             pauseRemoteQrSubtitle.text = helperLines
@@ -7917,12 +7939,26 @@ class SlideshowController(
     private var lastLoadedShuffle: Boolean = false
     private var lastLoadedRecentFirst: Boolean = ConfigReceiver.DEFAULT_RECENT_FIRST
     private var lastLoadedOnThisDay: Boolean = ConfigReceiver.DEFAULT_ON_THIS_DAY
+    private var lastLoadIntervalChanged: Boolean = false
     private var activeAlbumDeckKey: String? = null
+
+    internal fun currentIntervalMs(): Long = intervalMs
 
     private fun loadSettingsFromPrefs(): Boolean {
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
         val oldTransition = transitionMode
-        intervalMs = prefs.getLong(ConfigReceiver.KEY_DELAY_MS, ConfigReceiver.DEFAULT_DELAY_MS)
+        val oldIntervalMs = intervalMs
+        intervalMs = ConfigReceiver.resolveDelayMs(prefs)
+        val intervalChanged = intervalMs != oldIntervalMs
+        lastLoadIntervalChanged = intervalChanged
+        if (intervalChanged) {
+            DiagLogger.log(
+                "Photos",
+                "slide_interval_updated",
+                "oldMs=$oldIntervalMs newMs=$intervalMs chromecast=$chromecastFallback syncPortals=$syncPortals",
+            )
+            PortalLogBuffer.append("Slide interval updated: ${oldIntervalMs}ms -> ${intervalMs}ms (chromecast=$chromecastFallback)")
+        }
         transitionDurationMs = prefs.getLong(ConfigReceiver.KEY_FADE_MS, ConfigReceiver.DEFAULT_FADE_MS)
         defaultMediaStageMode = MediaStageMode.fromPref(
             prefs.getString(ConfigReceiver.KEY_DEFAULT_MEDIA_STAGE_MODE, ConfigReceiver.DEFAULT_MEDIA_STAGE_MODE)
@@ -8035,6 +8071,8 @@ class SlideshowController(
      */
     fun reloadSettings(triggerImmediateTransition: Boolean = false) {
         val transChanged = loadSettingsFromPrefs()
+        val intervalChanged = lastLoadIntervalChanged
+        lastLoadIntervalChanged = false
         applyClockTransform()
         applyClockOnlyTransform()
         applyDateTransform()
@@ -8046,6 +8084,8 @@ class SlideshowController(
             if (running && !clockOnly && items.isNotEmpty()) {
                 next()
             }
+        } else if (intervalChanged && running && !clockOnly && !slideshowPaused && !isOverlayPauseActive() && items.size > 1) {
+            scheduleAuto()
         }
     }
 
@@ -8301,6 +8341,7 @@ class SlideshowController(
         remote = isRemote
         chromecastFallback = isRemote && isChromecastFallback
         val prefs = context.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        intervalMs = ConfigReceiver.resolveDelayMs(prefs)
         val initialIndex = if (syncPortals) {
             items = ArrayList(newItems)
             val nowMs = System.currentTimeMillis()
@@ -8331,7 +8372,7 @@ class SlideshowController(
             chromecastFallback -> "chromecast backdrop photos"
             else -> "album photos"
         }
-        Log.i(TAG, "Source switched to ${items.size} $sourceLabel (syncPortals=$syncPortals start=$initialIndex)")
+        Log.i(TAG, "Source switched to ${items.size} $sourceLabel (syncPortals=$syncPortals start=$initialIndex intervalMs=$intervalMs)")
         if (isOverlayPauseActive()) {
             pendingDeferredSlideSync = true
             return
@@ -8442,7 +8483,7 @@ class SlideshowController(
     }
 
     private val autoTick = Runnable {
-        if (running && !isOverlayPauseActive() && items.isNotEmpty()) {
+        if (running && !slideshowPaused && !clockOnly && !isOverlayPauseActive() && items.isNotEmpty()) {
             if (syncPortals) {
                 val nowMs = System.currentTimeMillis()
                 val today = nowMs / 86_400_000L
@@ -8919,7 +8960,7 @@ class SlideshowController(
             SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(slide.timeMs))
         }
         val bucket = classifySlideBucket(slide)
-        val msg = "Slide advance: (${i + 1}/${items.size}, date=$dateStr, bucket=$bucket)"
+        val msg = "Slide advance: (${i + 1}/${items.size}, date=$dateStr, bucket=$bucket, delay=${intervalMs}ms)"
         Log.i(TAG, msg)
         PortalLogBuffer.append(msg)
         liveSnapshot = liveSnapshot.copy(

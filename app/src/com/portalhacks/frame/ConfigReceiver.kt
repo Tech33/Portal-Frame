@@ -294,8 +294,32 @@ class ConfigReceiver : BroadcastReceiver() {
             any = true
             ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
         }
+        var reloadAfterApply = false
+        if (intent.hasExtra(KEY_DELAY_MS) || intent.hasExtra("delay")) {
+            val raw = when {
+                intent.extras?.get(KEY_DELAY_MS) is Long -> intent.getLongExtra(KEY_DELAY_MS, DEFAULT_DELAY_MS)
+                intent.extras?.get(KEY_DELAY_MS) is Int -> intent.getIntExtra(KEY_DELAY_MS, DEFAULT_DELAY_MS.toInt()).toLong()
+                intent.extras?.get(KEY_DELAY_MS) is String -> intent.getStringExtra(KEY_DELAY_MS)?.trim()?.toLongOrNull() ?: DEFAULT_DELAY_MS
+                intent.extras?.get("delay") is Long -> intent.getLongExtra("delay", DEFAULT_DELAY_MS)
+                intent.extras?.get("delay") is Int -> intent.getIntExtra("delay", DEFAULT_DELAY_MS.toInt()).toLong()
+                intent.extras?.get("delay") is String -> intent.getStringExtra("delay")?.trim()?.toLongOrNull() ?: DEFAULT_DELAY_MS
+                else -> DEFAULT_DELAY_MS
+            }
+            val clamped = clampDelayMs(raw)
+            ed.putLong(KEY_DELAY_MS, clamped)
+            Log.i("PortalFrame", "$KEY_DELAY_MS set to: $clamped (raw=$raw)")
+            any = true
+            reloadAfterApply = true
+        }
+        if (intent.getBooleanExtra("restart_airplay", false)) {
+            val result = AirPlayManager.restartAirPlay(ctx, reason = "adb")
+            Log.i("PortalFrame", "restart_airplay requested -> $result")
+        }
         if (any) {
             ed.apply()
+        }
+        if (reloadAfterApply) {
+            ctx.sendBroadcast(Intent(ACTION_RELOAD_SETTINGS).setPackage(ctx.packageName))
         }
     }
 
@@ -469,7 +493,16 @@ class ConfigReceiver : BroadcastReceiver() {
         const val DEFAULT_CHIME_START_MIN = 8 * 60
         const val DEFAULT_CHIME_END_MIN = 22 * 60
         const val DEFAULT_DELAY_MS = 6000L
+        const val MIN_DELAY_MS = 2_000L
+        const val MAX_DELAY_MS = 86_400_000L
         const val DEFAULT_FADE_MS = 1200L
+
+        @JvmStatic
+        fun clampDelayMs(rawMs: Long): Long = rawMs.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
+
+        @JvmStatic
+        fun resolveDelayMs(prefs: android.content.SharedPreferences): Long =
+            clampDelayMs(prefs.getLong(KEY_DELAY_MS, DEFAULT_DELAY_MS))
 
         const val DEFAULT_TRANSITION = "slide"
         const val DEFAULT_ALBUM_PLAYBACK = "shuffled_merge"

@@ -6,12 +6,16 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import com.portalhacks.frame.airplay.AirPlayController
 import com.portalhacks.frame.airplay.AirPlayListener
 import com.portalhacks.frame.airplay.AirPlayService
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Coordinates the built-in audio-only [AirPlayService] receiver and bridges its events
@@ -19,6 +23,44 @@ import com.portalhacks.frame.airplay.AirPlayService
  */
 object AirPlayManager {
     private const val TAG = "AirPlayManager"
+    const val RESTART_COOLDOWN_MS = 2_500L
+    const val RESTART_SETTLE_DELAY_MS = 450L
+
+    enum class RestartResult {
+        STARTED,
+        COALESCED_IN_FLIGHT,
+        COOLDOWN,
+        DISABLED,
+        SKIPPED_NO_CONTEXT,
+    }
+
+    private val restartLock = Any()
+    private val restartExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "airplay-restart").apply { isDaemon = true }
+        }
+
+    @Volatile
+    var isRestarting: Boolean = false
+        private set
+
+    @Volatile
+    private var lastRestartCompletedAtMs: Long = 0L
+
+    @Volatile
+    private var restartGeneration: Int = 0
+
+    @Volatile
+    internal var clockMsProviderForTest: (() -> Long)? = null
+
+    @Volatile
+    internal var restartSchedulerForTest: ((Runnable, Long) -> Unit)? = null
+
+    @Volatile
+    internal var restartTeardownHookForTest: ((Context) -> Unit)? = null
+
+    @Volatile
+    internal var restartStartHookForTest: ((Context) -> Unit)? = null
 
     @Volatile
     private var appCtx: Context? = null
@@ -238,14 +280,122 @@ object AirPlayManager {
         }
     }
 
-    fun restart(ctx: Context) {
-        val app = ctx.applicationContext
-        stop(app)
-        startIfEnabled(app)
+    fun restart(ctx: Context, reason: String = "legacy"): RestartResult =
+        restartAirPlay(ctx, reason)
+
+    /**
+     * Serialized AirPlay receiver bounce shared by Settings, AlbumServer HTTP remote, and ADB.
+     * Enforces an in-flight guard + short cooldown so rapid taps never overlap native
+     * `stopContextLocked` and `nativeInit`, waits briefly for port 7000 / mDNS release,
+     * and preserves active-call precedence.
+     */
+    fun restartAirPlay(
+        ctx: Context? = appCtx,
+        reason: String = "manual",
+        onComplete: ((RestartResult) -> Unit)? = null,
+    ): RestartResult {
+        val app = ctx?.applicationContext ?: appCtx
+        if (app == null) {
+            onComplete?.invoke(RestartResult.SKIPPED_NO_CONTEXT)
+            return RestartResult.SKIPPED_NO_CONTEXT
+        }
+        appCtx = app
+
+        if (!isEnabled(app)) {
+            stop(app)
+            DiagLogger.log("AirPlay", "restart_skipped", "reason=$reason disabled=true")
+            onComplete?.invoke(RestartResult.DISABLED)
+            return RestartResult.DISABLED
+        }
+
+        val generation: Int
+        val now = currentTimeMs()
+        synchronized(restartLock) {
+            if (isRestarting) {
+                DiagLogger.log("AirPlay", "restart_coalesced", "reason=$reason")
+                onComplete?.invoke(RestartResult.COALESCED_IN_FLIGHT)
+                return RestartResult.COALESCED_IN_FLIGHT
+            }
+            val elapsed = now - lastRestartCompletedAtMs
+            if (lastRestartCompletedAtMs > 0L && elapsed in 0 until RESTART_COOLDOWN_MS) {
+                val remainingMs = RESTART_COOLDOWN_MS - elapsed
+                DiagLogger.log("AirPlay", "restart_cooldown", "reason=$reason remainingMs=$remainingMs")
+                onComplete?.invoke(RestartResult.COOLDOWN)
+                return RestartResult.COOLDOWN
+            }
+            isRestarting = true
+            generation = ++restartGeneration
+        }
+
+        val inCall = isDeviceInVoiceCall(app)
+        DiagLogger.log("AirPlay", "restart_start", "reason=$reason inCall=$inCall gen=$generation")
+
+        val teardown = Runnable {
+            if (!isGenerationActive(generation)) {
+                return@Runnable
+            }
+            try {
+                val hook = restartTeardownHookForTest
+                if (hook != null) {
+                    hook(app)
+                } else {
+                    stopInternal(app)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "AirPlay teardown error during restart ($reason): ${e.message}")
+            }
+
+            val reinit = Runnable {
+                val completedResult: RestartResult
+                val stillActive = isGenerationActive(generation)
+                if (!stillActive) {
+                    return@Runnable
+                }
+                completedResult = try {
+                    if (!isEnabled(app)) {
+                        RestartResult.DISABLED
+                    } else {
+                        val startHook = restartStartHookForTest
+                        if (startHook != null) {
+                            startHook(app)
+                        } else {
+                            startIfEnabled(app)
+                        }
+                        RestartResult.STARTED
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "AirPlay re-init error during restart ($reason): ${e.message}")
+                    RestartResult.STARTED
+                } finally {
+                    synchronized(restartLock) {
+                        if (restartGeneration == generation) {
+                            isRestarting = false
+                            lastRestartCompletedAtMs = currentTimeMs()
+                        }
+                    }
+                }
+                DiagLogger.log(
+                    "AirPlay",
+                    "restart_complete",
+                    "reason=$reason result=$completedResult inCall=${isDeviceInVoiceCall(app)}",
+                )
+                onComplete?.invoke(completedResult)
+            }
+            scheduleRestartTask(reinit, RESTART_SETTLE_DELAY_MS)
+        }
+        scheduleRestartTask(teardown, 0L)
+        return RestartResult.STARTED
     }
 
     fun stop(ctx: Context) {
-        val app = ctx.applicationContext
+        synchronized(restartLock) {
+            restartGeneration++
+            isRestarting = false
+        }
+        stopInternal(ctx.applicationContext)
+    }
+
+    private fun stopInternal(app: Context) {
         unregisterMediaCallbacks()
         val ctrl = controller
         controller = null
@@ -266,6 +416,34 @@ object AirPlayManager {
         currentSenderName = ""
         resetCachedTrackMetadata()
         clearAirPlayMediaIfActive()
+    }
+
+    private fun isGenerationActive(generation: Int): Boolean =
+        synchronized(restartLock) { restartGeneration == generation }
+
+    private fun currentTimeMs(): Long =
+        clockMsProviderForTest?.invoke() ?: android.os.SystemClock.elapsedRealtime()
+
+    private fun scheduleRestartTask(task: Runnable, delayMs: Long) {
+        val testScheduler = restartSchedulerForTest
+        if (testScheduler != null) {
+            testScheduler(task, delayMs)
+            return
+        }
+        if (delayMs <= 0L) {
+            restartExecutor.execute(task)
+        } else {
+            restartExecutor.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun isDeviceInVoiceCall(ctx: Context): Boolean {
+        val mode = audioModeProviderForTest?.invoke()
+            ?: runCatching {
+                (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+            }.getOrNull()
+            ?: return false
+        return AirPlayService.isVoiceCallAudioMode(mode)
     }
 
     internal fun attachController(ctrl: AirPlayController, startIfEnabled: Boolean = false) {
@@ -400,6 +578,15 @@ object AirPlayManager {
     }
 
     internal fun resetForTest() {
+        synchronized(restartLock) {
+            restartGeneration++
+            isRestarting = false
+            lastRestartCompletedAtMs = 0L
+        }
+        clockMsProviderForTest = null
+        restartSchedulerForTest = null
+        restartTeardownHookForTest = null
+        restartStartHookForTest = null
         unregisterMediaCallbacks()
         controller?.unregisterListener(airPlayListener)
         controller = null

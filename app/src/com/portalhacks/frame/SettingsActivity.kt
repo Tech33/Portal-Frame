@@ -1674,12 +1674,44 @@ class SettingsActivity : ComponentActivity() {
 
                 if (showPairQr) {
                     Spacer(Modifier.height(14.dp))
-                    val currentChannel = prefs.getString(ConfigReceiver.KEY_ANNOUNCEMENT_CHANNEL, ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL) ?: ConfigReceiver.DEFAULT_ANNOUNCEMENT_CHANNEL
-                    val aesKey = CryptoUtils.deriveAesKey(currentChannel)
-                    val encodedName = java.net.URLEncoder.encode(displayName, "UTF-8")
-                    val hostParam = if (localIp != null) "&host=${localIp}:8080" else ""
-                    val pairUrl = "https://raw.githack.com/Tech33/Portal-Frame/main/remote.html?channel=$currentChannel&key=$aesKey&id=$shortId&name=$encodedName$hostParam&v=1.6.28"
-                    val qrBmp = remember(pairUrl) { generateQrBitmap(pairUrl, 360) }
+                    var useInternetQr by remember(localIp) {
+                        mutableStateOf(AlbumServer.buildLanRemoteUrl(localIp, 8080) == null)
+                    }
+                    val lanUrl = remember(localIp) { AlbumServer.buildLanRemoteUrl(localIp, 8080) }
+                    val (activePairUrl, isInternetActive) = remember(localIp, displayName, useInternetQr) {
+                        AlbumServer.resolvePrimaryRemoteQrUrl(
+                            ctx,
+                            prefs,
+                            localIp = localIp,
+                            preferInternet = useInternetQr,
+                            port = 8080,
+                        )
+                    }
+                    val qrBmp = remember(activePairUrl) { generateQrBitmap(activePairUrl, 360) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            if (!isInternetActive) {
+                                PrimaryBtn("Local Wi-Fi (Fast)") { useInternetQr = false }
+                            } else {
+                                SecondaryBtn("Local Wi-Fi (Fast)") {
+                                    if (lanUrl != null) useInternetQr = false
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            if (isInternetActive) {
+                                PrimaryBtn("Internet (Anywhere)") { useInternetQr = true }
+                            } else {
+                                SecondaryBtn("Internet (Anywhere)") { useInternetQr = true }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
 
                     Column(
                         modifier = Modifier
@@ -1698,9 +1730,13 @@ class SettingsActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Scan with phone camera to pair",
+                            text = if (!isInternetActive) {
+                                "Fast Local Wi-Fi Remote ($activePairUrl)"
+                            } else {
+                                "Internet Remote (Cloud Relay — works anywhere)"
+                            },
                             color = Color.Black,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -1710,7 +1746,7 @@ class SettingsActivity : ComponentActivity() {
                 Divider()
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Remote: http://${localIp ?: "<Portal-IP>"}:8080/remote\nAPK Upload: http://${localIp ?: "<Portal-IP>"}:8080/upload",
+                    text = "Local Wi-Fi: http://${localIp ?: "<Portal-IP>"}:8080/\nInternet Relay: http://${localIp ?: "<Portal-IP>"}:8080/remote\nAPK Upload: http://${localIp ?: "<Portal-IP>"}:8080/upload",
                     color = PortalColors.TextMuted,
                     fontSize = 13.5.sp,
                     lineHeight = 20.sp,
@@ -2281,9 +2317,10 @@ class SettingsActivity : ComponentActivity() {
                     subtitle = "Audio-only AirPlay speaker with cover art.",
                     iconRes = R.drawable.ic_music,
                     iconBg = Color(0xFF0A84FF),
-                    onChanged = { AirPlayManager.restart(ctx) }
+                    onChanged = { AirPlayManager.restartAirPlay(ctx, reason = "settings_toggle") }
                 )
                 var showAirPlayNameDialog by remember { mutableStateOf(false) }
+                var airPlayRestarting by remember { mutableStateOf(false) }
                 var airPlayNameSaved by remember {
                     mutableStateOf(prefs.getString(ConfigReceiver.KEY_AIRPLAY_NAME, ConfigReceiver.DEFAULT_AIRPLAY_NAME) ?: "")
                 }
@@ -2320,8 +2357,32 @@ class SettingsActivity : ComponentActivity() {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SmallAction("Device Name", true) {
-                        showAirPlayNameDialog = true
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SmallAction(
+                            label = if (airPlayRestarting) "Restarting…" else "Restart AirPlay",
+                            enabled = airPlayEnabledState.value && !airPlayRestarting,
+                        ) {
+                            airPlayRestarting = true
+                            AirPlayManager.restartAirPlay(ctx, reason = "settings_button") { completed ->
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    airPlayRestarting = false
+                                    val msg = when (completed) {
+                                        AirPlayManager.RestartResult.STARTED -> "AirPlay restarted"
+                                        AirPlayManager.RestartResult.COALESCED_IN_FLIGHT -> "AirPlay restart already in progress"
+                                        AirPlayManager.RestartResult.COOLDOWN -> "Wait a moment before restarting AirPlay"
+                                        AirPlayManager.RestartResult.DISABLED -> "AirPlay is disabled"
+                                        AirPlayManager.RestartResult.SKIPPED_NO_CONTEXT -> "AirPlay unavailable"
+                                    }
+                                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        SmallAction("Device Name", true) {
+                            showAirPlayNameDialog = true
+                        }
                     }
                 }
                 if (showAirPlayNameDialog) {
@@ -2355,7 +2416,7 @@ class SettingsActivity : ComponentActivity() {
                                 airPlayNameSaved = clean
                                 showAirPlayNameDialog = false
                                 if (airPlayEnabledState.value) {
-                                    AirPlayManager.restart(ctx)
+                                    AirPlayManager.restartAirPlay(ctx, reason = "settings_rename")
                                 }
                             }) {
                                 Text("Save", color = PortalColors.Blue, fontWeight = FontWeight.Bold)
@@ -5508,7 +5569,12 @@ class SettingsActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        delayMs = DELAY_PRESETS[draftIdx]
+                        val nextDelayMs = ConfigReceiver.clampDelayMs(DELAY_PRESETS[draftIdx])
+                        delayMs = nextDelayMs
+                        prefs.edit().putLong(ConfigReceiver.KEY_DELAY_MS, nextDelayMs).apply()
+                        sendBroadcast(Intent(ConfigReceiver.ACTION_RELOAD_SETTINGS).apply {
+                            setPackage(packageName)
+                        })
                         onChanged?.invoke()
                         showDialog = false
                     }) {

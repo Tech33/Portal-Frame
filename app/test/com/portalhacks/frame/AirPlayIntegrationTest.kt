@@ -257,4 +257,169 @@ class AirPlayIntegrationTest {
         val resumedEpoch = (resumedSonosDirective as CoverFlowQueueCoordinator.FetchDirective.FetchQueue).epoch
         assertTrue(resumedEpoch > firstEpoch)
     }
+
+    @Test
+    fun airPlayNative_enablesNoholdAndSuppressesStaleEvictionDisconnect() {
+        val jniFile = sequenceOf(
+            java.io.File("airplay/src/main/cpp/airplay_jni.cpp"),
+            java.io.File("../airplay/src/main/cpp/airplay_jni.cpp"),
+        ).firstOrNull { it.isFile }
+        assertTrue("Expected airplay_jni.cpp to be present for regression check", jniFile != null)
+        val source = jniFile!!.readText()
+
+        // Regression: raop_init2(..., 0, ...) caused HTTP 409 permanent lockout when an iPhone
+        // reconnected over a half-open socket after a dropped session.
+        assertTrue(
+            "Expected raop_init2 to enable nohold (1) so stale sockets can be evicted",
+            source.contains("""raop_init2(raop, 1, ctx->deviceIdHex.c_str(), "")"""),
+        )
+        assertFalse(
+            "raop_init2 must not disable nohold (0)",
+            source.contains("""raop_init2(raop, 0, ctx->deviceIdHex.c_str(), "")"""),
+        )
+        // Regression: delayed conn_destroy for the evicted socket must not clobber the new client.
+        assertTrue(source.contains("type == RESET_TYPE_NOHOLD"))
+        assertTrue(source.contains("suppressNextConnDestroy.fetch_add(1)"))
+        assertTrue(source.contains("suppressNextConnDestroy.compare_exchange_weak"))
+        assertTrue(source.contains("suppressNextConnDestroy.store(0)"))
+    }
+
+    @Test
+    fun airPlayManager_noholdHandoffReplacesSenderWithoutClobberingPlayback() {
+        AirPlayManager.attachController(fakeController)
+
+        // Initial session from iPhone A
+        AirPlayManager.airPlayListener.onConnectionState(true, "Saurabh's iPhone 14 Pro")
+        AirPlayManager.airPlayListener.onMetadata("Old Track", "Old Artist", "Old Album", 180_000L, 45_000L)
+        AirPlayManager.airPlayListener.onPlaybackState(true)
+        assertTrue(AirPlayManager.isConnected)
+        assertEquals("Saurabh's iPhone 14 Pro", AirPlayManager.currentSenderName)
+
+        // Direct handoff / reconnect via nohold (no intervening onConnectionState(false))
+        AirPlayManager.airPlayListener.onConnectionState(true, "Saurabh's iPad")
+        AirPlayManager.airPlayListener.onMetadata("New Track", "New Artist", "New Album", 210_000L, 5_000L)
+        AirPlayManager.airPlayListener.onPlaybackState(true)
+
+        assertTrue(AirPlayManager.isConnected)
+        assertTrue(AirPlayManager.isPlaying)
+        assertEquals("Saurabh's iPad", AirPlayManager.currentSenderName)
+        assertEquals("New Track", MediaMonitor.currentState.title)
+        assertEquals("AirPlay", MediaMonitor.currentState.source)
+
+        // Clean disconnect afterwards still clears AirPlay state
+        AirPlayManager.airPlayListener.onConnectionState(false, null)
+        assertFalse(AirPlayManager.isConnected)
+        assertFalse(AirPlayManager.isPlaying)
+        assertEquals("", MediaMonitor.currentState.source)
+    }
+
+    @Test
+    fun restartAirPlay_coalescesConcurrentRequestsAndEnforcesCooldown() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, true).commit()
+
+        var fakeNowMs = 10_000L
+        var teardownCount = 0
+        var startCount = 0
+        val scheduled = mutableListOf<Pair<Long, Runnable>>()
+        val completed = mutableListOf<AirPlayManager.RestartResult>()
+
+        AirPlayManager.clockMsProviderForTest = { fakeNowMs }
+        AirPlayManager.restartSchedulerForTest = { task, delayMs ->
+            if (delayMs == 0L) task.run() else scheduled.add(delayMs to task)
+        }
+        AirPlayManager.restartTeardownHookForTest = { teardownCount++ }
+        AirPlayManager.restartStartHookForTest = { startCount++ }
+
+        val first = AirPlayManager.restartAirPlay(app, reason = "test_first") { completed.add(it) }
+        assertEquals(AirPlayManager.RestartResult.STARTED, first)
+        assertTrue(AirPlayManager.isRestarting)
+        assertEquals(1, teardownCount)
+        assertEquals(0, startCount)
+        assertEquals(1, scheduled.size)
+        assertEquals(AirPlayManager.RESTART_SETTLE_DELAY_MS, scheduled.first().first)
+
+        // Concurrent tap while in-flight is coalesced without running another teardown.
+        val second = AirPlayManager.restartAirPlay(app, reason = "test_concurrent") { completed.add(it) }
+        assertEquals(AirPlayManager.RestartResult.COALESCED_IN_FLIGHT, second)
+        assertEquals(1, teardownCount)
+        assertEquals(0, startCount)
+        assertEquals(listOf(AirPlayManager.RestartResult.COALESCED_IN_FLIGHT), completed)
+
+        // Run delayed re-init.
+        scheduled.removeAt(0).second.run()
+        assertFalse(AirPlayManager.isRestarting)
+        assertEquals(1, startCount)
+        assertEquals(
+            listOf(AirPlayManager.RestartResult.COALESCED_IN_FLIGHT, AirPlayManager.RestartResult.STARTED),
+            completed,
+        )
+
+        // Immediate retry inside cooldown is rejected.
+        fakeNowMs += 500L
+        val duringCooldown = AirPlayManager.restartAirPlay(app, reason = "test_cooldown") { completed.add(it) }
+        assertEquals(AirPlayManager.RestartResult.COOLDOWN, duringCooldown)
+        assertEquals(1, teardownCount)
+
+        // Once cooldown elapses, a new restart proceeds cleanly.
+        fakeNowMs += AirPlayManager.RESTART_COOLDOWN_MS
+        val afterCooldown = AirPlayManager.restartAirPlay(app, reason = "test_after_cooldown") { completed.add(it) }
+        assertEquals(AirPlayManager.RestartResult.STARTED, afterCooldown)
+        assertEquals(2, teardownCount)
+        scheduled.removeAt(0).second.run()
+        assertEquals(2, startCount)
+    }
+
+    @Test
+    fun restartAirPlay_disabledStopsWithoutReinit_andExternalStopCancelsPendingReinit() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, false).commit()
+
+        var startCount = 0
+        val scheduled = mutableListOf<Runnable>()
+        AirPlayManager.restartSchedulerForTest = { task, delayMs ->
+            if (delayMs == 0L) task.run() else scheduled.add(task)
+        }
+        AirPlayManager.restartTeardownHookForTest = {}
+        AirPlayManager.restartStartHookForTest = { startCount++ }
+
+        val disabledResult = AirPlayManager.restartAirPlay(app, reason = "test_disabled")
+        assertEquals(AirPlayManager.RestartResult.DISABLED, disabledResult)
+        assertEquals(0, startCount)
+        assertTrue(scheduled.isEmpty())
+
+        // Re-enable, start a restart, then explicitly stop() before re-init fires.
+        prefs.edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, true).commit()
+        val started = AirPlayManager.restartAirPlay(app, reason = "test_cancel")
+        assertEquals(AirPlayManager.RestartResult.STARTED, started)
+        assertEquals(1, scheduled.size)
+
+        AirPlayManager.stop(app)
+        assertFalse(AirPlayManager.isRestarting)
+        scheduled.removeAt(0).run()
+        assertEquals("Pending re-init must not resurrect AirPlay after explicit stop()", 0, startCount)
+    }
+
+    @Test
+    fun restartAirPlay_preservesActiveCallPrecedence() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences(ConfigReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ConfigReceiver.KEY_AIRPLAY_ENABLED, true).commit()
+
+        var teardownCount = 0
+        var startCount = 0
+        AirPlayManager.audioModeProviderForTest = { AudioManager.MODE_IN_CALL }
+        AirPlayManager.restartSchedulerForTest = { task, _ -> task.run() }
+        AirPlayManager.restartTeardownHookForTest = { teardownCount++ }
+        AirPlayManager.restartStartHookForTest = { startCount++ }
+
+        val result = AirPlayManager.restartAirPlay(app, reason = "test_in_call")
+        assertEquals(AirPlayManager.RestartResult.STARTED, result)
+        assertEquals(1, teardownCount)
+        assertEquals(1, startCount)
+        assertFalse(AirPlayManager.isRestarting)
+        assertEquals(null, org.robolectric.Shadows.shadowOf(app).nextStartedActivity)
+    }
 }
