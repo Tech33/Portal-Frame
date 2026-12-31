@@ -2965,7 +2965,7 @@ class AlbumServer(
             }
         }
 
-        private fun parseIntValue(bodyStr: String): Int? {
+        internal fun parseIntValue(bodyStr: String): Int? {
             if (bodyStr.isBlank()) return null
             return try {
                 val obj = JSONObject(bodyStr)
@@ -2975,7 +2975,7 @@ class AlbumServer(
             }
         }
 
-        private fun parseStringValue(bodyStr: String, key: String = "value"): String? {
+        internal fun parseStringValue(bodyStr: String, key: String = "value"): String? {
             if (bodyStr.isBlank()) return null
             return try {
                 val obj = JSONObject(bodyStr)
@@ -2987,7 +2987,7 @@ class AlbumServer(
             }
         }
 
-        private fun parseBooleanValue(bodyStr: String, key: String = "value"): Boolean? {
+        internal fun parseBooleanValue(bodyStr: String, key: String = "value"): Boolean? {
             val raw = bodyStr.trim()
             if (raw.isEmpty()) return null
             try {

@@ -39,6 +39,10 @@ object ChromecastBackdropSource {
     @Volatile
     internal var fetcherOverride: ((Context) -> Result)? = null
 
+    /** Optional seam for unit tests to stub the HTTP GET (returns status code to response body). */
+    @Volatile
+    internal var httpGetOverride: (() -> Pair<Int, String>)? = null
+
     @JvmStatic
     fun sizeBackdropUrl(rawUrl: String): String {
         val clean = rawUrl.trim()
@@ -93,27 +97,35 @@ object ChromecastBackdropSource {
         }
         var lastError: String? = null
         try {
-            val conn = (URL(ARCHIVE_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 10_000
-            }
-            try {
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val parsed = parseJson(body)
-                    if (parsed.isNotEmpty()) {
-                        runCatching { cacheFile.writeText(body) }
-                        Log.i(TAG, "Fetched ${parsed.size} Chromecast backdrop slides from network")
-                        return Result(slides = parsed, isChromecast = true, source = "network")
-                    }
-                    lastError = "empty_archive"
-                } else {
-                    lastError = "http_$code"
-                    Log.w(TAG, "Chromecast backdrop HTTP $code")
+            val httpResp: Pair<Int, String> = httpGetOverride?.let { it() } ?: run {
+                val conn = (URL(ARCHIVE_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
                 }
-            } finally {
-                conn.disconnect()
+                try {
+                    val code = conn.responseCode
+                    val body = if (code in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        ""
+                    }
+                    code to body
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            val (code, body) = httpResp
+            if (code in 200..299) {
+                val parsed = parseJson(body)
+                if (parsed.isNotEmpty()) {
+                    runCatching { cacheFile.writeText(body) }
+                    Log.i(TAG, "Fetched ${parsed.size} Chromecast backdrop slides from network")
+                    return Result(slides = parsed, isChromecast = true, source = "network")
+                }
+                lastError = "empty_archive"
+            } else {
+                lastError = "http_$code"
+                Log.w(TAG, "Chromecast backdrop HTTP $code")
             }
         } catch (e: Exception) {
             lastError = e.message ?: e.javaClass.simpleName

@@ -31,6 +31,10 @@ internal object ApplePhotosSource : PhotoProvider {
     private const val MAX_JSON_BYTES = 32 * 1024 * 1024
     private const val GUID_BATCH = 25 // bound each webasseturls request
 
+    /** Optional seam for unit tests to stub HTTP POST responses without network access. */
+    @Volatile
+    internal var postOverride: ((urlStr: String, body: String) -> Triple<Int, String, String>)? = null
+
     override val displayName = "iCloud"
 
     override fun matches(url: String): Boolean =
@@ -145,7 +149,7 @@ internal object ApplePhotosSource : PhotoProvider {
     }
 
     /** Token is the bit after `#` (fragment form) or after `/photos/` (share.icloud.com form). */
-    private fun extractToken(url: String): String? {
+    internal fun extractToken(url: String): String? {
         val hash = url.indexOf('#')
         if (hash in 0 until url.length - 1) {
             return url.substring(hash + 1).takeWhile { it.isLetterOrDigit() }.ifEmpty { null }
@@ -159,7 +163,7 @@ internal object ApplePhotosSource : PhotoProvider {
     }
 
     /** Parse Apple's ISO `dateCreated` (e.g. 2024-04-11T10:30:00Z) to epoch millis. */
-    private fun parseDate(s: String?): Long {
+    internal fun parseDate(s: String?): Long {
         if (s.isNullOrEmpty() || s.length < 19) return Slide.NO_DATE
         return try {
             val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
@@ -173,6 +177,7 @@ internal object ApplePhotosSource : PhotoProvider {
     /** POST [body] as JSON; returns (status, responseBody, X-Apple-MMe-Host header or ""). */
     private fun post(urlStr: String, body: String): Triple<Int, String, String> {
         if (!urlStr.startsWith("https://")) throw IOException("refusing non-HTTPS iCloud URL")
+        postOverride?.let { return it(urlStr, body) }
         var c: HttpURLConnection? = null
         try {
             c = URL(urlStr).openConnection() as HttpURLConnection

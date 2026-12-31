@@ -27,6 +27,10 @@ internal object UpdateInstaller {
     private const val TAG = "PortalFrame"
     private const val MAX_APK_BYTES = 80L * 1024 * 1024
 
+    /** Optional seam for unit/Robolectric tests to stub HTTP APK downloads without network access. */
+    @Volatile
+    internal var connectionFactoryForTest: ((URL) -> HttpURLConnection)? = null
+
     sealed class Result {
         data class Ready(val file: File) : Result()
         data class Error(val message: String) : Result()
@@ -149,7 +153,7 @@ internal object UpdateInstaller {
         dest.delete()
         var c: HttpURLConnection? = null
         try {
-            c = URL(url).openConnection() as HttpURLConnection
+            c = connectionFactoryForTest?.invoke(URL(url)) ?: (URL(url).openConnection() as HttpURLConnection)
             c.instanceFollowRedirects = true
             c.connectTimeout = 20000
             c.readTimeout = 120000

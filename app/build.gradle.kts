@@ -1,10 +1,13 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    jacoco
 }
 
 // Release signing inputs, read from env vars (CI) or a local, git-ignored
@@ -100,6 +103,84 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+jacoco {
+    toolVersion = "0.8.13"
+}
+
+tasks.withType<Test>().configureEach {
+    configure<JacocoTaskExtension> {
+        // Required for Robolectric-instrumented classes under JaCoCo.
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
+}
+
+val jacocoExcludes = listOf(
+    // Android generated classes
+    "**/R.class",
+    "**/R$*.class",
+    "**/BuildConfig.*",
+    "**/Manifest*.*",
+    "**/*Test*.*",
+    "android/**/*.*",
+    // Bindings / generated adapters
+    "**/databinding/**",
+    "**/android/databinding/**",
+    "**/BR.class",
+    "**/*_Factory.*",
+    "**/*_MembersInjector.*",
+    "**/*JsonAdapter.*",
+    // Compose compiler generated boilerplate
+    "**/ComposableSingletons$*.*",
+    "**/*\$inlined\$*.*",
+    // Pure UI / visual View & Compose boilerplate (core logic stays included)
+    "**/ThemeKt*.*",
+    "**/Ui.class",
+    "**/Ui$*.class",
+    "**/SettingsActivity*.*",
+    "**/PhotosActivity*.*",
+    "**/FullscreenQrScreen*.*",
+    "**/UpdateAvailableDialog*.*",
+    "**/CoverFlowArtView*.*",
+    "**/RotaryVolumeDialView*.*",
+    "**/EspSplitClockView*.*",
+    "**/NativeClockHostView*.*",
+)
+
+tasks.register<JacocoReport>("jacocoTestReport") {
+    dependsOn("testDebugUnitTest")
+    group = "verification"
+    description = "Generates JaCoCo XML and HTML unit-test coverage reports for debug."
+
+    reports {
+        xml.required.set(true)
+        xml.outputLocation.set(layout.buildDirectory.file("reports/jacoco/jacocoTestReport.xml"))
+        html.required.set(true)
+        html.outputLocation.set(layout.buildDirectory.dir("reports/jacoco/html"))
+        csv.required.set(false)
+    }
+
+    val kotlinDebugClasses = fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) {
+        exclude(jacocoExcludes)
+    }
+    val javaDebugClasses = fileTree(
+        layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")
+    ) {
+        exclude(jacocoExcludes)
+    }
+
+    classDirectories.setFrom(kotlinDebugClasses, javaDebugClasses)
+    sourceDirectories.setFrom(files("src"))
+    executionData.setFrom(
+        fileTree(layout.buildDirectory) {
+            include(
+                "jacoco/testDebugUnitTest.exec",
+                "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
+            )
+        }
+    )
 }
 
 dependencies {

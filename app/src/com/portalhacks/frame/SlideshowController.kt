@@ -10120,6 +10120,22 @@ class SlideshowController(
             return rem.coerceAtLeast(250L)
         }
 
+        /**
+         * Pure timer-gating decision for slideshow auto-advance.
+         * Never advances when paused, in clock-only/night mode, under a full-screen overlay,
+         * or when fewer than 2 items are available.
+         */
+        internal fun shouldScheduleAutoAdvance(
+            paused: Boolean,
+            overlayPaused: Boolean,
+            clockOnlyActive: Boolean,
+            nightClockActive: Boolean,
+            itemCount: Int,
+        ): Boolean {
+            if (paused || overlayPaused || clockOnlyActive || nightClockActive) return false
+            return itemCount > 1
+        }
+
         data class MusicSourceOption(
             val id: String,
             val title: String,
