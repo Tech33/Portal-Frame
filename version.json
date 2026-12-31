@@ -1,7 +1,7 @@
 {
-  "versionCode": 108,
-  "versionName": "1.8.6",
+  "versionCode": 110,
+  "versionName": "1.8.8",
   "apkUrl": "https://github.com/Tech33/Portal-Frame/releases/latest/download/Frame.apk",
-  "sha256": "9f01b43cae8e5a0bb171d666ef8d107d80b8d68d70aba19f4c6796d586b27061",
-  "releaseNotes": "See the GitHub release notes for v1.8.6."
+  "sha256": "bc87dbf7a227fb198da278b478d8a89e945ac3627bf25d397ed0d9336362a2bc",
+  "releaseNotes": "See the GitHub release notes for v1.8.8."
 }
